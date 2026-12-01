@@ -266,7 +266,7 @@ def _into_docx(target: Path, data: bytes, alt: str, after, output: str, replace=
     for docpr in list(paragraph._p.iter(f"{{{documents.WP}}}docPr"))[-1:]:
         docpr.set("descr", alt or "Decorative")
     out = documents.output_for(target, "with picture", name=output)
-    doc.save(str(out))
+    documents._notes.save(doc, out)
     return documents._rel(out)
 
 

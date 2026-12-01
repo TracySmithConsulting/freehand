@@ -136,13 +136,51 @@ If a page looks fine, say so. Don't comment on the writing itself unless asked. 
 {"pages": [{"page": 1, "looks": "one sentence on the overall look", "problems": ["..."]}]}"""
 
 
+PICTURE_PROMPT = (
+    "Describe this picture exactly as it is, for someone who can't see it: what's in it, shapes, colours, any "
+    "words, and anything odd or badly drawn (hands, faces, letters). Count things exactly. Don't guess at what "
+    "it was meant to show. If you can't see a picture, reply with exactly: NO PICTURE.")
+
+
+async def _look_at_picture(path, question: str = "") -> dict:
+    """A picture in the work folder, described by the AI model: so FreeHand
+    can see a logo or a photo the person points it to."""
+    from core import agent, ai_use
+    over = ai_use.refusal()
+    if over:
+        return {"error": over}
+    try:
+        from PIL import Image
+        pic = Image.open(path).convert("RGB")
+        pic.thumbnail((1600, 1600))
+        buf = io.BytesIO()
+        pic.save(buf, "PNG")
+    except Exception:
+        raise Refused("FreeHand couldn't open that picture.")
+    content = [{"type": "text", "text": PICTURE_PROMPT + (f"\nThe person asks: {question[:300]}" if question else "")},
+               {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()}}]
+    reply = await agent.call_llm([{"role": "user", "content": content}])
+    if "error" in reply:
+        return {"error": "Your AI service didn't answer, so FreeHand couldn't look. Try again in a moment."}
+    u = reply.get("_usage") or {}
+    ai_use.count({"calls": 1, "prompt_tokens": int(u.get("prompt_tokens") or 0),
+                  "completion_tokens": int(u.get("completion_tokens") or 0)})
+    text = agent.strip_reasoning(str(reply.get("content") or "")).strip()
+    if not text or text.upper().startswith("NO PICTURE"):
+        return {"error": "Your AI model couldn't see the picture. Choose a model that can see pictures."}
+    return {"file": documents._rel(path), "said": text,
+            "note": "An AI's description: check anything important with someone you trust."}
+
+
 async def look(name: str, pages=None, question: str = "") -> dict:
     """Pictures of some pages or slides, judged by the AI model in one call."""
     from core import agent, ai_use
     path = documents.resolve(name)
     kind = path.suffix.lower()
+    if kind in documents.PICTURES:
+        return await _look_at_picture(path, question)
     if kind not in (".docx", ".pptx", ".pdf"):
-        raise Refused("FreeHand can look at Word documents, PowerPoints and PDFs.")
+        raise Refused("FreeHand can look at Word documents, PowerPoints, PDFs and pictures.")
     if kind != ".pdf" and not available():
         raise Refused(NOT_INSTALLED)
     over = ai_use.refusal()

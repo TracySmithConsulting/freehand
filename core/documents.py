@@ -155,7 +155,9 @@ def output_for(source: Path, label: str, suffix: Optional[str] = None, name: str
         if not clean.lower().endswith(suffix):
             clean += suffix
         return new_path(source.parent / clean)
-    return new_path(source.with_name(f"{source.stem} ({label}){suffix}"))
+    # A copy of a copy: "Report (edited) (edited)" would keep growing.
+    stem = re.sub(r"(?: \(" + re.escape(label) + r"\)(?: \(\d+\))?)+$", "", source.stem) or source.stem
+    return new_path(source.with_name(f"{stem} ({label}){suffix}"))
 
 
 def list_files() -> dict:
@@ -438,20 +440,23 @@ def _recase(text: str, how: str, keep: List[str]) -> str:
     prefix = re.sub(r"(?i)\b(chapter|section|part)\b", lambda m: m.group(1).capitalize(), prefix)
     shouting = body.upper() == body
     parts = re.split(r"(\s+)", body)
-    out, first = [], True
+    out, first, starts = [], True, True
+
+    def lowered(part: str) -> str:
+        # "DeafBlind" keeps its inner capital; "Gender-Based" is two words.
+        return part if (not shouting and any(ch.isupper() for ch in part[1:])) else part.lower()
     for word in parts:
         if not word or word.isspace():
             out.append(word)
             continue
-        inner_caps = not shouting and any(ch.isupper() for ch in word[1:])
-        lower = word if inner_caps else word.lower()
+        lower = "-".join(lowered(piece) for piece in word.split("-"))
         if how == "sentence":
-            new = (lower[:1].upper() + lower[1:]) if first else lower
+            new = re.sub(r"^([(\"'\u201c]*)(\w)", lambda m: m.group(1) + m.group(2).upper(), lower) \
+                if starts else lower
+            starts = bool(re.search(r"[.!?][\"'\u201d)]*$", word))  # a new sentence after this word
         else:
             new = lower if (not first and lower.strip("(\"'\u201c") in SMALL_WORDS) else (
                 re.sub(r"^([(\"'\u201c]*)(\w)", lambda m: m.group(1) + m.group(2).upper(), lower))
-        if first and how == "sentence":
-            new = re.sub(r"^([(\"'\u201c]*)(\w)", lambda m: m.group(1) + m.group(2).upper(), new)
         out.append(new)
         first = False
     result = prefix + "".join(out)
@@ -1253,7 +1258,7 @@ def edit_docx(name: str, changes: List[dict], output: str = "") -> dict:
     if not done:
         return {"error": "Nothing was changed: " + "; ".join(skipped or ["no changes were given"])}
     out = output_for(path, "edited", name=output)
-    doc.save(str(out))
+    _notes.save(doc, out)
     return {"saved_as": _rel(out), "changes": done, **({"not_done": skipped} if skipped else {}),
             "original": f"\"{_rel(path)}\" is unchanged."}
 
