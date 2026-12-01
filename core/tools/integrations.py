@@ -269,6 +269,98 @@ def slim_events(service: str, data) -> dict:
     return {"events": events, "count": len(events), "times_are": "the person's own time"}
 
 
+# ── Outlook: short names and searches (Dec 2026) ───────────────────────
+# Outlook email ids are about 150 characters: the model miscopied one, so
+# opening Bianca's email failed. Each listed email gets a short name, which
+# open_email and reply_to_email turn back into the real id. And Outlook
+# only filters in its own query language, so a search like "from:bianca
+# references" found nothing: plain words are now matched here, against the
+# newest emails.
+import hashlib
+import re as _regex
+
+_SHORT_IDS: Dict[str, str] = {}
+OUTLOOK_FIELDS = ["id", "subject", "from", "receivedDateTime", "bodyPreview", "isRead", "hasAttachments"]
+ODATA = _regex.compile(r"\b(eq|ne|ge|gt|le|lt)\b|contains\(|startswith\(|/", _regex.I)
+SEARCH_LIMIT = 300  # emails looked through for a plain-word search
+
+
+def short_id(real: str) -> str:
+    if not real or len(str(real)) <= 24:
+        return real  # already short enough to copy correctly
+    name = "o" + hashlib.sha1(real.encode("utf-8")).hexdigest()[:8]
+    _SHORT_IDS[name] = real
+    return name
+
+
+def real_id(given: str) -> str:
+    """The real Outlook id for a short name (or the id itself)."""
+    return _SHORT_IDS.get(str(given or "").strip(), str(given or "").strip())
+
+
+def _search_terms(query: str):
+    who, subject, words = [], [], []
+    for token in _regex.findall(r'(\w+:)?"([^"]+)"|(\w+:)?(\S+)', query):
+        prefix = (token[0] or token[2]).lower()
+        value = (token[1] or token[3]).strip().lower()
+        if not value:
+            continue
+        if prefix == "from:":
+            who.append(value)
+        elif prefix == "subject:":
+            subject.append(value)
+        else:
+            words.append(value)
+    return who, subject, words
+
+
+def _outlook_score(m: dict, who, subject, words) -> int:
+    """How well an email matches: -1 if a from:/subject: part doesn't."""
+    addr = (m.get("from") or {}).get("emailAddress") or {}
+    sender = f"{addr.get('name') or ''} {addr.get('address') or ''}".lower()
+    title = str(m.get("subject") or "").lower()
+    preview = str(m.get("bodyPreview") or "").lower()
+    if any(w not in sender for w in who) or any(s not in title for s in subject):
+        return -1
+    found = sum(1 for w in words if w in sender or w in title or w in preview)
+    if words and not found:
+        return -1
+    return found
+
+
+async def _outlook_list(label: str, query: str):
+    query = (query or "").strip()
+    if query and ODATA.search(query):  # already in Outlook's own query language
+        args = {"top": 10, "filter": query, "select": OUTLOOK_FIELDS}
+        if query.lower().startswith("receiveddatetime"):
+            args["orderby"] = "receivedDateTime desc"
+        return await _oc_run("microsoft", "email", "list_messages", args, label)
+    if not query:
+        return await _oc_run("microsoft", "email", "list_messages",
+                             {"top": 10, "orderby": "receivedDateTime desc", "select": OUTLOOK_FIELDS}, label)
+    who, subject, words = _search_terms(query)
+    found, seen, next_link = [], 0, None
+    while seen < SEARCH_LIMIT:
+        args = {"nextLink": next_link} if next_link else \
+            {"top": 100, "orderby": "receivedDateTime desc", "select": OUTLOOK_FIELDS}
+        data, err = await _oc_run("microsoft", "email", "list_messages", args, label)
+        if err:
+            if found:
+                break
+            return data, err
+        batch = (data or {}).get("messages") or []
+        seen += len(batch)
+        for m in batch:
+            score = _outlook_score(m, who, subject, words)
+            if score >= 0:
+                found.append((score, m))
+        next_link = (data or {}).get("nextLink")
+        if not batch or not next_link:
+            break
+    found.sort(key=lambda sm: -sm[0])  # best matches first; newest first among equals
+    return {"messages": [m for _, m in found[:10]], "searched": seen}, None
+
+
 def slim_emails(service: str, data) -> dict:
     """What the model needs from a list of emails: who, subject, when, a
     short preview, and whether it's been read. Outlook sends each email's
@@ -283,7 +375,7 @@ def slim_emails(service: str, data) -> dict:
         if service == "microsoft":
             addr = (m.get("from") or {}).get("emailAddress") or {}
             sender = f"{addr.get('name') or ''} <{addr.get('address') or ''}>".strip()
-            out.append({"id": m.get("id"), "from": sender, "subject": m.get("subject") or "",
+            out.append({"id": short_id(m.get("id")), "from": sender, "subject": m.get("subject") or "",
                         "date": m.get("receivedDateTime") or "", "unread": not m.get("isRead", True),
                         "preview": (m.get("bodyPreview") or "")[:300],
                         "attachments": bool(m.get("hasAttachments"))})
@@ -293,8 +385,10 @@ def slim_emails(service: str, data) -> dict:
                         "from": m.get("sender") or "", "subject": m.get("subject") or "",
                         "date": m.get("messageTimestamp") or "", "unread": "UNREAD" in labels,
                         "preview": (m.get("snippet") or "")[:300]})
-    return {"emails": out, "count": len(out),
-            "note": "These are previews. To read one in full, use open_email with its id."}
+    note = "These are previews. To read one in full, use open_email with its id."
+    if isinstance(data.get("searched"), int):
+        note = (f"The best matches among your newest {data['searched']} emails, newest first. " + note)
+    return {"emails": out, "count": len(out), "note": note}
 
 
 MAX_EMAIL_CHARS = 20_000
@@ -351,7 +445,9 @@ async def open_email(service: str = "google", label: str = "default", message_id
         return err or slim_email(service, data)
     if service == "microsoft":
         data, err = await _oc_run(service, "email", "get_message",
-                                  {"messageId": message_id, "bodyContentType": "text"}, label)
+                                  {"messageId": real_id(message_id), "bodyContentType": "text"}, label)
+        if isinstance(data, dict) and data.get("id"):
+            data = {**data, "id": short_id(data["id"])}
         return err or slim_email(service, data)
     return {"error": "Opening a whole email works for Gmail and Outlook. For this account, read_email shows "
                      "each email's text."}
@@ -374,7 +470,8 @@ async def reply_to_email(service: str = "google", label: str = "default", messag
         return err or {"sent": True, "replied_in_the_conversation": True, **(data or {})}
     if service == "microsoft":
         # comment keeps the earlier messages quoted below, as Outlook's own Reply does.
-        data, err = await _oc_run(service, "email", "reply_email", {"messageId": message_id, "comment": body}, label)
+        data, err = await _oc_run(service, "email", "reply_email",
+                                  {"messageId": real_id(message_id), "comment": body}, label)
         return err or {"sent": True, "replied_in_the_conversation": True}
     return {"error": "Replying in the conversation works for Gmail and Outlook. For this account, use "
                      "send_email with \"Re: \" and the subject."}
@@ -403,7 +500,7 @@ async def save_email_draft(service: str = "google", label: str = "default", to: 
     if service == "microsoft":
         inputs = {"toRecipients": recipients, "subject": subject, "body": body}
         if reply_to_id:
-            found, err = await _oc_run(service, "email", "get_message", {"messageId": reply_to_id}, label)
+            found, err = await _oc_run(service, "email", "get_message", {"messageId": real_id(reply_to_id)}, label)
             if err:
                 return err
             found = found or {}
@@ -437,9 +534,7 @@ async def read_email(service: str = "google", label: str = "default", filter_que
         }, label)
         return err or data
     if service == "microsoft":
-        data, err = await _oc_run(service, "email", "list_messages", {
-            "top": 10, "filter": filter_query,
-        }, label)
+        data, err = await _outlook_list(label, filter_query)
         return err or data
     if service == "email":
         import asyncio

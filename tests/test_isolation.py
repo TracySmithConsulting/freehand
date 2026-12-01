@@ -26,33 +26,30 @@ REAL_SETTINGS = PROJECT_ROOT / "vault" / "settings.json"
 SENTINEL_DESC = "ISOLATION-SENTINEL-do-not-edit"
 
 
+def _real_approvals():
+    """The real database's approvals, read only and briefly. (Dec 2026: this
+    test used to write a sentinel row and hold the real database open for
+    minutes; FreeHand in Docker, which shares the file, then couldn't open
+    its own database for the whole test run.)"""
+    conn = sqlite3.connect(f"file:{REAL_DB.as_posix()}?mode=ro", uri=True, timeout=5)
+    try:
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        if "approvals" not in tables:
+            return None
+        return conn.execute("SELECT id, description FROM approvals ORDER BY id").fetchall()
+    finally:
+        conn.close()
+
+
 @pytest.fixture()
 def real_vault_snapshot():
-    """Plant a sentinel row; return (count, settings-bytes) to compare after."""
+    """The real approvals before the run, to compare after. Never written."""
     if not REAL_DB.exists():
         pytest.skip("no real vault/agent.db in this checkout — nothing to protect")
-
-    conn = sqlite3.connect(REAL_DB)
-    conn.row_factory = sqlite3.Row
-    tables = [r[0] for r in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='table'")]
-    has_approvals = "approvals" in tables
-    if has_approvals:
-        conn.execute(
-            "INSERT INTO approvals (action_type, description, payload, status) "
-            "VALUES ('sentinel', ?, '{}', 'pending')",
-            (SENTINEL_DESC,),
-        )
-        conn.commit()
-        before = conn.execute("SELECT COUNT(*) FROM approvals").fetchone()[0]
-    else:
-        # Schema drift, not isolation: the sentinel needs the table to exist.
-        conn.close()
+    before = _real_approvals()
+    if before is None:
         pytest.skip("real DB has no approvals table — unrelated environment issue")
     yield before
-    conn.execute("DELETE FROM approvals WHERE description = ?", (SENTINEL_DESC,))
-    conn.commit()
-    conn.close()
 
 
 def _run_leaky_file_subprocess():
@@ -76,17 +73,9 @@ def test_leaky_file_run_leaves_real_vault_untouched(real_vault_snapshot):
     returncode, stdout = _run_leaky_file_subprocess()
     assert returncode == 0, f"subprocess suite failed:\n{stdout}"
 
-    conn = sqlite3.connect(REAL_DB)
-    after = conn.execute("SELECT COUNT(*) FROM approvals").fetchone()[0]
-    leaked = conn.execute(
-        "SELECT id, description FROM approvals WHERE description != ?",
-        (SENTINEL_DESC,),
-    ).fetchall()
-    conn.close()
-
-    assert after == before, (
-        f"Real vault gained {after - before} approval row(s) during the test run: {leaked}"
-    )
+    after = _real_approvals() or []
+    leaked = [row for row in after if row not in before]
+    assert not leaked, f"Real vault gained {len(leaked)} approval row(s) during the test run: {leaked}"
     if settings_before is not None:
         assert REAL_SETTINGS.read_bytes() == settings_before, (
             "vault/settings.json was modified during the test run "

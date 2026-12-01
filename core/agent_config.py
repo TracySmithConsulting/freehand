@@ -485,7 +485,9 @@ TOOL_SCHEMAS: Dict[str, Dict[str, Any]] = {
             "properties": {
                 "service": {"type": "string", "enum": ["google", "microsoft", "email"]},
                 "label": {"type": "string", "description": "Account: the OpenConnector connection name for Google/Microsoft (default 'default')"},
-                "filter": {"type": "string", "description": "Optional filter query"},
+                "filter": {"type": "string", "description": (
+                    "Optional: what to look for, e.g. from:bianca references, or subject:\"manual\". Plain words "
+                    "are matched against the sender, subject and preview of the newest emails, best first.")},
             },
             "required": ["service"],
         },
