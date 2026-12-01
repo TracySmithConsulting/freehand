@@ -28,6 +28,12 @@ from core.documents import Refused
 log = logging.getLogger("freehand.images")
 
 MODELS = {"agnes": "agnes-image-2.1-flash", "minimax": "image-01", "openrouter": "google/gemini-2.5-flash-image"}
+# With reference pictures (Dec 2026, the DBSA D and B handshapes): the
+# stronger model follows them; the flash one wrote letters on the palms.
+REFERENCE_MODEL = "google/gemini-3-pro-image-preview"
+REFERENCE_NOTE = ("Use the attached reference picture(s) only as a guide for what this description says to take from "
+                  "them; copy nothing else from them (not people's faces, clothes or backgrounds). ")
+MAX_REFERENCES = 3
 ORDER = ("agnes", "minimax", "openrouter")
 SIZES = {"16:9": "1792x1024", "1:1": "1024x1024", "4:3": "1536x1152", "3:4": "1152x1536", "9:16": "1024x1792"}
 PICTURE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}
@@ -108,8 +114,16 @@ async def _minimax(session, base, key, prompt, aspect) -> bytes:
     return base64.b64decode(images[0])
 
 
-async def _openrouter(session, base, key, prompt, aspect) -> bytes:
-    body = {"model": _model("openrouter"), "messages": [{"role": "user", "content": prompt}],
+async def _openrouter(session, base, key, prompt, aspect, references=()) -> bytes:
+    content = prompt
+    model = _model("openrouter")
+    if references:
+        content = [{"type": "text", "text": REFERENCE_NOTE + prompt}] + [
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(r).decode()}}
+            for r in references]
+        chosen = _settings().get("image_models") or {}
+        model = str((chosen.get("openrouter_reference") if isinstance(chosen, dict) else "") or REFERENCE_MODEL)
+    body = {"model": model, "messages": [{"role": "user", "content": content}],
             "modalities": ["image", "text"], "image_config": {"aspect_ratio": aspect if aspect in SIZES else "1:1"}}
     async with session.post(f"{base}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"}) as r:
         data = await r.json(content_type=None)
@@ -136,11 +150,23 @@ def _said(data, status) -> str:
 
 
 MAKERS = {"agnes": _agnes, "minimax": _minimax, "openrouter": _openrouter}
+TAKES_REFERENCES = {"openrouter"}
 NAMES = {"agnes": "Agnes", "minimax": "MiniMax", "openrouter": "OpenRouter"}
 
 
-async def make(prompt: str, aspect: str = "16:9") -> Tuple[bytes, str]:
-    """A PNG from the first service that makes one, and which service."""
+def _as_reference(raw: bytes) -> bytes:
+    """A reference picture made small enough to send: a JPEG, at most 1024 across."""
+    from PIL import Image
+    pic = Image.open(io.BytesIO(raw)).convert("RGB")
+    pic.thumbnail((1024, 1024))
+    out = io.BytesIO()
+    pic.save(out, "JPEG", quality=88)
+    return out.getvalue()
+
+
+async def make(prompt: str, aspect: str = "16:9", references=()) -> Tuple[bytes, str]:
+    """A PNG from the first service that makes one, and which service.
+    With reference pictures, only a service that can look at them is used."""
     from PIL import Image
     from core import ai_use
     prompt = " ".join(str(prompt or "").split())
@@ -153,11 +179,17 @@ async def make(prompt: str, aspect: str = "16:9") -> Tuple[bytes, str]:
     if not available:
         raise Refused("None of your AI services can make pictures. Agnes, MiniMax and OpenRouter can: add one "
                       "under AI model, as the main model or a backup.")
+    if references:
+        available = [s for s in available if s[0] in TAKES_REFERENCES]
+        if not available:
+            raise Refused("Making a picture from a reference picture needs OpenRouter (with some credit), added "
+                          "under AI model. Your other image services can only work from a description.")
     reasons = []
     async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
         for service, base, key in available:
             try:
-                raw = await MAKERS[service](session, base, key, prompt, aspect)
+                raw = await (MAKERS[service](session, base, key, prompt, aspect, references) if references
+                             else MAKERS[service](session, base, key, prompt, aspect))
                 picture = Image.open(io.BytesIO(raw)).convert("RGB")
             except Exception as e:  # this service couldn't: try the next
                 reasons.append(f"{NAMES[service]} ({str(e)[:120]})")
@@ -176,7 +208,8 @@ def _slug(text: str) -> str:
 
 
 async def add_picture(prompt: str = "", picture: str = "", file: str = "", after_paragraph=None, slide=None,
-                      alt_text: str = "", aspect: str = "16:9", output: str = "", replace_paragraph=None) -> dict:
+                      alt_text: str = "", aspect: str = "16:9", output: str = "", replace_paragraph=None,
+                      reference=None, starts_with: str = "") -> dict:
     """Make a picture (or use one from the work folder), save it, and if a
     document is named, put it into a new copy of that document: in Word,
     after a paragraph, or in place of the picture in a paragraph."""
@@ -189,6 +222,16 @@ async def add_picture(prompt: str = "", picture: str = "", file: str = "", after
         raise Refused("Say where the picture goes in the Word document: after_paragraph (a paragraph number "
                       "from document_outline), or replace_paragraph to swap the picture in that paragraph.")
     made_by, words = "", ""
+    refs = []
+    for name in ([reference] if isinstance(reference, str) else list(reference or []))[:MAX_REFERENCES]:
+        if not str(name or "").strip():
+            continue
+        ref = documents.resolve(str(name))
+        if ref.suffix.lower() not in PICTURE_SUFFIXES:
+            raise Refused(f"\"{ref.name}\" isn't a picture FreeHand can use as a reference.")
+        refs.append(_as_reference(ref.read_bytes()))
+    if refs and not prompt:
+        raise Refused("Say what the new picture should show, and what to take from the reference picture.")
     if picture:
         source = documents.resolve(picture)
         if source.suffix.lower() not in PICTURE_SUFFIXES:
@@ -196,7 +239,7 @@ async def add_picture(prompt: str = "", picture: str = "", file: str = "", after
         data = source.read_bytes()
         saved = source
     elif prompt:
-        data, made_by = await make(prompt, aspect)
+        data, made_by = await (make(prompt, aspect, refs) if refs else make(prompt, aspect))
         # Beside the document it's for, named after it; else in the work folder.
         where, stem = (target.parent, f"{target.stem} picture") if target is not None else (place, _slug(prompt))
         saved = documents.new_path(where / f"{stem}.png")
@@ -226,7 +269,7 @@ async def add_picture(prompt: str = "", picture: str = "", file: str = "", after
     if target is None:
         return result
     if target.suffix.lower() == ".docx":
-        result["saved_as"] = _into_docx(target, data, alt, after_paragraph, output, replace_paragraph)
+        result["saved_as"] = _into_docx(target, data, alt, after_paragraph, output, replace_paragraph, starts_with)
     elif target.suffix.lower() == ".pptx":
         result["saved_as"] = _into_pptx(target, data, alt, slide, output)
     else:
@@ -237,7 +280,7 @@ async def add_picture(prompt: str = "", picture: str = "", file: str = "", after
     return result
 
 
-def _into_docx(target: Path, data: bytes, alt: str, after, output: str, replace=None) -> str:
+def _into_docx(target: Path, data: bytes, alt: str, after, output: str, replace=None, starts_with: str = "") -> str:
     from docx import Document
     from docx.shared import Inches
     doc = Document(str(target))
@@ -250,6 +293,9 @@ def _into_docx(target: Path, data: bytes, alt: str, after, output: str, replace=
             raise IndexError
     except (ValueError, TypeError, IndexError):
         raise Refused(f"There's no paragraph {which}.")
+    wrong = documents.mismatch(anchor, starts_with)
+    if wrong:
+        raise Refused(f"Paragraph {which}: {wrong}")
     if replace is not None:
         if not documents._remove_pictures(anchor):
             raise Refused(f"Paragraph {replace} has no picture to replace. Use after_paragraph to add one.")

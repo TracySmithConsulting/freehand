@@ -593,7 +593,10 @@ TOOL_SCHEMAS: Dict[str, Dict[str, Any]] = {
         "parameters": {"type": "object", "properties": {"file": {"type": "string", "description": "The file's name in the work folder"}}, "required": ["file"]},
     },
     "document_edit": {
-        "description": ("Edit a Word or PowerPoint file, keeping its formatting, saved as a new copy. Word "
+        "description": ("Edit a Word or PowerPoint file, keeping its formatting, saved as a new copy. In Word, give "
+                        "every paragraph change starts_with: the paragraph's first few words, from your latest read; "
+                        "a change whose paragraph doesn't start that way is refused, so it can't land on the wrong "
+                        "one (numbers move after deletions and insertions: re-read after each edit). Word "
                         "changes: {find, replace}; {paragraph, text}; {paragraph, style} (e.g. \"Heading 2\"); "
                         "{paragraph, insert_after, style?}; {paragraph, delete: true}; {paragraphs: [18, 19] or "
                         "\"18-22\", list: \"bullet\" | \"number\" | \"none\"} (real Word bullets or numbers, typed "
@@ -696,9 +699,16 @@ TOOL_SCHEMAS: Dict[str, Dict[str, Any]] = {
                         "PowerPoint, on a slide or a new slide. A made picture's alt text is always written by the "
                         "AI looking at it, and words_in_picture says what's wrong with any words in it: tell the "
                         "person. Image services garble words, so ask for pictures without words. Making a "
-                        "picture costs a little, like an AI message."),
+                        "picture costs a little, like an AI message. reference: up to three pictures in the work "
+                        "folder to guide it (OpenRouter only, a little more): say in the prompt exactly what to take "
+                        "from each (\"the handshape of reference 1\"), describe shapes rather than naming letters, "
+                        "and say \"no text\". Give starts_with: the first words of the paragraph, as a check."),
         "parameters": {"type": "object", "properties": {
             "prompt": {"type": "string", "description": "What the picture should show (to make one)"},
+            "reference": {"type": "array", "items": {"type": "string"},
+                          "description": "Pictures in the work folder to use as a visual guide (optional)"},
+            "starts_with": {"type": "string",
+                            "description": "Word: the first words of the paragraph named, so a wrong number is caught"},
             "picture": {"type": "string", "description": "A picture in the work folder to use instead (optional)"},
             "file": {"type": "string", "description": "A Word document or PowerPoint to put it in (optional)"},
             "after_paragraph": {"type": "integer", "description": "Word: put it after this paragraph number"},

@@ -402,7 +402,7 @@ async def execute_tool(name: str, args: dict) -> dict:
                         str(args.get("prompt") or ""), str(args.get("picture") or ""), str(args.get("file") or ""),
                         args.get("after_paragraph"), args.get("slide"), str(args.get("alt_text") or ""),
                         str(args.get("aspect") or "16:9"), str(args.get("output") or ""),
-                        args.get("replace_paragraph"))
+                        args.get("replace_paragraph"), args.get("reference"), str(args.get("starts_with") or ""))
                 else:
                     result = await documents.fix(str(args.get("file") or ""), str(args.get("title") or ""),
                                                  alt_text=args.get("alt_text", True) is not False,
