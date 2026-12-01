@@ -365,6 +365,22 @@ def _make_list(doc, paragraphs, numbers: List[int], kind: str) -> str:
 MANY_OK = ("style", "case", "keep", "drop_full_stop", "delete", "remove_picture")
 
 
+def mismatch(paragraph, starts_with) -> str:
+    """Why a change shouldn't go ahead: the paragraph doesn't start with the
+    words the change was meant for. "" when it does, or none were given.
+    (Dec 2026: edits using numbers from before earlier deletions landed on
+    the wrong paragraphs, overwriting headings and duplicating text in
+    three chapters of a book.)"""
+    want = " ".join(_notes.as_text(starts_with).split()).lower()
+    if not want:
+        return ""
+    have = " ".join(paragraph.text.split())
+    if have.lower().startswith(want[:80]):
+        return ""
+    return (f"it starts \"{have[:50] or '(empty)'}\", not \"{' '.join(str(starts_with).split())[:50]}\", so "
+            f"nothing was changed there. The numbers have probably moved: read the document again.")
+
+
 def _expand(changes, skipped: List[str]):
     """Changes with "paragraphs" (style, case, drop_full_stop, delete,
     remove_picture) become one change per paragraph, so a whole chapter's
@@ -1185,6 +1201,10 @@ def edit_docx(name: str, changes: List[dict], output: str = "") -> dict:
             p = paragraphs[n]
         except (TypeError, ValueError, IndexError):
             skipped.append(f"paragraph {c.get('paragraph')} doesn't exist")
+            continue
+        wrong = mismatch(p, c.get("starts_with"))
+        if wrong:
+            skipped.append(f"paragraph {n}: {wrong}")
             continue
         if c.get("delete"):
             to_delete.append(p)

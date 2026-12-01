@@ -77,6 +77,14 @@ FreeHand adds (2), (3) and so on. It never deletes anything.
   if any words in it are garbled, misspelled or in another language. For
   your own photo, you can give the alt text. Making a picture costs a
   little, like an AI message.
+- **"Make a picture of two hands signing D and B, using the hands in my
+  photo as a guide."** Point FreeHand to up to three pictures in the work
+  folder, such as a still from a video, and it sends them along as a
+  visual guide. Say exactly what to take from each ("the handshape in the
+  first photo"), describe shapes rather than naming letters, and say "no
+  text". This needs OpenRouter with some credit, and costs a little more
+  than an ordinary picture. Only what you describe is copied, not faces,
+  clothes or backgrounds.
 - **"Replace the picture in paragraph 24 with a new one"** or **"Take out
   the picture at the end."** FreeHand swaps or removes it, so you don't end
   up with two.
@@ -93,6 +101,11 @@ FreeHand adds (2), (3) and so on. It never deletes anything.
   4, reject 5"), or all at once.
 - **Long documents** are read in parts of about 30,000 characters, and
   FreeHand reads on until it's done.
+- **Edits can't land on the wrong paragraph.** Each change FreeHand makes
+  says which paragraph it's for and how that paragraph starts. If the
+  numbers have moved, for example after a deletion, the change is refused
+  and FreeHand reads the document again, instead of overwriting a heading
+  or duplicating text.
 - **More steps:** document work can take up to 15 steps per message
   before FreeHand reports back. A long job may still need "carry on".
 - **It carries on where it stopped.** FreeHand keeps short notes of what
