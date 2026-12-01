@@ -247,6 +247,34 @@ def add_contents(doc, anchor, levels: int = 2, heading: str = "Contents") -> str
     return f"a contents page added after paragraph {at} ({len(entries)} headings)"
 
 
+# ── Saving without hidden old pictures ─────────────────────────────────
+
+IMAGE_RT = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+
+def drop_unused_images(doc) -> int:
+    """Forget pictures nothing in the document shows any more. A replaced
+    or removed picture stayed inside the file: Chapter 8 grew by about 1 MB
+    a time, to 9 MB with eight hidden pictures."""
+    used = set()
+    for el in doc.element.iter():
+        for key, value in el.attrib.items():
+            if key.startswith(f"{{{R_NS}}}"):
+                used.add(value)
+    gone = 0
+    for rid, rel in list(doc.part.rels.items()):
+        if rel.reltype == IMAGE_RT and not rel.is_external and rid not in used:
+            del doc.part.rels[rid]
+            gone += 1
+    return gone
+
+
+def save(doc, path) -> None:
+    drop_unused_images(doc)
+    doc.save(str(path))
+
+
 # ── Combining: lists and footnotes come across ─────────────────────────
 
 def _numbering_or_none(doc):

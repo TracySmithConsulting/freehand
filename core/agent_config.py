@@ -672,7 +672,8 @@ TOOL_SCHEMAS: Dict[str, Dict[str, Any]] = {
     "document_look": {
         "description": ("See how a Word document, PowerPoint or PDF in the work folder looks: pictures of up to six "
                         "pages or slides go to the AI model, which says what looks wrong (text cut off or "
-                        "overlapping, hard to read, pictures stretched or out of place, near-empty pages). Uses AI."),
+                        "overlapping, hard to read, pictures stretched or out of place, near-empty pages). Or look "
+                        "at a picture file (a logo, a photo) and describe it exactly. Uses AI."),
         "parameters": {"type": "object", "properties": {
             "file": {"type": "string", "description": "The file's name in the work folder"},
             "pages": {"type": "string", "description": "Which pages or slides, e.g. \"1-3, 7\" (default: the first few)"},
