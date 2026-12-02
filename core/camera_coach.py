@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import math
+import re
 from pathlib import Path
 from typing import List, Optional
 
@@ -214,11 +215,13 @@ def _placing(face: dict, width: int, height: int) -> List[str]:
     return tips
 
 
-def look(image: bytes) -> dict:
+def look(image: bytes, mode: str = "me") -> dict:
     """Check one still from the camera.
 
     Returns {"say": one short direction, "ok": whether all is well,
     "tips": every direction, most important first, "faces": how many}.
+    For a photo of something else (mode "object"), only the light is
+    checked here: the face finder can't tell where a blanket is.
     """
     if not image:
         return {"error": "No picture came from the camera."}
@@ -235,6 +238,13 @@ def look(image: bytes) -> dict:
     rgb = np.asarray(picture)
     grey = np.asarray(picture.convert("L"), dtype=np.float32)
     height, width = grey.shape
+
+    if mode == "object":
+        tips = _light(grey, None)
+        if _brightness(grey) > TOO_BRIGHT:
+            tips.append("The picture is too bright. Move it out of direct sunlight, or away from the lamp.")
+        say = "The light is good." if not tips else tips[0]
+        return {"say": say, "ok": not tips, "tips": tips, "faces": 0}
 
     faces = _faces(rgb)
     face = faces[0] if faces else None
@@ -299,13 +309,24 @@ async def ask(image: bytes, question: str = "") -> dict:
     Returns {"answer"} (or {"answer", "over_limit"} when they've used their
     AI for now), or {"error"} in plain words.
     """
+    question = " ".join((question or "").split())[:MAX_QUESTION] or DEFAULT_QUESTION
+    result = await _vision(image, ASK_PROMPT, question)
+    if result.get("answer") and not result.get("over_limit"):
+        from core import children
+        children.record("Camera: " + question, {"text": result["answer"], "usage": result["usage"], "tools_used": []})
+    return result
+
+
+async def _vision(image: bytes, system: str, text: str, max_bytes: int = MAX_IMAGE_BYTES) -> dict:
+    """One picture and some words to the person's AI model, counted like a
+    message. Returns {"answer", "usage"}, {"answer", "over_limit"} or
+    {"error"} in plain words."""
     import base64
     from core import agent, ai_use, children
     if not image:
         return {"error": "No picture came from the camera."}
-    if len(image) > MAX_IMAGE_BYTES:
+    if len(image) > max_bytes:
         return {"error": "The picture is too big."}
-    question = " ".join((question or "").split())[:MAX_QUESTION] or DEFAULT_QUESTION
     small = _small_jpeg(image)
     if small is None:
         return {"error": "That picture couldn't be read."}
@@ -317,9 +338,9 @@ async def ask(image: bytes, question: str = "") -> dict:
 
     picture = "data:image/jpeg;base64," + base64.b64encode(small).decode("ascii")
     messages = [
-        {"role": "system", "content": ASK_PROMPT + children.guidance()},
+        {"role": "system", "content": system + children.guidance()},
         {"role": "user", "content": [
-            {"type": "text", "text": question},
+            {"type": "text", "text": text},
             {"type": "image_url", "image_url": {"url": picture}},
         ]},
     ]
@@ -339,6 +360,143 @@ async def ask(image: bytes, question: str = "") -> dict:
         return {"error": NO_PICTURES}
     if not answer:
         return {"error": "Your AI model didn't say anything about the picture. Try asking another way."}
-    result = {"answer": answer, "usage": usage}
-    children.record("Camera: " + question, {"text": answer, "usage": usage, "tools_used": []})
-    return result
+    return {"answer": answer, "usage": usage}
+
+
+# ── Taking a photo ──────────────────────────────────────────────────────
+# Of the person (the coach above guides them), or of something they hold
+# up or put down, like a crochet blanket. For something else, the face
+# finder can't help, so the AI model looks every few seconds, only while
+# the person has asked it to. The console takes three shots; the sharpest
+# is kept, described, and saved in the work folder only when they say so.
+
+MAX_PHOTO_BYTES = 8 * 1024 * 1024
+MAX_WHAT = 120
+SHARP_SIDE = 640
+
+OBJECT_PROMPT = (
+    "You help a blind person take a good photo of something: {what}. Look at the picture from their "
+    "camera and reply with exactly two lines.\n"
+    "Line 1: READY if the whole of it is in the picture, roughly centred, in focus, well lit and not "
+    "hidden behind anything; otherwise NOT READY.\n"
+    "Line 2: one short direction to make the photo better, or, if it's ready, one short sentence "
+    "saying so. Use plain words like move it left, closer, further away, lower, higher, more light, "
+    "hold it still. Say left and right from the person's point of view behind the camera, and "
+    "mention anything distracting in the background. If you can't see it at all, say what you can see.\n"
+    "If there is no picture, or you can't see it, reply with exactly: NO PICTURE"
+)
+DESCRIBE_PROMPT = (
+    "You describe a photo a blind person has just taken, so they can decide whether to keep it, and "
+    "give them alt text for when they share it. Reply with exactly two lines.\n"
+    "Line 1 starts with 'Description:' then two or three short sentences: what's in the photo, how "
+    "well it's framed and lit, whether it's sharp, and anything they'd want to know before sharing "
+    "it, like clutter behind it.\n"
+    "Line 2 starts with 'Alt text:' then one sentence of alt text for sharing the photo, describing "
+    "what matters, without saying 'image of' or 'photo of'.\n"
+    "If people are in it, describe them without guessing who they are, and don't comment on their "
+    "body, weight or looks. If there is no picture, or you can't see it, reply with exactly: NO PICTURE"
+)
+
+
+def _clean_what(what: str) -> str:
+    return " ".join(str(what or "").split())[:MAX_WHAT]
+
+
+def sharpness(image: bytes) -> float:
+    """How sharp a picture is: the spread of edges at a set size (a
+    blurred or shaken shot scores low). Everything on this computer."""
+    import numpy as np
+    from PIL import Image, UnidentifiedImageError
+    try:
+        picture = Image.open(io.BytesIO(image)).convert("L")
+    except (UnidentifiedImageError, OSError):
+        return -1.0
+    picture.thumbnail((SHARP_SIDE, SHARP_SIDE))
+    g = np.asarray(picture, dtype=np.float32)
+    if g.shape[0] < 3 or g.shape[1] < 3:
+        return 0.0
+    edges = g[1:-1, :-2] + g[1:-1, 2:] + g[:-2, 1:-1] + g[2:, 1:-1] - 4 * g[1:-1, 1:-1]
+    return float(edges.var())
+
+
+def sharpest(images: List[bytes]) -> int:
+    """Which of a few shots is the sharpest (-1 when none can be read)."""
+    scores = [sharpness(i) for i in images]
+    best = max(range(len(scores)), key=lambda i: scores[i], default=-1)
+    return best if best >= 0 and scores[best] >= 0 else -1
+
+
+async def check_object(image: bytes, what: str) -> dict:
+    """Is the thing ready for its photo? Returns {"ready", "say"} (or
+    {"say", "over_limit"}, or {"error"})."""
+    what = _clean_what(what) or "the thing they're photographing"
+    result = await _vision(image, OBJECT_PROMPT.format(what=what), f"Is {what} ready for its photo?")
+    if "answer" not in result:
+        return result
+    if result.get("over_limit"):
+        return {"say": result["answer"], "ready": False, "over_limit": True}
+    lines = [l.strip() for l in result["answer"].splitlines() if l.strip()]
+    first = lines[0].upper().strip(".:* ") if lines else ""
+    ready = first == "READY"
+    if first in ("READY", "NOT READY"):
+        lines = lines[1:]
+    say = " ".join(lines).strip() or ("It looks ready." if ready else "Not quite ready yet.")
+    return {"ready": ready, "say": say}
+
+
+async def describe_photo(image: bytes, what: str = "") -> dict:
+    """A short description, to decide whether to keep it, and alt text.
+    Returns {"description", "alt"} or {"error"}."""
+    what = _clean_what(what)
+    result = await _vision(image, DESCRIBE_PROMPT, f"This is meant to be a photo of {what}." if what else
+                           "Describe this photo.", max_bytes=MAX_PHOTO_BYTES)
+    if "answer" not in result:
+        return result
+    if result.get("over_limit"):
+        return {"error": result["answer"]}
+    description, alt = [], ""
+    for line in result["answer"].splitlines():
+        line = line.strip().strip("*").strip()
+        if line.lower().startswith("alt text:"):
+            alt = line[len("alt text:"):].strip()
+        elif line.lower().startswith("description:"):
+            description.append(line[len("description:"):].strip())
+        elif line and not alt:
+            description.append(line)
+    text = " ".join(description).strip()
+    return {"description": text or alt, "alt": alt or text}
+
+
+def save_photo(image: bytes, name: str = "", alt: str = "") -> dict:
+    """Save the photo in the work folder's Photos folder, never over
+    another file, with its alt text inside it (the picture's description,
+    which Windows shows as its title). Returns {"saved_as"} or {"error"}."""
+    from datetime import datetime
+    from PIL import Image, UnidentifiedImageError
+    from core import documents
+    if not image:
+        return {"error": "There's no photo to save."}
+    if len(image) > MAX_PHOTO_BYTES:
+        return {"error": "The photo is too big."}
+    try:
+        documents._owner()
+    except documents.Refused as e:
+        return {"error": str(e)}
+    place = documents.folder()
+    if not place:
+        return {"error": documents.NO_FOLDER}
+    try:
+        picture = Image.open(io.BytesIO(image)).convert("RGB")
+    except (UnidentifiedImageError, OSError):
+        return {"error": "That photo couldn't be read."}
+    photos = place / "Photos"
+    photos.mkdir(exist_ok=True)
+    clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", _clean_what(name)).strip(" .") or "Photo"
+    path = documents.new_path(photos / f"{clean} {datetime.now():%Y-%m-%d %H.%M}.jpg")
+    exif = Image.Exif()
+    alt = " ".join(str(alt or "").split())[:1000]
+    if alt:
+        exif[0x010E] = alt                                     # the picture's description
+        exif[0x9C9B] = (alt + "\0").encode("utf-16-le")        # its title in Windows
+    picture.save(path, "JPEG", quality=92, exif=exif)
+    return {"saved_as": documents._rel(path)}

@@ -1640,8 +1640,9 @@
       <p>Help getting into the picture for a video, a recording or a video call, without needing to see the
         screen. Start the coach, and FreeHand tells you how to move: left or right, closer or further back,
         whether your head is straight, and whether the light is good.</p>
-      <p class="hint">Everything happens on this computer. The picture isn't sent anywhere and nothing is kept.
-        The coach doesn't use your AI model, so it costs nothing.</p>
+      <p class="hint">The coach works on this computer. The picture isn't sent anywhere and nothing is kept.
+        The coach doesn't use your AI model, so it costs nothing. Asking about the picture and taking a photo,
+        below, are different: they use your AI model, and say so.</p>
       <div class="form-group">
         <label><input type="checkbox" id="camera-speak"> Say the directions aloud in FreeHand's voice</label>
         <p class="hint">When this is off, your screen reader and braille display get the directions instead.</p>
@@ -1658,6 +1659,48 @@
       </details>
       <!-- A preview for anyone sighted helping. The coach doesn't need it. -->
       <video id="camera-video" class="camera-video" muted playsinline aria-hidden="true" hidden></video>
+      <h3 id="photo-heading" class="stack-top">Take a photo</h3>
+      <p>Of yourself, or of something like a blanket you've made. FreeHand counts down with three beeps, takes
+        three shots and keeps the sharpest, then tells you what's in it, with alt text for sharing it.</p>
+      <p class="hint">To tell you what's in it, FreeHand sends the photo to your AI service, which uses your AI
+        the way a message does. The photo is only saved when you press Keep the photo, in the Photos folder in
+        your work folder.</p>
+      <fieldset class="form-group">
+        <legend>What is the photo of?</legend>
+        <label><input type="radio" name="photo-of" value="me" checked> Me</label>
+        <label><input type="radio" name="photo-of" value="object"> Something else</label>
+      </fieldset>
+      <div class="form-group" id="photo-what-group" hidden>
+        <label for="photo-what">What is it?</label>
+        <input type="text" id="photo-what" maxlength="120" autocomplete="off"
+               placeholder="For example: my crochet blanket">
+        <p class="hint">While the camera coach is on, your AI model looks about every six seconds and tells you
+          how to move it. Each look uses your AI the way a message does, so it stops after 20 looks.</p>
+      </div>
+      <div class="form-group">
+        <label><input type="checkbox" id="photo-auto"> Take it by itself when everything's right</label>
+        <p class="hint">Start the camera coach first. It takes one photo each time you tick this.</p>
+      </div>
+      <button type="button" id="photo-take-btn">Take the photo</button>
+      <p id="photo-status" class="stack-top" role="status" aria-live="polite"></p>
+      <div id="photo-result" class="stack-top" hidden>
+        <h4>Your photo</h4>
+        <p id="photo-description"></p>
+        <div class="form-group">
+          <label for="photo-name">Name</label>
+          <input type="text" id="photo-name" maxlength="120" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="photo-alt">Alt text</label>
+          <textarea id="photo-alt" rows="3" maxlength="1000"></textarea>
+          <p class="hint">Saved inside the photo, and ready to paste when you share it. Change it if it's not right.</p>
+        </div>
+        <div class="camera-quick">
+          <button type="button" id="photo-keep-btn">Keep the photo</button>
+          <button type="button" class="secondary" id="photo-again-btn">Take it again</button>
+          <button type="button" class="secondary" id="photo-copy-btn">Copy the alt text</button>
+        </div>
+      </div>
       <h3 id="camera-ask-heading" class="stack-top">Ask about the picture</h3>
       <p>For things the coach can't tell you, like creases, your hair or what's behind you.</p>
       <p class="hint">This sends one picture from the camera, with your question, to your AI service, and uses
@@ -3088,7 +3131,8 @@
           c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
           c.toBlob(function(blob) {
             if (!blob || !coach.stream) { coach.busy = false; return; }
-            apiFetch('/api/camera/look', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob })
+            apiFetch('/api/camera/look' + (photoMode() === 'object' ? '?mode=object' : ''),
+                     { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob })
               .then(function(res) { return res.json().then(function(d) { return { ok: res.ok, d: d }; }); })
               .then(function(r) {
                 coach.busy = false;
@@ -3099,7 +3143,10 @@
                   var li = document.createElement('li'); li.textContent = t; tipsEl.appendChild(li);
                 });
                 moreEl.hidden = false;
-                if (r.d.say !== coach.last || Date.now() - coach.lastAt > REPEAT_AFTER) tell(r.d.say);
+                // For something else, the AI model gives the directions; here only the light is checked.
+                var quiet = photoMode() === 'object' && r.d.ok;
+                if (!quiet && (r.d.say !== coach.last || Date.now() - coach.lastAt > REPEAT_AFTER)) tell(r.d.say);
+                afterLook(r.d);
               })
               .catch(function() { coach.busy = false; });
           }, 'image/jpeg', 0.8);
@@ -3121,14 +3168,17 @@
                    'In Chrome, press Alt+Shift+A to reach it, then choose Allow.');
             }, 6000);
             var wanted = choice.value ? { deviceId: { exact: choice.value } } : {};
-            wanted.width = { ideal: 1280 }; wanted.height = { ideal: 720 };
+            wanted.width = { ideal: 1920 }; wanted.height = { ideal: 1080 };  // full size, for photos
             navigator.mediaDevices.getUserMedia({ video: wanted, audio: false }).then(function(stream) {
               clearTimeout(asking);
               coach.stream = stream;
               video.srcObject = stream; video.hidden = false;
               video.play().catch(function() {});
               btn.textContent = 'Stop the camera coach';
-              tell('The camera coach is on. Sit where you\'ll be recording, facing the camera.');
+              photo.okRuns = 0; photo.ready = false; photo.looks = 0; photo.nextLook = 0;
+              tell(photoMode() === 'object'
+                ? 'The camera coach is on. Hold up or put down ' + (whatEl.value.trim() || 'what you\'re photographing') + ' in front of the camera.'
+                : 'The camera coach is on. Sit where you\'ll be recording, facing the camera.');
               fillCameras();
               coach.timer = setInterval(look, EVERY);
             }).catch(function(err) {
@@ -3239,6 +3289,183 @@
           e.preventDefault();
           var q = document.getElementById('camera-question').value.trim();
           askAbout(q);
+        });
+
+        // ---- Taking a photo (core/camera_coach.py: check_object, sharpest, describe_photo, save_photo) ----
+        // Of the person, with the coach's directions, or of something else,
+        // with the AI model looking every few seconds (only then, and at most
+        // MAX_LOOKS times). A countdown with beeps, three shots, the sharpest
+        // kept; it's described, and saved only when the person says so.
+        var photoBtn = document.getElementById('photo-take-btn');
+        var whatGroup = document.getElementById('photo-what-group');
+        var whatEl = document.getElementById('photo-what');
+        var autoBox = document.getElementById('photo-auto');
+        var resultEl = document.getElementById('photo-result');
+        var descEl = document.getElementById('photo-description');
+        var nameEl = document.getElementById('photo-name');
+        var altEl = document.getElementById('photo-alt');
+        var keepBtn = document.getElementById('photo-keep-btn');
+        var statusEl = document.getElementById('photo-status');
+        var LOOK_EVERY = 6000, MAX_LOOKS = 20;
+        var photo = { taking: false, image: '', okRuns: 0, ready: false, looks: 0, lookBusy: false, nextLook: 0 };
+
+        function photoMode() {
+          var picked = section.querySelector('input[name="photo-of"]:checked');
+          return picked ? picked.value : 'me';
+        }
+        section.querySelectorAll('input[name="photo-of"]').forEach(function(r) {
+          r.addEventListener('change', function() {
+            whatGroup.hidden = photoMode() !== 'object';
+            photo.okRuns = 0; photo.ready = false; photo.looks = 0; photo.nextLook = 0;
+          });
+        });
+
+        function photoSay(text) {
+          if (speakBox.checked && window.speechSynthesis) {
+            statusEl.setAttribute('aria-live', 'off');
+            statusEl.textContent = text;
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(voiceUtterance(text));
+          } else {
+            statusEl.setAttribute('aria-live', 'polite');
+            statusEl.textContent = '';
+            setTimeout(function() { statusEl.textContent = text; }, 50);
+          }
+        }
+
+        function beep(pitch, length) {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          try {
+            var ctx = new AC(), osc = ctx.createOscillator(), gain = ctx.createGain();
+            osc.frequency.value = pitch;
+            gain.gain.setValueAtTime(0.18, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + length);
+            osc.connect(gain); gain.connect(ctx.destination);
+            osc.start(); osc.stop(ctx.currentTime + length + 0.02);
+            osc.onended = function() { ctx.close(); };
+          } catch (e) {}
+        }
+
+        function wait(ms) { return new Promise(function(done) { setTimeout(done, ms); }); }
+
+        function postJson(url, body) {
+          return apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+            .then(function(res) {
+              return res.json().catch(function() { return {}; }).then(function(d) {
+                if (!res.ok) throw new Error(d.detail || 'FreeHand hit a problem. Try again.');
+                return d;
+              });
+            });
+        }
+
+        // Called by the coach after each check (see look above).
+        function afterLook(result) {
+          if (photoMode() === 'me') {
+            photo.okRuns = result.ok ? photo.okRuns + 1 : 0;
+            if (autoBox.checked && photo.okRuns >= 2 && !photo.taking && resultEl.hidden) takePhoto(true);
+            return;
+          }
+          photo.okRuns = result.ok ? 1 : 0;
+          if (autoBox.checked && photo.ready && result.ok && !photo.taking && resultEl.hidden) { takePhoto(true); return; }
+          if (photo.lookBusy || photo.taking || Date.now() < photo.nextLook || !resultEl.hidden) return;
+          if (photo.looks >= MAX_LOOKS) {
+            if (photo.looks === MAX_LOOKS) {
+              photo.looks++;
+              tell('I\'ve stopped looking, to save your AI. Press Take the photo when you\'re ready, ' +
+                   'or stop and start the coach for more help.');
+            }
+            return;
+          }
+          photo.lookBusy = true; photo.looks++;
+          postJson('/api/camera/check-object', { image: drawFrame(1280), what: whatEl.value.trim() })
+            .then(function(d) {
+              photo.lookBusy = false; photo.nextLook = Date.now() + LOOK_EVERY;
+              photo.ready = !!d.ready;
+              if (coach.stream && !photo.taking) tell(d.say);
+              if (d.over_limit) photo.looks = MAX_LOOKS + 1;
+            })
+            .catch(function(err) {
+              photo.lookBusy = false; photo.nextLook = Date.now() + LOOK_EVERY;
+              photo.looks = MAX_LOOKS + 1;  // don't keep failing every few seconds
+              tell((err && err.message) || 'FreeHand couldn\'t look at the picture.');
+            });
+        }
+
+        function cameraReady() {
+          if (coach.stream && video.videoWidth) return Promise.resolve();
+          photoSay('Turning the camera on first.');
+          start();
+          var tries = 0;
+          return new Promise(function(done, fail) {
+            var t = setInterval(function() {
+              if (coach.stream && video.videoWidth) { clearInterval(t); wait(1200).then(done); }
+              else if (++tries > 40) { clearInterval(t); fail(new Error('The camera didn\'t start, so no photo was taken.')); }
+            }, 250);
+          });
+        }
+
+        function takePhoto(byItself) {
+          if (photo.taking) return;
+          photo.taking = true;
+          if (byItself) autoBox.checked = false;  // one photo each time it's ticked
+          coach.quietUntil = Date.now() + 120000;  // the coach stays quiet during the photo
+          resultEl.hidden = true;
+          cameraReady().then(function() {
+            if (window.speechSynthesis) window.speechSynthesis.cancel();
+            photoSay((byItself ? 'Everything looks right. ' : '') + 'Hold still. Taking it after three beeps.');
+            return wait(2600);
+          }).then(function() { beep(660, 0.12); return wait(900); })
+            .then(function() { beep(660, 0.12); return wait(900); })
+            .then(function() { beep(660, 0.12); return wait(900); })
+            .then(function() {
+              var shots = [];
+              function one() { shots.push(drawFrame(1920)); }
+              one(); beep(1320, 0.08);
+              return wait(250).then(one).then(function() { return wait(250); }).then(one).then(function() { return shots; });
+            })
+            .then(function(shots) {
+              photoSay('Got it. Looking at the photo, which takes a few seconds.');
+              return postJson('/api/camera/photo/pick', { images: shots, what: whatEl.value.trim() })
+                .then(function(d) { photo.image = shots[d.best] || shots[0]; return d; });
+            })
+            .then(function(d) {
+              photo.taking = false;
+              var what = whatEl.value.trim();
+              nameEl.value = photoMode() === 'object' ? (what || 'Photo') : 'Photo of me';
+              altEl.value = d.alt || '';
+              descEl.textContent = d.description || ('FreeHand couldn\'t describe it' + (d.error ? ': ' + d.error : '.') +
+                                                     ' You can still keep it.');
+              keepBtn.disabled = false;
+              resultEl.hidden = false;
+              photoSay(descEl.textContent + ' Press Keep the photo to save it, or Take it again.');
+              coach.quietUntil = Date.now() + Math.max(10000, descEl.textContent.length * 80);
+            })
+            .catch(function(err) {
+              photo.taking = false;
+              coach.quietUntil = 0;
+              photoSay((err && err.message) || 'The photo couldn\'t be taken. Try again.');
+            });
+        }
+
+        photoBtn.addEventListener('click', function() { takePhoto(false); });
+        document.getElementById('photo-again-btn').addEventListener('click', function() { takePhoto(false); });
+        keepBtn.addEventListener('click', function() {
+          if (!photo.image) return;
+          keepBtn.disabled = true;
+          postJson('/api/camera/photo/save', { image: photo.image, name: nameEl.value.trim(), alt: altEl.value.trim() })
+            .then(function(d) {
+              photoSay('Saved in your work folder as ' + d.saved_as + ', with its alt text.');
+              photo.okRuns = 0; photo.ready = false; photo.looks = 0; photo.nextLook = 0;
+            })
+            .catch(function(err) { keepBtn.disabled = false; photoSay((err && err.message) || 'The photo couldn\'t be saved.'); });
+        });
+        document.getElementById('photo-copy-btn').addEventListener('click', function() {
+          var text = altEl.value.trim();
+          if (!text) { photoSay('There\'s no alt text to copy yet.'); return; }
+          (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+            .then(function() { photoSay('Alt text copied.'); })
+            .catch(function() { altEl.select(); photoSay('Press Control C to copy the alt text, which is selected.'); });
         });
       })();
 

@@ -774,7 +774,8 @@ async def camera_look(request: Request):
     JPEG body) and gets back one short direction. Nothing is kept."""
     from core import camera_coach
     data = await request.body()
-    result = await asyncio.to_thread(camera_coach.look, data)
+    mode = "object" if request.query_params.get("mode") == "object" else "me"
+    result = await asyncio.to_thread(camera_coach.look, data, mode)
     if result.get("error"):
         raise HTTPException(status_code=400, detail=result["error"])
     return result
@@ -797,6 +798,57 @@ async def camera_ask(request: Request):
     if result.get("error"):
         raise HTTPException(status_code=400, detail=result["error"])
     return {"answer": result["answer"], "over_limit": bool(result.get("over_limit"))}
+
+
+def _camera_image(value) -> bytes:
+    import base64
+    import binascii
+    try:
+        return base64.b64decode(str(value or ""), validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="That picture couldn't be read.")
+
+
+@app.post("/api/camera/check-object", dependencies=[Depends(require_api_key)])
+async def camera_check_object(request: Request):
+    """Taking a photo of something: is it ready? Only while the person has
+    asked FreeHand to guide them. JSON: {"image", "what"}."""
+    from core import camera_coach
+    body = await request.json() or {}
+    result = await camera_coach.check_object(_camera_image(body.get("image")), str(body.get("what") or ""))
+    if result.get("error"):
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
+
+
+@app.post("/api/camera/photo/pick", dependencies=[Depends(require_api_key)])
+async def camera_photo_pick(request: Request):
+    """A few shots of the same photo: which is sharpest, and what's in it.
+    JSON: {"images": [base64 JPEG, ...], "what"}. Nothing is kept."""
+    from core import camera_coach
+    body = await request.json() or {}
+    images = [_camera_image(i) for i in (body.get("images") or [])[:5]]
+    if not images:
+        raise HTTPException(status_code=400, detail="No photo came from the camera.")
+    best = await asyncio.to_thread(camera_coach.sharpest, images)
+    if best < 0:
+        raise HTTPException(status_code=400, detail="That photo couldn't be read.")
+    said = await camera_coach.describe_photo(images[best], str(body.get("what") or ""))
+    return {"best": best, "description": said.get("description", ""), "alt": said.get("alt", ""),
+            "error": said.get("error", "")}
+
+
+@app.post("/api/camera/photo/save", dependencies=[Depends(require_api_key)])
+async def camera_photo_save(request: Request):
+    """Keep the photo: saved in the work folder's Photos folder, with its
+    alt text. JSON: {"image", "name", "alt"}."""
+    from core import camera_coach
+    body = await request.json() or {}
+    result = await asyncio.to_thread(camera_coach.save_photo, _camera_image(body.get("image")),
+                                     str(body.get("name") or ""), str(body.get("alt") or ""))
+    if result.get("error"):
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
 
 
 # ── Easier AI model setup (core/llm_providers.py) ─────────────────────
