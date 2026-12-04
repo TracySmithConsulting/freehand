@@ -2494,7 +2494,19 @@
           .catch(function() { if (!storedApiKey()) showSignedOut(true); });
       }
 
+      // Every request waits until the page has signed itself in (Init, below).
+      // Parts of the page ask FreeHand as soon as they load; on a new
+      // computer that was before the page had its key, so they got "not
+      // signed in": the welcome never appeared and the time zone save said
+      // "Not saved" (Dec 2026). If signing in stalls, go ahead after 8 s.
+      var signInDone;
+      var signInReady = new Promise(function(done) { signInDone = done; setTimeout(done, 8000); });
+
       function apiFetch(url, options) {
+        return signInReady.then(function() { return apiFetchNow(url, options); });
+      }
+
+      function apiFetchNow(url, options) {
         options = options || {};
         var headers = options.headers || {};
         var key = storedApiKey();
@@ -2626,7 +2638,12 @@
           if (input) { input.value = 'What can you help me with?'; input.focus(); }
           showStatus('The question is in the Command Box. Press Enter to ask it.', 'success');
         };
-        apiFetch('/api/setup').then(function(r) { return r.ok ? r.json() : null; }).then(function(s) {
+        // Asked only once the page is signed in (see Init below). It used to
+        // ask straight away, so on a new computer the first visit asked
+        // before the page had its key, got "not signed in", and the welcome
+        // never appeared (Dec 2026).
+        window.checkWelcome = function() {
+        return apiFetch('/api/setup').then(function(r) { return r.ok ? r.json() : null; }).then(function(s) {
           if (!s || !s.needed) return;
           var steps = (s.services && s.services.nvidia && s.services.nvidia.steps) || [];
           var list = el('welcome-backup-steps');
@@ -2635,6 +2652,7 @@
           box.hidden = false;
           show('name');
         }).catch(function() {});
+        };
       })();
 
       // ---- Was FreeHand updated while this page was open? ----
@@ -7537,12 +7555,13 @@
       // Sign in first (on this computer it's automatic), then load.
       useSignInLink().then(function() {
         return storedSession() ? null : ensureConsoleKey();
-      }).then(whoAmI).then(function(me) {
+      }).then(function() { signInDone(); }, function() { signInDone(); }).then(whoAmI).then(function(me) {
         if (!me) {
           if (!storedApiKey()) showSignIn();
           return;
         }
         refreshKeyButtons();
+        if (me.owner && window.checkWelcome) window.checkWelcome();
         loadTasks();
         loadTier();
         startApprovalsPolling();

@@ -71,6 +71,19 @@ def _model_name(config: dict) -> str:
     return f"{service} ({config.get('model', '')})"
 
 
+# No model set up yet: say where to set one up, instead of trying a
+# service with no key and showing its "401 Unauthorized" (Dec 2026: a new
+# Windows user got exactly that on his first message).
+NO_MODEL = ("FreeHand doesn't have an AI model yet, so it can't answer. Open the AI model page to choose one: "
+            "there's a free choice, and you don't need to know anything about AI. If you've just installed "
+            "FreeHand, reload the page and the welcome setup will walk you through it.")
+
+
+def _key_refused(status: int) -> str:
+    return (f"Your AI service didn't accept FreeHand's key (error {status}). On the AI model page, check the "
+            f"key is copied in full, or get a new one from the service.")
+
+
 def _failure_reason(status: Optional[int], timed_out: bool = False) -> str:
     if timed_out:
         return "it didn't respond in time"
@@ -102,7 +115,9 @@ async def call_llm(messages: List[Dict], tools: List[Dict] = None, config: dict 
         return msg
 
     from core.agent_config import get_llm_chain
-    chain = get_llm_chain() or [get_llm_config()]
+    chain = get_llm_chain()
+    if not chain:
+        return {"error": NO_MODEL}
     first_failure = None
     for i, cfg in enumerate(chain):
         last = i == len(chain) - 1
@@ -198,6 +213,8 @@ async def _call_one(messages: List[Dict], tools: Optional[List[Dict]], config: d
                     except Exception:
                         body_text = ""
                     last_error = f"LLM API error {resp.status}: {body_text}"
+                    if resp.status in (401, 403):
+                        last_error = _key_refused(resp.status)
                     # Only retry on retryable status codes
                     if resp.status not in RETRYABLE_STATUS:
                         return {"error": last_error}, status, False
