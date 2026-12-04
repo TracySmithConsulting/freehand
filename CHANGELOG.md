@@ -5,6 +5,45 @@ All notable changes to FreeHand will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.33] — 2026-12-04
+
+### Added
+
+- **Documents in a work folder.** Give FreeHand a folder, and it can read,
+  check, fix, edit, clean up, combine and create Word, PowerPoint, Excel,
+  PDF and Markdown files there. It checks accessibility (headings, alt
+  text, real lists, language), can look at how a page appears,
+  makes accessible PDFs, and adds pictures with alt text. For books:
+  comments and tracked changes, footnotes, a contents page, and combining
+  chapters while keeping their lists and footnotes. Edits check they're
+  changing the paragraph meant, and long jobs carry on where they stopped
+  instead of starting again (#123–#128, #130–#133).
+- **Screen reader walkthroughs:** notes while you record a walkthrough of
+  an app or website, then a draft report (#122).
+- **Take a photo,** on the camera coach page: of yourself, or of something
+  like a blanket you've made. FreeHand guides you, counts down with beeps,
+  takes three shots and keeps the sharpest, then describes it and writes
+  alt text. It's saved in your work folder only when you press Keep
+  (#135).
+
+### Changed
+
+- **The command box** empties when you send, and says what FreeHand is
+  doing while it works, quietly enough for a screen reader (#129).
+- **Long answers** that got cut off are asked for again with more room,
+  or in smaller pieces, instead of being taken as the end (#130).
+- **Outlook email:** searching with plain words finds the right email,
+  newest first, and FreeHand can open it (#134).
+
+### Fixed
+
+- **The welcome setup now appears on the first visit** on a new computer.
+  The page used to ask for it before it had signed itself in, so the
+  setup never showed, and the first message failed with "401". With no
+  AI model set up, FreeHand now says where to set one up, and a key that
+  isn't accepted says what to do (#136).
+- A test no longer locks FreeHand's database while the tests run (#134).
+
 ## [0.1.32] — 2026-11-23
 
 ### Added
