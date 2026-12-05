@@ -1391,6 +1391,14 @@ async def page_version():
         raise HTTPException(status_code=404, detail="Static files not found")
 
 
+@app.get("/api/new-version", dependencies=[Depends(require_api_key)])
+async def new_version():
+    """A newer FreeHand, if there is one, and how to get it (core/new_version.py).
+    Only the owner can update FreeHand, so only the owner is told."""
+    from core import new_version as nv
+    return await nv.check(APP_VERSION)
+
+
 @app.get("/health")
 async def health_check():
     # datetime.utcnow() is deprecated in Python 3.12+; utcnow() returns a
