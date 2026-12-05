@@ -257,6 +257,7 @@ TOOL_REGISTRY: Dict[str, str] = {
     "document_fix_accessibility": "read",
     "document_look": "read",
     "document_save_pdf": "read",
+    "document_make_book": "read",
     "document_picture": "read",
     "list_calendar_events": "read",
     "create_calendar_event": "write",
@@ -691,6 +692,20 @@ TOOL_SCHEMAS: Dict[str, Dict[str, Any]] = {
         "parameters": {"type": "object", "properties": {
             "file": {"type": "string", "description": "The file's name in the work folder"},
             "output": {"type": "string", "description": "What to call the PDF (optional)"}},
+            "required": ["file"]},
+    },
+    "document_make_book": {
+        "description": ("Make books for readers from a Word document in the work folder, text only (no recorded "
+                        "audio): a DAISY 2.02 book (a .zip for DAISY players and apps), an EPUB 3 e-book with "
+                        "accessibility metadata, and/or a web page (one .html file). Headings, lists, tables, "
+                        "pictures with alt text and footnotes carry over. Each is a new file beside the original."),
+        "parameters": {"type": "object", "properties": {
+            "file": {"type": "string", "description": "The Word document's name in the work folder"},
+            "formats": {"type": "array", "items": {"type": "string", "enum": ["daisy", "epub", "html"]},
+                        "description": "Which to make (default: all three)"},
+            "title": {"type": "string", "description": "The book's title, if not the document's own (optional)"},
+            "author": {"type": "string", "description": "Who wrote or published it, if not the document's own "
+                                                        "(optional)"}},
             "required": ["file"]},
     },
     "document_picture": {
@@ -1128,7 +1143,7 @@ You have access to the following tool categories:
 - read_text_file(path) — Read Markdown, text and CSV files
 - list_folder(path) — See what's in a folder FreeHand may read
 - walkthrough_report(recording, product, client, tasks) — Draft a screen reader walkthrough report from a recording
-- work_files, document_outline, document_check, document_edit, document_clean, document_combine, document_create, document_fix_accessibility, document_look, document_save_pdf, document_picture — Work on documents in the person's work folder (results are always new files)
+- work_files, document_outline, document_check, document_edit, document_clean, document_combine, document_create, document_fix_accessibility, document_look, document_save_pdf, document_make_book, document_picture — Work on documents in the person's work folder (results are always new files)
 - bring_in_new_memories(source) — Bring in what's new from Hermes, OpenClaw or the person's notes
 
 ### Browser Tools

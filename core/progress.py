@@ -88,6 +88,7 @@ DOCUMENT_STEPS = {
     "document_fix_accessibility": "Making an accessible copy of {file}",
     "document_look": "Looking at how {file} looks on the page",
     "document_save_pdf": "Saving {file} as a PDF",
+    "document_make_book": "Making books from {file}",
 }
 
 KEYWORD_STEPS = (
