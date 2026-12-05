@@ -1091,6 +1091,13 @@
     <button type="button" id="update-reload">Reload now</button>
     <button type="button" class="secondary" id="update-later">Later</button>
   </div>
+  <!-- Shown to the owner when a newer FreeHand is out (core/new_version.py) -->
+  <div id="new-version" class="update-notice" hidden>
+    <p id="new-version-text" role="status"></p>
+    <p><a id="new-version-page" href="https://github.com/TracySmithConsulting/freehand/releases" target="_blank"
+      rel="noopener">What's new in this version (opens in a new tab)</a></p>
+    <button type="button" class="secondary" id="new-version-later">Not now</button>
+  </div>
 
   <nav aria-label="Main navigation">
     <button type="button" id="nav-toggle" class="secondary" aria-expanded="false" aria-controls="nav-list">Menu</button>
@@ -2685,6 +2692,37 @@
         document.addEventListener('visibilitychange', function() { if (!document.hidden) check(); });
         window.addEventListener('focus', check);
       })();
+
+      // ---- Is there a newer FreeHand? ----
+      // Asked once when the owner opens the console. "Not now" hides it
+      // until the next version comes out.
+      window.checkNewVersion = function() {
+        var notice = document.getElementById('new-version');
+        if (!notice) return;
+        apiFetch('/api/new-version')
+          .then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(d) {
+            if (!d || !d.version) return;
+            try { if (localStorage.getItem('freehand-new-version-later') === d.version) return; } catch (e) {}
+            document.getElementById('new-version-page').href = d.page;
+            notice.hidden = false;
+            // Filled in after it's shown, so screen readers read it out.
+            setTimeout(function() {
+              document.getElementById('new-version-text').textContent =
+                'A new version of FreeHand, ' + d.version + ', is out. ' + d.how;
+            }, 200);
+            document.getElementById('new-version-later').onclick = function() {
+              try { localStorage.setItem('freehand-new-version-later', d.version); } catch (e) {}
+              notice.hidden = true;
+              // Back to what they'd do next: the welcome setup, if it's showing, else the command box.
+              var welcome = document.getElementById('welcome');
+              var next = (welcome && !welcome.hidden && welcome.querySelector('input, button')) ||
+                document.getElementById('command-input');
+              if (next) next.focus();
+            };
+          })
+          .catch(function() {});
+      };
 
       // ---- Status Region ----
       const statusRegion = document.getElementById('status-region');
@@ -7562,6 +7600,7 @@
         }
         refreshKeyButtons();
         if (me.owner && window.checkWelcome) window.checkWelcome();
+        if (me.owner && window.checkNewVersion) window.checkNewVersion();
         loadTasks();
         loadTier();
         startApprovalsPolling();

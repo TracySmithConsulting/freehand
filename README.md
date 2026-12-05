@@ -118,7 +118,10 @@ freehand start
   user account can read that file. On Windows without Docker, that setting
   isn't available, so it relies on the folder's normal Windows permissions.
 - **Chat apps are closed** until you add who may use them.
-- **Nothing is sent to us.** No telemetry and no data collection.
+- **Nothing is sent to us.** No telemetry and no data collection. Once a
+  day FreeHand asks GitHub which version is the newest, so it can tell you
+  when there's an update. That sends nothing about you. To stop it, add
+  `FREEHAND_UPDATE_CHECK=off` to FreeHand's `.env`.
 
 ## For developers
 
