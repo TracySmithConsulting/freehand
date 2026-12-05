@@ -5,11 +5,11 @@ All notable changes to FreeHand will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.34] — 2026-12-05
 
 ### Added
 
-- **A notice when a newer FreeHand is out.** FreeHand doesn't update
+- **A notice when a newer FreeHand is out (#138).** FreeHand doesn't update
   itself, so once a day it asks GitHub which version is the newest. When
   the owner opens the console, it says so and how to get it: on Windows,
   right-click the FreeHand icon by the clock and choose Update FreeHand.
