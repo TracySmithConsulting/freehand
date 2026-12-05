@@ -44,7 +44,7 @@ BUILTIN_GROUPS: dict[str, tuple[str, ...]] = {
     "walkthroughs": ("walkthrough_report",),
     "work": ("work_files", "document_outline", "document_check", "document_edit", "document_clean",
              "document_combine", "document_create", "document_fix_accessibility", "document_look",
-             "document_save_pdf", "document_picture"),
+             "document_save_pdf", "document_make_book", "document_picture"),
     "sheets": ("read_sheets", "read_sheet_range"),
     "browser": ("get_axtree", "take_screenshot", "navigate", "click", "fill",
                 "get_validation_summary", "save_checkpoint", "restore_checkpoint",
@@ -74,7 +74,7 @@ GROUP_SUMMARIES = {
     "work": ("documents in the work folder: read (with comments and tracked changes), check and fix "
              "accessibility, edit keeping the formatting (including the font), clean out comments and editor's "
              "notes, combine, create Word documents and PowerPoints, MAKE PICTURES and put them in, see how "
-             "pages look, and save PDFs"),
+             "pages look, save PDFs, and make DAISY books, EPUBs and web pages"),
     "browser": "work on web pages: click, fill in forms, screenshots",
 }
 
@@ -102,7 +102,8 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
              "presentation", "deck", "pdf", "pdfs", "excel", "xlsx", "spreadsheet", "folder", "file", "files",
              "edit", "combine", "merge", "accessible", "accessibility", "alt", "editor", "comments", "tracked",
              "markdown", "draft", "chapter", "chapters", "manuscript", "report", "proofread", "picture",
-             "pictures", "image", "images", "photo", "photos", "illustration", "looks", "layout"),
+             "pictures", "image", "images", "photo", "photos", "illustration", "looks", "layout",
+             "daisy", "epub", "ebook", "e-book", "html"),
     "walkthroughs": ("walkthrough", "walkthroughs", "walk-through", "recording", "recordings", "transcript",
                      "transcribe", "captions", "subtitles", "report"),
     "files": ("folder", "folders", "vault", "vaults", "note", "notes", "markdown", "md", "txt", "text",

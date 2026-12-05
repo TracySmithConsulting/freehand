@@ -4,7 +4,7 @@ freehand-mcp-broker design).
 Covers:
 - /mcp endpoint accepts JSON-RPC 2.0 requests
 - initialize handshake returns protocolVersion + capabilities
-- tools/list returns all 57 tools in MCP format
+- tools/list returns all 58 tools in MCP format
 - tools/call dispatches to execute_tool() with permission check
 - resources/list + resources/read serve vault files
 - Auth: X-API-Key required (same as /api/*)
@@ -71,7 +71,7 @@ class TestJsonRpcDispatch:
 class TestMcpToolsList:
     def test_returns_all_35_tools(self):
         tools = mcp_server._mcp_tools()
-        assert len(tools) == 57  # 45, walkthrough_report, and 11 work-folder tools (Nov 2026)
+        assert len(tools) == 58  # 45, walkthrough_report, and 12 work-folder tools (Dec 2026: document_make_book)
 
     def test_tool_shape_matches_mcp_spec(self):
         """Each tool must have name, description, inputSchema."""
@@ -286,7 +286,7 @@ class TestMcpHttpEndpoint:
         body = r.json()
         assert "result" in body
         assert "tools" in body["result"]
-        assert len(body["result"]["tools"]) == 57
+        assert len(body["result"]["tools"]) == 58
 
     def test_mcp_batch_request(self):
         """JSON-RPC supports batch requests; we must return a batch."""

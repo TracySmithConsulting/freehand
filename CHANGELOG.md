@@ -5,6 +5,16 @@ All notable changes to FreeHand will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **DAISY books, EPUBs and web pages.** FreeHand makes a DAISY 2.02 book
+  (text only), an EPUB 3 e-book with accessibility metadata, and a
+  one-file web page from a Word document in the work folder. Headings,
+  lists, tables, pictures with alt text and footnotes carry over.
+  FreeHand says if pictures have no alt text or headings skip a level.
+
 ## [0.1.34] — 2026-12-05
 
 ### Added

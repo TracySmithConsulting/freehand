@@ -313,7 +313,7 @@ PAGE_TOOLS = frozenset({
 WORK_TOOLS = frozenset({
     "work_files", "document_outline", "document_check", "document_edit", "document_clean",
     "document_combine", "document_create", "document_fix_accessibility", "document_look",
-    "document_save_pdf", "document_picture",
+    "document_save_pdf", "document_make_book", "document_picture",
 })
 
 
@@ -413,6 +413,11 @@ async def execute_tool(name: str, args: dict) -> dict:
                     from core import doc_render
                     result = await asyncio.to_thread(doc_render.save_pdf, str(args.get("file") or ""),
                                                      str(args.get("output") or ""))
+                elif name == "document_make_book":
+                    from core import doc_books
+                    result = await asyncio.to_thread(doc_books.make_book, str(args.get("file") or ""),
+                                                     args.get("formats"), str(args.get("title") or ""),
+                                                     str(args.get("author") or ""))
                 elif name == "document_picture":
                     from core import doc_images
                     result = await doc_images.add_picture(
