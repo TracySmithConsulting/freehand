@@ -24,6 +24,24 @@ SIZE = 640            # the model takes a 640 x 640 picture
 STRIDES = (8, 16, 32)
 MIN_SCORE = 0.7
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
+# A small file can unpack to a huge picture (a PNG of one colour, say), so
+# the size in pixels is checked before it's unpacked. 60 million is more
+# than a 48-megapixel phone photo.
+MAX_PIXELS = 60_000_000
+
+
+def _open(image: bytes):
+    """The picture, not yet unpacked. Too many pixels raises OSError, which
+    every caller already turns into "couldn't be read"."""
+    from PIL import Image
+    try:
+        picture = Image.open(io.BytesIO(image))
+    except Image.DecompressionBombError as e:
+        raise OSError(str(e)) from e
+    width, height = picture.size
+    if width * height > MAX_PIXELS:
+        raise OSError("The picture is too big.")
+    return picture
 
 # Head-and-shoulders framing, as a share of the picture.
 CENTRE_SLACK = 0.10   # face centre within 10% of the middle, side to side
@@ -232,7 +250,7 @@ def look(image: bytes, mode: str = "me") -> dict:
     import numpy as np
     from PIL import Image, UnidentifiedImageError
     try:
-        picture = Image.open(io.BytesIO(image)).convert("RGB")
+        picture = _open(image).convert("RGB")
     except (UnidentifiedImageError, OSError):
         return {"error": "That picture couldn't be read."}
     rgb = np.asarray(picture)
@@ -288,7 +306,7 @@ NO_PICTURES = ("Your AI model couldn't look at the picture. Some models can't se
 def _small_jpeg(image: bytes) -> Optional[bytes]:
     from PIL import Image, UnidentifiedImageError
     try:
-        picture = Image.open(io.BytesIO(image)).convert("RGB")
+        picture = _open(image).convert("RGB")
     except (UnidentifiedImageError, OSError):
         return None
     picture.thumbnail((ASK_SIDE, ASK_SIDE))
@@ -408,7 +426,7 @@ def sharpness(image: bytes) -> float:
     import numpy as np
     from PIL import Image, UnidentifiedImageError
     try:
-        picture = Image.open(io.BytesIO(image)).convert("L")
+        picture = _open(image).convert("L")
     except (UnidentifiedImageError, OSError):
         return -1.0
     picture.thumbnail((SHARP_SIDE, SHARP_SIDE))
@@ -486,7 +504,7 @@ def save_photo(image: bytes, name: str = "", alt: str = "") -> dict:
     if not place:
         return {"error": documents.NO_FOLDER}
     try:
-        picture = Image.open(io.BytesIO(image)).convert("RGB")
+        picture = _open(image).convert("RGB")
     except (UnidentifiedImageError, OSError):
         return {"error": "That photo couldn't be read."}
     photos = place / "Photos"

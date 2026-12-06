@@ -828,8 +828,9 @@ async def handle_callback(
     if created is not None:
         age = (datetime.now(timezone.utc) - created).total_seconds()
         if age > PENDING_STATE_TTL_SECONDS:
-            # Drop and reject
-            pending.pop(state, None)
+            # Drop and reject. The entry is kept under the inner state, not
+            # the whole state parameter (which is JSON).
+            pending.pop(inner_state, None)
             _save_oauth_settings(settings)
             raise HTTPException(status_code=400, detail="State parameter expired")
 
@@ -959,8 +960,13 @@ async def test_connection(service: str, label: str = "default"):
         raise HTTPException(status_code=501, detail=f"Connector not implemented: {service}")
 
     try:
+        # The connectors' test() is async; without await the answer was a
+        # coroutine, never True or False.
+        import inspect
         valid = connector.test(conn["token_data"])
-        return {"service": service, "label": label, "valid": valid}
+        if inspect.isawaitable(valid):
+            valid = await valid
+        return {"service": service, "label": label, "valid": bool(valid)}
     except Exception as e:
         return {"service": service, "label": label, "valid": False, "error": str(e)}
 
