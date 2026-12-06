@@ -5,6 +5,24 @@ All notable changes to FreeHand will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- **Jobs that work on their own ask first.** A scheduled job where
+  FreeHand works on its own (with its tools, on the job's words) now
+  needs your OK before it's saved, even at Full access, and so does a
+  change to what it does. A web page or email FreeHand read could
+  otherwise have set one up to run every day. Reminders, to-do lists and
+  checks still save straight away. You approve in FreeHand's Approvals,
+  or from the chat app you asked in.
+- **Jobs set up from Telegram, Slack or WhatsApp keep that chat's rules.**
+  When they run, anything that changes things asks first in that chat,
+  as it would have when you set the job up. They used to run as if
+  asked on FreeHand's own page, skipping that question.
+- **A running job or a team member can't set up jobs,** even if the AI
+  tries.
+
 ## [0.1.36] — 2026-12-06
 
 ### Security

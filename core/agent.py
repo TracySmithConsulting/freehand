@@ -275,6 +275,39 @@ def _approval_hint(source: str, approval_id) -> str:
             "(Approve or Deny). A yes in the chat doesn't approve it.")
 
 
+def _job_approval(description: str, tool: str, args: dict, source: str, caller_id: str) -> str:
+    """Hold a job that will act on its own (or a change to what it does)
+    for the person's approval, even at Full access. Approving it saves it
+    (core/security.py re_execute_approval, run_job_tool)."""
+    result = intercept_action(
+        "oauth_access", description,
+        {"tool": tool, "args": args, "source": source, "caller_id": caller_id},
+        source, caller_id, force_confirm=True,
+    )
+    if not result.get("approval_id"):
+        return json.dumps({"saved": False, "problem": (
+            "FreeHand's permission level doesn't allow setting up jobs that work on their own. "
+            "Reminders, to-do lists and checks still work.")})
+    return json.dumps({
+        "saved": False,
+        "waiting_for_approval": True,
+        "approval_id": result["approval_id"],
+        "tell_the_person": ("A job that works on its own needs their OK before it's saved. "
+                            + _approval_hint(source, result["approval_id"])),
+    })
+
+
+def run_job_tool(tool: str, args: dict, source: str, caller_id: str) -> dict:
+    """An approved schedule_job or manage_jobs call, saved now, with where it
+    was asked from (so the job still reports back to that chat)."""
+    from core import manage_jobs, schedule_job
+    if tool == schedule_job.TOOL:
+        out = schedule_job.run_tool(args, source, caller_id)
+    else:
+        out = manage_jobs.run_tool(args, source, caller_id, "")
+    return {"content": out}
+
+
 def describe_action(tool: str, args: dict) -> str:
     """What an approval is for, in words the person can decide on: who an
     email goes to and what it says, what a post says. It used to say only
@@ -975,8 +1008,12 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
             continue
 
         if tool_name == manage_jobs.TOOL and not job and not member:
+            asking = await asyncio.to_thread(manage_jobs.change_needs_approval, tool_args)
             try:
-                out = await asyncio.to_thread(manage_jobs.run_tool, tool_args, source, caller_id, command)
+                if asking:
+                    out = _job_approval(asking, tool_name, tool_args, source, caller_id)
+                else:
+                    out = await asyncio.to_thread(manage_jobs.run_tool, tool_args, source, caller_id, command)
             except Exception as e:
                 out = json.dumps({"problem": f"That couldn't be done: {str(e)[:150]}"})
             messages.append(llm_resp)
@@ -985,10 +1022,18 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
             continue
 
         if tool_name == schedule_job.TOOL:
-            # Saving a job the person asked for: no approval needed. What it
-            # does when it runs goes through the usual permission rules.
+            # Reminders, to-do lists and checks save straight away. An AI job
+            # asks first (it acts on its words every time it runs), and a
+            # running job or a team member can't make jobs at all, even if
+            # the model calls the tool without being offered it.
             try:
-                out = await asyncio.to_thread(schedule_job.run_tool, tool_args, source, caller_id)
+                if job or member:
+                    out = json.dumps({"saved": False, "problem": "Scheduled jobs and team members can't set up jobs."})
+                elif schedule_job.uses_tools(tool_args):
+                    out = _job_approval(schedule_job.approval_text(tool_args), tool_name, tool_args,
+                                        source, caller_id)
+                else:
+                    out = await asyncio.to_thread(schedule_job.run_tool, tool_args, source, caller_id)
             except Exception as e:
                 out = json.dumps({"saved": False, "problem": f"The job couldn't be saved: {str(e)[:150]}"})
             messages.append(llm_resp)

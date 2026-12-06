@@ -298,6 +298,26 @@ def target(source: str, caller_id: str) -> dict:
     return {"channel": "web"}
 
 
+def uses_tools(args: dict) -> bool:
+    """An AI job: when it runs, FreeHand works with its tools on the job's
+    words, as if the person had asked. So saving one asks first (security
+    pass 2, C2): a web page or email FreeHand reads could otherwise set one
+    up. Reminders, to-do lists and checks don't use tools (a check's AI
+    summary has none), so they stay free."""
+    args = args if isinstance(args, dict) else {}
+    return str(args.get("type") or "remind").strip().lower() == "think"
+
+
+def approval_text(args: dict) -> str:
+    """What the person decides on: the job's words and how often."""
+    args = args if isinstance(args, dict) else {}
+    what = str(args.get("what") or args.get("title") or "").strip()[:200]
+    repeat = str(args.get("repeat") or "once").strip().lower()
+    often = {"once": "once", "hourly": "every hour", "daily": "every day", "weekdays": "every weekday",
+             "weekly": "every week", "monthly": "every month"}.get(repeat, repeat)
+    return f'Set up a scheduled job where FreeHand works on its own, {often}: "{what}"'
+
+
 def run_tool(args: dict, source: str = "", caller_id: str = "") -> str:
     """The model's schedule_job tool. Returns JSON for the model."""
     from core import scheduler

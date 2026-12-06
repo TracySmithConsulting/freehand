@@ -519,6 +519,10 @@ def _payload_of(row: dict) -> dict:
     return payload if isinstance(payload, dict) else {}
 
 
+# Held by core/agent.py _job_approval: saved, not run, when approved.
+JOB_TOOLS = ("schedule_job", "manage_jobs")
+
+
 def _remote_release_refusal(tool: str) -> Optional[str]:
     """Why a chat gateway may NOT release this tool (None if it may).
 
@@ -528,6 +532,8 @@ def _remote_release_refusal(tool: str) -> Optional[str]:
     from core.agent_config import get_tool_permission
     from core.tools import composio_registry as _composio_registry
     from core.tools import registry as _registry
+    if tool in JOB_TOOLS:
+        return None  # saving a job the same chat asked for (core/agent.py _job_approval)
     if get_tool_permission(tool) == "unknown":
         return f"'{tool}' is not a registered tool, so it can only be approved in the FreeHand web console."
     if _registry.is_destructive_tool(tool) or _composio_registry.is_destructive_tool(tool):
@@ -578,7 +584,13 @@ async def re_execute_approval(approval_id: int, approver: str = "local") -> dict
     from core import people
     token = people.set_current(str(row.get("person") or people.OWNER_ID))
     try:
-        result = await _agent.execute_tool(tool, args)
+        if tool in JOB_TOOLS:
+            import asyncio
+            result = await asyncio.to_thread(_agent.run_job_tool, tool, args,
+                                             str(payload.get("source") or ""),
+                                             str(payload.get("caller_id") or ""))
+        else:
+            result = await _agent.execute_tool(tool, args)
     finally:
         people.reset(token)
     return {"re_executed": True, "tool": tool, "result": result}
