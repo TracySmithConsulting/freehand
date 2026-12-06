@@ -1,0 +1,8 @@
+# Keeps the pinned GitHub Actions (full commit ids) up to date, with a
+# pull request to review, weekly.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

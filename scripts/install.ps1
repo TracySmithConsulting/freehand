@@ -25,6 +25,7 @@ function Install-FreeHand {
     $ProgressPreference = "SilentlyContinue"  # Windows PowerShell's progress bar makes downloads very slow
 
     $url = "https://github.com/TracySmithConsulting/freehand/releases/download/helper-latest/FreeHand.exe"
+    $sumsUrl = "https://github.com/TracySmithConsulting/freehand/releases/download/helper-latest/SHA256SUMS"
     $dir = if ($env:FREEHAND_APP_DIR) { $env:FREEHAND_APP_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\FreeHand" }
     $exe = Join-Path $dir "FreeHand.exe"
     $download = "$exe.download"
@@ -46,6 +47,28 @@ function Install-FreeHand {
     if ((Get-Item $download).Length -lt 50KB -or $b0 -ne 0x4D -or $b1 -ne 0x5A) {
         Remove-Item $download -ErrorAction SilentlyContinue
         Stop-Install "what was downloaded isn't the FreeHand app, so it wasn't used."; return
+    }
+
+    # Its fingerprint (SHA-256) must match the one published with it, so a
+    # broken or swapped download isn't used. Older releases have no
+    # fingerprint file: then it says so and carries on.
+    $expected = $null
+    try {
+        $sums = (Invoke-WebRequest -Uri $sumsUrl -UseBasicParsing).Content
+        if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
+        foreach ($line in ($sums -split "`n")) {
+            if ($line.Trim() -match '^([0-9a-fA-F]{64})\s+\*?FreeHand\.exe$') { $expected = $Matches[1].ToLower() }
+        }
+    } catch { $expected = $null }
+    if ($expected) {
+        $actual = (Get-FileHash -Algorithm SHA256 -Path $download).Hash.ToLower()
+        if ($actual -ne $expected) {
+            Remove-Item $download -ErrorAction SilentlyContinue
+            Stop-Install "what was downloaded doesn't match the fingerprint published with it, so it wasn't used. Try again in a minute, and if it happens again, tell FreeHand's makers."; return
+        }
+        Write-Host "Its fingerprint matches the one published with it."
+    } else {
+        Write-Host "Its fingerprint couldn't be checked: none was published with this version."
     }
 
     $signature = Get-AuthenticodeSignature -FilePath $download

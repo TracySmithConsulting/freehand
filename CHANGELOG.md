@@ -26,6 +26,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what it showed could reach the AI. FreeHand now follows each redirect
   itself and checks every address first. It also checks WebSockets and
   turns off service workers, which went round the check too.
+- **The installers check what they download.** Each release now
+  publishes fingerprints (SHA-256) of its files. The Windows install
+  checks FreeHand.exe against the one published with it. The Linux
+  install gets the settings file from its own release and checks it, so
+  a broken or swapped file isn't used.
+- **Proof of where FreeHand's files come from.** Releases, the Windows
+  app and the Docker images now carry GitHub's signed record that they
+  were built by FreeHand's own workflows from its code. Anyone can check
+  with `gh attestation verify`. The images also list what's inside them.
+- **Tighter release machinery.** Every GitHub Action FreeHand's
+  workflows use is pinned to an exact version, with Dependabot offering
+  updates. Workflows start read-only, and publishing to PyPI gets only
+  its own key, not every secret.
 - **A running job or a team member can't set up jobs,** even if the AI
   tries.
 
