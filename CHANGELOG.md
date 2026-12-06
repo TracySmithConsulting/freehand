@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   When they run, anything that changes things asks first in that chat,
   as it would have when you set the job up. They used to run as if
   asked on FreeHand's own page, skipping that question.
+- **Web pages can't reach this computer through a redirect.** FreeHand
+  already refused pages on this computer and your local network, but a
+  frame or picture inside a page could get there by redirecting, and
+  what it showed could reach the AI. FreeHand now follows each redirect
+  itself and checks every address first. It also checks WebSockets and
+  turns off service workers, which went round the check too.
 - **A running job or a team member can't set up jobs,** even if the AI
   tries.
 

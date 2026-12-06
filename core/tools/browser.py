@@ -56,7 +56,7 @@ from core.security import intercept_action, PROJECT_ROOT
 
 import ipaddress
 import socket
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 
 class PageNotAllowed(Exception):
@@ -485,6 +485,42 @@ def _extract_validation_summary(page) -> dict:
         }
 
 
+# ── Following redirects, checking each step ───────────────────────────────────
+
+REDIRECTS = (301, 302, 303, 307, 308)
+MAX_REDIRECTS = 10
+
+
+async def _follow_checked(route, url: str, allowed) -> None:
+    """Fetch what the page asked for, following redirects one step at a time
+    and checking each address with ``allowed`` (async, address -> bool)
+    before going there. Refused or broken: the request fails, like a page
+    that doesn't exist."""
+    try:
+        if not await allowed(url):
+            await route.abort()
+            return
+        method = None
+        for _ in range(MAX_REDIRECTS + 1):
+            response = await route.fetch(url=url, max_redirects=0, **({"method": method} if method else {}))
+            location = response.headers.get("location") if response.status in REDIRECTS else None
+            if not location:
+                await route.fulfill(response=response)
+                return
+            url = urljoin(url, location)
+            if response.status == 303 or (response.status in (301, 302) and route.request.method == "POST"):
+                method = "GET"
+            if not await allowed(url):
+                await route.abort()
+                return
+        await route.abort()  # too many redirects
+    except Exception:
+        try:
+            await route.abort()
+        except Exception:
+            pass
+
+
 # ── Shared Browser Page Helper ─────────────────────────────────────────────────
 
 async def _get_page(url: str, mode: str = "headless", timeout: int = 30000):
@@ -503,27 +539,39 @@ async def _get_page(url: str, mode: str = "headless", timeout: int = 30000):
     browser, strategy = await _launch_browser(headless=headless)
 
     # Attach network capture handlers if active
-    context = await browser.new_context()
+    # No service workers: their requests don't pass through the guard.
+    context = await browser.new_context(service_workers="block")
 
     # Everything the page loads (frames, scripts, pictures) must be on the
     # internet too, or a page could show this computer's services in a frame.
+    # Redirects too: the browser doesn't send a redirect's next address
+    # through the guard, so FreeHand fetches each step itself and checks
+    # every address before following it (security pass 2, C4).
     allowed_hosts: dict = {}
+
+    async def _allowed(address: str) -> bool:
+        parts = urlsplit(address)
+        key = (parts.scheme, parts.hostname, parts.port)
+        if key not in allowed_hosts:
+            allowed_hosts[key] = (await asyncio.to_thread(page_refusal, address)) is None
+        return allowed_hosts[key]
 
     async def _guard(route):
         request_url = route.request.url
-        parts = urlsplit(request_url)
-        if parts.scheme in ("data", "blob", "about"):
+        if urlsplit(request_url).scheme in ("data", "blob", "about"):
             await route.continue_()
             return
-        key = (parts.scheme, parts.hostname, parts.port)
-        if key not in allowed_hosts:
-            allowed_hosts[key] = (await asyncio.to_thread(page_refusal, request_url)) is None
-        if allowed_hosts[key]:
-            await route.continue_()
-        else:
-            await route.abort()
+        await _follow_checked(route, request_url, _allowed)
 
     await context.route("**/*", _guard)
+    # WebSockets don't go through route() either: the same check.
+    if hasattr(context, "route_web_socket"):
+        async def _guard_socket(ws):
+            if await _allowed(ws.url.replace("ws", "http", 1)):
+                ws.connect_to_server()
+            else:
+                await ws.close()
+        await context.route_web_socket("**/*", _guard_socket)
     if _CAPTURE_ACTIVE:
 
         async def _on_request(request):
@@ -543,7 +591,7 @@ async def _get_page(url: str, mode: str = "headless", timeout: int = 30000):
     except Exception:
         pass
 
-    # A redirect isn't routed, so check where the page ended up.
+    # Redirects are followed by _follow_checked; this stays as a second check.
     landed = page.url or ""
     if landed not in ("", "about:blank", url):
         refusal = await asyncio.to_thread(page_refusal, landed)

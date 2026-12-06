@@ -52,7 +52,7 @@ dev = [
     "twine",
 ]
 browser = [
-    "playwright>=1.40",
+    "playwright>=1.48",
 ]
 # Speech to text on this computer: voice notes and the console's Speak
 # button (core/voice.py). Included in the Docker image.
