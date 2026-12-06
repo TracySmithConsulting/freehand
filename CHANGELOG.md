@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A team member can't take over your accounts.** A member can connect
+  accounts named after them, like thandi-personal, but if you had already
+  connected one with such a name, they could connect it again and make it
+  theirs. FreeHand now refuses: an account already connected is only
+  reconnected by whoever it belongs to.
+
+### Security
+
 - **Jobs that work on their own ask first.** A scheduled job where
   FreeHand works on its own (with its tools, on the job's words) now
   needs your OK before it's saved, even at Full access, and so does a
