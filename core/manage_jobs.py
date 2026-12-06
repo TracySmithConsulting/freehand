@@ -260,6 +260,21 @@ def _delete(job_id: int) -> None:
 
 # ── The tool ──────────────────────────────────────────────────────────
 
+def change_needs_approval(args: dict) -> Optional[str]:
+    """For a change to what an AI job does (its words are the request it
+    runs with): the approval text. None when it can go ahead (security
+    pass 2, C2)."""
+    from core import people
+    args = args if isinstance(args, dict) else {}
+    if str(args.get("action") or "").strip().lower() != "change" or not str(args.get("what") or "").strip():
+        return None
+    row = _job(args.get("job_id"), people.current())
+    if row is None or row.get("kind") != "think":
+        return None
+    return (f'Change what the scheduled job "{row["title"]}" does to: '
+            f'"{str(args.get("what")).strip()[:200]}"')
+
+
 def run_tool(args: dict, source: str = "", caller_id: str = "", command: str = "") -> str:
     """The model's manage_jobs tool. Returns JSON for the model."""
     from core import people

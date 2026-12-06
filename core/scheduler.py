@@ -689,6 +689,23 @@ def backfill_next_run() -> dict:
     return {"deduped": deduped, "backfilled": backfilled}
 
 
+def asked_from(deliver_to) -> tuple:
+    """(source, caller_id) a job runs with: the chat app it was set up from,
+    so its write tools ask first there, as they would have when it was set
+    up (core/agent.py, remote sources). From the web page or the CLI: "cli".
+    Security pass 2, C3."""
+    from core.security import REMOTE_SOURCES
+    try:
+        target = json.loads(deliver_to) if isinstance(deliver_to, str) else (deliver_to or {})
+    except ValueError:
+        target = {}
+    target = target if isinstance(target, dict) else {}
+    channel = str(target.get("channel") or "")
+    if channel in REMOTE_SOURCES and target.get("to"):
+        return channel, str(target["to"])
+    return "cli", ""
+
+
 def run_action(action, person: str = "owner") -> str:
     """A "do" job's work, in code. Returns the message to send.
 
@@ -832,8 +849,10 @@ def run_due_tasks(now: Optional[datetime] = None) -> dict:
                 # and at most JOB_STEPS steps (core/agent.py, job=True). As a
                 # team member: its own setup and limits (core/team.py).
                 as_member = {"member": _member_for(row)} if row["team_member"] else {}
+                source, caller_id = asked_from(row["deliver_to"])
                 result = _run_coro(run_agent(_due_prompt(row["title"]), max_turns=JOB_STEPS,
-                                             source="cli", job=True, person=person, **as_member))
+                                             source=source, caller_id=caller_id, job=True,
+                                             person=person, **as_member))
                 _add_usage(conn, row["id"], result.get("usage"), now)
             error = result.get("error")
             reply = (result.get("text") or "").strip()
