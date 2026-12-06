@@ -17,8 +17,12 @@ replace ``local_user_id()`` with its authenticated application user id.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
+import secrets
+import time
 import uuid
 from urllib.parse import quote, urlencode
 from datetime import datetime, timezone
@@ -58,6 +62,12 @@ BASE_URL = os.environ.get("COMPOSIO_BASE_URL", "https://backend.composio.dev").r
 VAULT_DIR = Path(__file__).parent.parent.parent / "vault"
 IDENTITY_PATH = VAULT_DIR / "composio_identity.json"
 ACCOUNTS_PATH = VAULT_DIR / "composio_accounts.json"
+# One-time codes for connections in progress. The return page Composio
+# sends the person back to needs no key, so it only records an account
+# when the address carries the code FreeHand made when the connection
+# started (security pass 2, C9). Only a hash is kept.
+PENDING_PATH = VAULT_DIR / "composio_pending.json"
+PENDING_LIFETIME = 3600
 
 SERVICE_AUTH_CONFIG_ENV = {
     "facebook": "COMPOSIO_AUTH_CONFIG_FACEBOOK",
@@ -223,6 +233,54 @@ async def _request_json(method: str, path: str, payload: Optional[dict] = None) 
         raise ComposioError(f"Could not reach Composio: {exc}") from exc
 
 
+def _pending_key(service: str, label: str) -> str:
+    return f"{service.lower()}:{label}"
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _live_pending() -> dict:
+    data = _read_json(PENDING_PATH, {})
+    if not isinstance(data, dict):
+        return {}
+    now = time.time()
+    return {k: v for k, v in data.items()
+            if isinstance(v, dict) and now - float(v.get("at", 0)) < PENDING_LIFETIME}
+
+
+def start_pending(service: str, label: str) -> str:
+    """A fresh one-time code for this connection; replaces any earlier one."""
+    token = secrets.token_urlsafe(24)
+    data = _live_pending()
+    data[_pending_key(service, label)] = {"hash": _hash(token), "at": time.time(), "id": ""}
+    _write_json(PENDING_PATH, data)
+    return token
+
+
+def _note_pending_id(service: str, label: str, connected_account_id: str) -> None:
+    data = _live_pending()
+    entry = data.get(_pending_key(service, label))
+    if entry is not None:
+        entry["id"] = connected_account_id
+        _write_json(PENDING_PATH, data)
+
+
+def take_pending(service: str, label: str, token: str) -> Optional[dict]:
+    """The connection in progress, if ``token`` is its code; used once."""
+    if not token:
+        return None
+    data = _live_pending()
+    key = _pending_key(service, label)
+    entry = data.get(key)
+    if not entry or not hmac.compare_digest(str(entry.get("hash", "")), _hash(token)):
+        return None
+    data.pop(key)
+    _write_json(PENDING_PATH, data)
+    return entry
+
+
 async def create_connect_link(
     service: str,
     label: str,
@@ -265,20 +323,21 @@ async def create_connect_link(
     connected_account_id = data.get("connected_account_id")
     if isinstance(connected_account_id, str) and connected_account_id:
         remember_account(service, label, user_id, connected_account_id, "initiated")
+        _note_pending_id(service, label, connected_account_id)
     return data
 
 
 async def get_connected_account(connected_account_id: str) -> dict:
     return await _request_json(
         "GET",
-        f"/api/v3.1/connected_accounts/{connected_account_id}",
+        f"/api/v3.1/connected_accounts/{quote(connected_account_id, safe='')}",
     )
 
 
 async def delete_connected_account(connected_account_id: str) -> dict:
     return await _request_json(
         "DELETE",
-        f"/api/v3.1/connected_accounts/{connected_account_id}",
+        f"/api/v3.1/connected_accounts/{quote(connected_account_id, safe='')}",
     )
 
 
