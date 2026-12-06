@@ -1233,11 +1233,17 @@ async def _connections_auth(request: Request) -> None:
             if not accounts.member_label_ok(label, who):
                 raise HTTPException(status_code=403, detail="Name your own account after you, for example "
                                                             f"{who}-personal.")
-            if any(accounts.owners().get(accounts.key(k, service, label)) not in (None, who)
-                   for k in accounts.KINDS):
+            current = [accounts.owners().get(accounts.key(k, service, label)) for k in accounts.KINDS]
+            if any(whose not in (None, who) for whose in current):
                 raise HTTPException(status_code=403, detail="That account is someone else's.")
             import importlib  # core.oauth's "router" is the APIRouter, not the module
-            accounts.claim(importlib.import_module("core.oauth.router").kind_for(service), service, label, who)
+            router_module = importlib.import_module("core.oauth.router")
+            # An account nobody claimed is the owner's (core/accounts.py), so
+            # one already connected under this name isn't the member's to
+            # take over, even when its name starts with theirs.
+            if who not in current and router_module.is_connected(service, label):
+                raise HTTPException(status_code=403, detail="That account is someone else's.")
+            accounts.claim(router_module.kind_for(service), service, label, who)
         return
     await require_api_key(request)
     person = getattr(request.state, "person", people.OWNER_ID)

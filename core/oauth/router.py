@@ -374,6 +374,25 @@ def kind_for(service: str) -> str:
     return "app" if service in ALLOWED_SERVICES else "oc"
 
 
+def is_connected(service: str, label: str) -> bool:
+    """Whether an account with this service and label is already connected,
+    in any of the three places accounts live (core/accounts.py). A member
+    may only connect a new one, or reconnect their own (server.py)."""
+    service, label = (service or "").lower(), (label or "default").lower()
+    if any(str(c.get("label", "")).lower() == label for c in list_connections(service)):
+        return True
+    try:
+        import importlib
+        _composio = importlib.import_module("core.oauth.composio")
+        if any(str(a.get("label", "")).lower() == label for a in _composio.list_accounts(service)):
+            return True
+    except Exception:
+        pass
+    from core.oauth import open_connector as _oc
+    return any(a["service"].lower() == service and a["label"].lower() == label
+               for a in _oc.list_accounts())
+
+
 @router.get("")
 async def list_integrations(request: Request):
     from core import accounts, people

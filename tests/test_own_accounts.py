@@ -142,3 +142,37 @@ def test_when_she_leaves_her_own_account_is_disconnected(office, monkeypatch):
     r = clients["owner"].request("DELETE", "/api/people/thandi", json={})
     assert r.status_code == 200, r.text
     assert disconnected == [("gmail", "thandi-personal")]
+
+
+# Security pass 2, C8: an account nobody claimed is the owner's, so a
+# member can't take over the owner's "thandi-work" by connecting it again.
+
+def test_a_member_cant_take_over_the_owners_account_named_after_them(office):
+    clients, connected, started, _ = office
+    connected.append({"service": "gmail", "label": "thandi-work", "display": "tracy@example.com", "scopes": []})
+    assert connect(clients, "thandi", "thandi-work").status_code == 403
+    assert connect(clients, "thandi", "THANDI-WORK").status_code == 403
+    assert started == []
+    assert accounts.owner_of("oc:gmail:thandi-work") == people.OWNER_ID
+
+
+def test_a_member_still_reconnects_their_own_account(office):
+    clients, connected, started, _ = office
+    assert connect(clients, "thandi", "thandi-personal").status_code == 302
+    connected.append({"service": "gmail", "label": "thandi-personal", "display": "thandi@example.com", "scopes": []})
+    assert connect(clients, "thandi", "thandi-personal").status_code == 302
+    assert started == [("gmail", "thandi-personal")] * 2
+
+
+def test_the_owners_app_sign_in_is_protected_too(office, monkeypatch):
+    clients, _, started, _ = office
+    # Another test may have reloaded the module, so patch the one in use now.
+    monkeypatch.setattr(importlib.import_module("core.oauth.router"), "list_connections",
+                        lambda service=None: [{"service": "gmail", "label": "thandi-work"}] if service == "gmail" else [])
+    assert connect(clients, "thandi", "thandi-work").status_code == 403 and started == []
+
+
+def test_the_owner_can_still_reconnect_any_account(office):
+    clients, connected, started, _ = office
+    connected.append({"service": "gmail", "label": "thandi-work", "display": "tracy@example.com", "scopes": []})
+    assert connect(clients, "owner", "thandi-work").status_code == 302
