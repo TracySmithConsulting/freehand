@@ -532,8 +532,8 @@ def _remote_release_refusal(tool: str) -> Optional[str]:
     from core.agent_config import get_tool_permission
     from core.tools import composio_registry as _composio_registry
     from core.tools import registry as _registry
-    if tool in JOB_TOOLS:
-        return None  # saving a job the same chat asked for (core/agent.py _job_approval)
+    if tool in JOB_TOOLS or tool == "open_pages_after_reading":
+        return None  # a job, or web pages after reading, for the same chat (core/page_guard.py)
     if get_tool_permission(tool) == "unknown":
         return f"'{tool}' is not a registered tool, so it can only be approved in the FreeHand web console."
     if _registry.is_destructive_tool(tool) or _composio_registry.is_destructive_tool(tool):
@@ -584,7 +584,14 @@ async def re_execute_approval(approval_id: int, approver: str = "local") -> dict
     from core import people
     token = people.set_current(str(row.get("person") or people.OWNER_ID))
     try:
-        if tool in JOB_TOOLS:
+        if tool == "open_pages_after_reading":
+            from core import page_guard
+            page_guard.grant(str(row.get("person") or people.OWNER_ID),
+                             str(payload.get("source") or ""), str(payload.get("caller_id") or ""))
+            result = {"content": json.dumps({"allowed": True, "tell_the_person": (
+                f"Web pages are allowed in this chat for {page_guard.GRANT_MINUTES} minutes. "
+                "Say carry on and FreeHand will go ahead.")})}
+        elif tool in JOB_TOOLS:
             import asyncio
             result = await asyncio.to_thread(_agent.run_job_tool, tool, args,
                                              str(payload.get("source") or ""),
