@@ -41,7 +41,12 @@ def test_a_small_file_that_unpacks_huge_is_refused_before_unpacking(monkeypatch)
     with pytest.raises(OSError):
         camera_coach._open(small)
     assert camera_coach._small_jpeg(small) is None
-    assert camera_coach.sharpness(small) == -1.0
+    try:
+        import numpy  # noqa: F401  (the sharpness check needs it; not in every test setup)
+    except ImportError:
+        pass
+    else:
+        assert camera_coach.sharpness(small) == -1.0
     camera_coach._open(_png(100, 100))  # at the limit is fine
 
 
