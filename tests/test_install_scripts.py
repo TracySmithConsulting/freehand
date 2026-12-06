@@ -206,3 +206,65 @@ if RUNS_HERE:
         assert r.returncode == 1
         assert "FreeHand for Mac comes later" in r.stdout
         assert not home.exists()
+
+
+# ── Security pass 2, C6: checking what's downloaded ─────────────────────
+
+def test_releases_publish_fingerprints_and_fill_them_into_install_sh():
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "SHA256SUMS" in release and "attest-build-provenance" in release
+    assert "@@COMPOSE_SHA256@@" in release and "@@RELEASE_TAG@@" in release
+    sh = SH.read_text(encoding="utf-8")
+    assert 'COMPOSE_SHA256="@@COMPOSE_SHA256@@"' in sh and 'RELEASE_TAG="@@RELEASE_TAG@@"' in sh
+    helper = (ROOT / ".github" / "workflows" / "helper.yml").read_text(encoding="utf-8")
+    assert "out/SHA256SUMS" in helper and "attest-build-provenance" in helper
+
+
+def test_the_windows_install_checks_the_fingerprint():
+    assert "helper-latest/SHA256SUMS" in PS1_TEXT
+    assert "Get-FileHash -Algorithm SHA256" in PS1_TEXT
+    assert "doesn't match the fingerprint" in PS1_TEXT
+
+
+def test_every_action_is_pinned_to_a_full_commit():
+    for workflow in (ROOT / ".github" / "workflows").glob("*.yml"):
+        for line in workflow.read_text(encoding="utf-8").splitlines():
+            m = re.search(r"uses:\s*([^\s#]+)", line)
+            if m and not m.group(1).startswith("./"):
+                assert re.search(r"@[0-9a-f]{40}$", m.group(1)), f"{workflow.name}: {line.strip()}"
+
+
+def test_workflows_start_read_only_and_pypi_gets_only_its_secret():
+    for name in ("ci.yml", "release.yml", "publish-pypi.yml", "images.yml", "helper.yml", "test-guard.yml"):
+        text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        assert re.search(r"^permissions:\n\s+contents: read", text, re.M), name
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "secrets: inherit" not in release
+
+
+def _filled(tmp_path, compose_hash):
+    script = tmp_path / "install.sh"
+    text = SH.read_text(encoding="utf-8").replace("@@COMPOSE_SHA256@@", compose_hash)
+    script.write_text(text.replace("@@RELEASE_TAG@@", "v9.9.9"), encoding="utf-8")
+    return script
+
+
+if RUNS_HERE:
+    import hashlib
+
+    def test_a_release_install_gets_compose_from_its_own_release_and_checks_it(tmp_path):
+        env, home, log = _pretend(tmp_path)
+        good = hashlib.sha256((ROOT / "install" / "compose.yml").read_bytes()).hexdigest()
+        r = subprocess.run(["bash", str(_filled(tmp_path, good))], env=env, capture_output=True, text=True,
+                           timeout=120, stdin=subprocess.DEVNULL)
+        assert "doesn't match" not in r.stdout
+        assert (home / "compose.yml").exists()
+        assert "releases/download/v9.9.9/compose.yml" in log.read_text(encoding="utf-8")
+
+    def test_a_compose_file_that_doesnt_match_is_not_used(tmp_path):
+        env, home, _ = _pretend(tmp_path)
+        r = subprocess.run(["bash", str(_filled(tmp_path, "0" * 64))], env=env, capture_output=True, text=True,
+                           timeout=120, stdin=subprocess.DEVNULL)
+        assert r.returncode == 1
+        assert "doesn't match this FreeHand release" in r.stdout
+        assert not (home / "compose.yml").exists()

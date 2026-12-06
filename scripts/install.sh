@@ -23,7 +23,17 @@
 set -euo pipefail
 
 HOME_DIR="${FREEHAND_HOME:-$HOME/freehand}"
-COMPOSE_URL="${FREEHAND_COMPOSE_URL:-https://github.com/TracySmithConsulting/freehand/releases/latest/download/compose.yml}"
+# Filled in when a release is made (.github/workflows/release.yml): which
+# release this script came from, and the fingerprint (SHA-256) of that
+# release's compose.yml, so the file it downloads is checked, and comes
+# from the same release even if a newer one appears meanwhile.
+RELEASE_TAG="@@RELEASE_TAG@@"
+COMPOSE_SHA256="@@COMPOSE_SHA256@@"
+case "$RELEASE_TAG" in
+    @@*) RELEASE_COMPOSE="https://github.com/TracySmithConsulting/freehand/releases/latest/download/compose.yml" ;;
+    *) RELEASE_COMPOSE="https://github.com/TracySmithConsulting/freehand/releases/download/$RELEASE_TAG/compose.yml" ;;
+esac
+COMPOSE_URL="${FREEHAND_COMPOSE_URL:-$RELEASE_COMPOSE}"
 ADDRESS="http://localhost:8000"
 
 say() { printf '%s\n' "$*"; }
@@ -175,6 +185,16 @@ say "FreeHand lives in $HOME_DIR."
 tmp="$HOME_DIR/compose.yml.download"
 curl -fsSL "$COMPOSE_URL" -o "$tmp" || { rm -f "$tmp"; stop "FreeHand's settings file couldn't be downloaded. Check the internet connection, then run this again."; }
 grep -q 'ghcr.io/tracysmithconsulting/freehand' "$tmp" || { rm -f "$tmp"; stop "the settings file that was downloaded isn't FreeHand's, so it wasn't used."; }
+# From a release, with its own settings file: the fingerprint must match.
+case "$COMPOSE_SHA256" in
+    @@*) ;;
+    *)
+        if [ -z "${FREEHAND_COMPOSE_URL:-}" ]; then
+            got=$( (sha256sum "$tmp" 2>/dev/null || shasum -a 256 "$tmp") | cut -d' ' -f1)
+            [ "$got" = "$COMPOSE_SHA256" ] || { rm -f "$tmp"; stop "the settings file that was downloaded doesn't match this FreeHand release, so it wasn't used. Run this again, and if it happens again, tell FreeHand's makers."; }
+        fi
+        ;;
+esac
 mv "$tmp" "$HOME_DIR/compose.yml"
 
 hex() { od -An -tx1 -N32 /dev/urandom | tr -d ' \n'; }
