@@ -5,6 +5,18 @@ All notable changes to FreeHand will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- **The sign-in pages are safe from links that carry their own code.**
+  The pages FreeHand shows when a connection's sign-in finishes or fails
+  need no key, and they put text from the address on the page without
+  escaping it. A web page or email link could use that to run its own
+  script as part of FreeHand and get the owner key. All that text is now
+  escaped, and the pages can't be shown inside another site and run only
+  FreeHand's own two small scripts. Found in the second security pass.
+
 ## [0.1.35] — 2026-12-06
 
 ### Added
