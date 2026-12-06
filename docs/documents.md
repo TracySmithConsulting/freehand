@@ -141,6 +141,36 @@ tracked changes, decide, make one edited copy with all the changes, clean
 out the notes, check accessibility, then add pictures. When every chapter
 is done, combine them into the book.
 
+## DAISY books, EPUBs and web pages
+
+When the Word document is ready, ask **"Make a DAISY book, an EPUB and a
+web page of the manual"**, or just one of them. FreeHand makes them from
+the Word document, text only (there's no recorded audio: readers' players
+and apps read it with their own voice). Each is a new file beside the
+original.
+
+- **DAISY 2.02** (`Manual (DAISY).zip`): unzip it onto a DAISY player, or
+  open it in a DAISY app such as EasyReader or Dolphin. Readers can move by
+  chapter and heading, and step paragraph by paragraph.
+- **EPUB 3** (`Manual.epub`): for e-book apps (Thorium, Apple Books,
+  Voice Dream) and stores. It has a table of contents, and tells apps and
+  stores what it offers readers: real headings, a reading order, and
+  descriptions of pictures.
+- **A web page** (`Manual.html`): one file that opens in any browser,
+  pictures and all, with a contents list at the top.
+
+What carries over: headings, bold and italics, links, bullets and numbered
+lists, tables with their header row, pictures with their alt text, and
+footnotes (at the end of each chapter, with a link back to the text).
+Word's own contents page is left out, because each book has its own.
+
+**Check first.** A picture with no alt text is silent for a blind reader,
+and a skipped heading level (a Heading 3 straight after a Heading 1)
+confuses DAISY players. FreeHand says if it finds either, and moves a
+skipped heading up one level in the book. For pictures, make an accessible
+copy first ("Make an accessible copy of the manual"), then make the books
+from that copy.
+
 ## Pictures: which service
 
 FreeHand makes pictures with whichever of your AI services can, using the
