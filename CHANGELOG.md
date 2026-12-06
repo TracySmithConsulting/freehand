@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.37] — 2026-12-06
-
 ### Security
 
 - **A team member can't take over your accounts.** A member can connect
@@ -16,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connected one with such a name, they could connect it again and make it
   theirs. FreeHand now refuses: an account already connected is only
   reconnected by whoever it belongs to.
+
+## [0.1.37] — 2026-12-06
 
 ### Security
 
