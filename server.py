@@ -1075,15 +1075,17 @@ async def openrouter_start(request: Request):
 
 def _signin_page(title: str, message: str, ok: bool) -> "HTMLResponse":
     import html as _html
-    from fastapi.responses import HTMLResponse
-    close = "<script>setTimeout(function(){window.close();},4000);</script>" if ok else ""
+    # The sign-in pages' own response: can't be framed, runs only its two
+    # fixed scripts (core/oauth/router.py, security pass 2).
+    from core.oauth.router import HTMLResponse, _CLOSE_BUTTON, _CLOSE_SOON
+    close = f"<script>{_CLOSE_SOON}</script>" if ok else ""
     return HTMLResponse(
         "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
         f"<title>{_html.escape(title)}</title></head>"
         "<body style='font-family:system-ui;padding:2rem;max-width:40rem'>"
         f"<h1>{_html.escape(title)}</h1><p role='status'>{_html.escape(message)}</p>"
-        "<p><button type='button' onclick='window.close()'>Close this window</button></p>"
-        f"{close}</body></html>",
+        "<p><button type='button' id='close'>Close this window</button></p>"
+        f"<script>{_CLOSE_BUTTON}</script>{close}</body></html>",
         status_code=200 if ok else 400,
     )
 

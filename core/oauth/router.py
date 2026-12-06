@@ -10,7 +10,51 @@ import aiohttp
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from fastapi import APIRouter, HTTPException, Request, Query
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse as _PlainHTMLResponse, JSONResponse, RedirectResponse
+import base64
+import hashlib
+import html as _html
+
+
+def _h(value) -> str:
+    """Text for one of these pages, escaped. The sign-in return pages need
+    no key and show text from the address (error, label, service), so
+    without this a link could put its own script on FreeHand's site and
+    ask it for the owner key (security pass 2, C1)."""
+    return _html.escape(str(value), quote=True)
+
+
+# The only scripts these pages may run. The page header lists their
+# hashes, so the browser refuses any other script, even one that slipped
+# past _h.
+_CLOSE_SOON = "setTimeout(function(){window.close()}, 4000)"
+_CLOSE_BUTTON = "document.getElementById('close').addEventListener('click',function(){window.close()})"
+
+
+def _script_hash(js: str) -> str:
+    return "'sha256-" + base64.b64encode(hashlib.sha256(js.encode()).digest()).decode() + "'"
+
+
+PAGE_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; style-src 'unsafe-inline'; "
+        f"script-src {_script_hash(_CLOSE_SOON)} {_script_hash(_CLOSE_BUTTON)}; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    ),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+class HTMLResponse(_PlainHTMLResponse):
+    """Every page this router shows: can't be framed by another site, and
+    runs only FreeHand's own two little scripts."""
+
+    def __init__(self, content=None, status_code: int = 200, headers=None, **kwargs):
+        merged = dict(PAGE_HEADERS)
+        merged.update(headers or {})
+        super().__init__(content=content, status_code=status_code, headers=merged, **kwargs)
 
 from core.oauth.manager import (
     save_connection,
@@ -143,13 +187,13 @@ def _no_shared_app_503_html(service: str) -> HTMLResponse:
     request_url = _build_github_issue_url(service)
     html = (
         "<!DOCTYPE html><html><head><meta charset='utf-8'>"
-        f"<title>No shared app for {service}</title></head>"
+        f"<title>No shared app for {_h(service)}</title></head>"
         "<body style='font-family:system-ui,sans-serif;padding:2rem;background:#f5f5f5;'>"
         "<div style='max-width:520px;margin:0 auto;background:#fff;border-radius:8px;padding:2rem;'>"
-        f"<h2 style='font-size:1.1rem'>FreeHand doesn't have a shared app for {service} yet</h2>"
+        f"<h2 style='font-size:1.1rem'>FreeHand doesn't have a shared app for {_h(service)} yet</h2>"
         "<p>You can request it:</p>"
         f"<ul style='line-height:1.8'>"
-        f"<li><a href='{request_url}'>File a GitHub issue</a> — details are pre-filled, click review &amp; submit</li>"
+        f"<li><a href='{_h(request_url)}'>File a GitHub issue</a> — details are pre-filled, click review &amp; submit</li>"
         f"<li>or email <a href='mailto:{_CONTACT_EMAIL}'>{_CONTACT_EMAIL}</a></li>"
         "</ul>"
         "<p style='color:#666;font-size:0.85rem'>Once the service is added, the Connect button here will work.</p>"
@@ -442,13 +486,13 @@ def _oc_console_target(service: str, label: str) -> str:
 
 
 def _simple_page(title: str, message: str, status_code: int) -> HTMLResponse:
-    import html as _html
     return HTMLResponse(
         "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
-        f"<title>{_html.escape(title)}</title></head>"
+        f"<title>{_h(title)}</title></head>"
         "<body style='font-family:system-ui;padding:2rem;max-width:40rem'>"
-        f"<h1>{_html.escape(title)}</h1><p>{_html.escape(message)}</p>"
-        "<p><button type='button' onclick='window.close()'>Close this window</button></p>"
+        f"<h1>{_h(title)}</h1><p>{_h(message)}</p>"
+        "<p><button type='button' id='close'>Close this window</button></p>"
+        f"<script>{_CLOSE_BUTTON}</script>"
         "</body></html>",
         status_code=status_code,
     )
@@ -533,8 +577,8 @@ async def get_authorize_url(service: str, label: str = "default", request: Reque
             if _wants_html(request):
                 return HTMLResponse(
                     "<!DOCTYPE html><html><body style='font-family:system-ui;padding:2rem'>"
-                    f"<h2>Could not start {service.title()} connection</h2>"
-                    f"<p>{str(exc)}</p><p><a href='/#connections'>Back to FreeHand</a></p>"
+                    f"<h2>Could not start {_h(service.title())} connection</h2>"
+                    f"<p>{_h(exc)}</p><p><a href='/#connections'>Back to FreeHand</a></p>"
                     "</body></html>",
                     status_code=502,
                 )
@@ -644,7 +688,7 @@ async def handle_composio_callback(
     if status != "success":
         return HTMLResponse(
             "<!DOCTYPE html><html><body style='font-family:system-ui;padding:2rem'>"
-            f"<h2>{service.title()} connection was not completed</h2>"
+            f"<h2>{_h(service.title())} connection was not completed</h2>"
             "<p>You can close this window and try again from FreeHand.</p>"
             "</body></html>",
             status_code=400,
@@ -684,10 +728,10 @@ async def handle_composio_callback(
     return HTMLResponse(
         "<!DOCTYPE html><html><head><title>Connected</title></head>"
         "<body style='font-family:system-ui;padding:2rem'>"
-        f"<h2>{service.title()} connected</h2>"
-        f"<p>Label: <strong>{label}</strong></p>"
+        f"<h2>{_h(service.title())} connected</h2>"
+        f"<p>Label: <strong>{_h(label)}</strong></p>"
         "<p>You can close this window.</p>"
-        "<script>setTimeout(function(){window.close()}, 1800)</script>"
+        f"<script>{_CLOSE_SOON}</script>"
         "</body></html>",
         status_code=200,
     )
@@ -709,7 +753,7 @@ async def handle_callback(
             .box{{background:#fff;border-radius:8px;padding:2rem;max-width:500px;margin:0 auto;
             box-shadow:0 1px 3px rgba(0,0,0,0.1);}}h2{{color:#c0392b;}}</style>
             </head><body><div class="box"><h2>Authorization Failed</h2>
-            <p>{error_description or error}</p>
+            <p>{_h(error_description or error)}</p>
             <p><a href="/#connections" style="color:#0f3460;">Back to FreeHand</a></p>
             </div></body></html>""",
             status_code=400,
@@ -776,7 +820,7 @@ async def handle_callback(
             .box{{background:#fff;border-radius:8px;padding:2rem;max-width:500px;margin:0 auto;
             box-shadow:0 1px 3px rgba(0,0,0,0.1);}}h2{{color:#c0392b;}}</style>
             </head><body><div class="box"><h2>Connection Failed</h2>
-            <p>{msg}</p>
+            <p>{_h(msg)}</p>
             <p><a href="/#connections" style="color:#0f3460;">Back to FreeHand</a></p>
             </div></body></html>""",
             status_code=400,
@@ -798,10 +842,10 @@ async def handle_callback(
         .box{{background:#fff;border-radius:8px;padding:2rem;max-width:500px;margin:0 auto;
         box-shadow:0 1px 3px rgba(0,0,0,0.1);}}h2{{color:#1a8c4a;}}</style>
         </head><body><div class="box"><h2>Connected!</h2>
-        <p>You have successfully connected your {connector.name} account.</p>
-        <p>Label: <strong>{label}</strong></p>
+        <p>You have successfully connected your {_h(connector.name)} account.</p>
+        <p>Label: <strong>{_h(label)}</strong></p>
         <p><a href="/#connections" style="color:#0f3460;">Back to FreeHand</a></p>
-        </div><script>setTimeout(function(){{window.close()}}, 2000);</script>
+        </div><script>{_CLOSE_SOON}</script>
         </body></html>""",
         status_code=200,
     )
