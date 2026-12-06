@@ -134,7 +134,8 @@ def _mcp_tool_call(name: str, arguments: Dict) -> Dict:
         result = intercept_action(
             "oauth_access",
             f"MCP tool call: {name}",
-            {"tool": name, "arguments": arguments, "source": "mcp"},
+            # "args", the key re-running an approval reads (core/security.py).
+            {"tool": name, "args": arguments, "source": "mcp"},
             source="mcp",
         )
         if not result.get("allowed"):
@@ -147,6 +148,29 @@ def _mcp_tool_call(name: str, arguments: Dict) -> Dict:
                         f"permission tier. Use /approve in the FreeHand UI "
                         f"first, or upgrade tier to Full Access in settings."
                     ),
+                }],
+                "isError": True,
+            }
+
+    # A destructive tool (deleting a repository, say) asks first even at Full
+    # Access, as it does when FreeHand itself calls it (core/agent.py).
+    from core.tools import registry as _registry
+    from core.tools import composio_registry as _composio_registry
+    if (permission == "write" and tier == PermissionTier.FULL_ACCESS
+            and (_registry.is_destructive_tool(name) or _composio_registry.is_destructive_tool(name))):
+        result = intercept_action(
+            "oauth_access",
+            f"Destructive MCP tool call: {name}",
+            {"tool": name, "args": arguments, "source": "mcp"},
+            source="mcp",
+            force_confirm=True,
+        )
+        if not result.get("allowed"):
+            return {
+                "content": [{
+                    "type": "text",
+                    "text": (f"{name} deletes or removes things, so it needs approval first. "
+                             f"Approve it in FreeHand's Approvals, then try again."),
                 }],
                 "isError": True,
             }

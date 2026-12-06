@@ -122,8 +122,12 @@ def _which(pages, count: int) -> List[int]:
         if not part:
             continue
         m = re.match(r"^(\d+)\s*-\s*(\d+)$", part)
-        nums = range(int(m.group(1)), int(m.group(2)) + 1) if m else ([int(part)] if part.isdigit() else [])
+        # Only pages the document has: "1-999999999999" must not count to a trillion.
+        nums = (range(max(int(m.group(1)), 1), min(int(m.group(2)), count) + 1) if m
+                else ([int(part)] if part.isdigit() else []))
         wanted += [n for n in nums if 1 <= n <= count and n not in wanted]
+        if len(wanted) >= MAX_LOOK_PAGES:
+            break
     return wanted[:MAX_LOOK_PAGES]
 
 

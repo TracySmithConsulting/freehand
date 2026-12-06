@@ -258,6 +258,14 @@ def _session_person(request: Request) -> Optional[str]:
     return sessions.person_for(request.headers.get(SESSION_HEADER, ""))
 
 
+def _same_secret(provided: str, expected: str) -> bool:
+    """Compare secrets in constant time. compare_digest refuses text that
+    isn't plain ASCII with an error, and a header can carry accented
+    letters, so both are compared as UTF-8 bytes: a wrong secret is a
+    refusal, never a server error."""
+    return _secrets.compare_digest(str(provided).encode("utf-8"), str(expected).encode("utf-8"))
+
+
 async def require_api_key(request: Request) -> None:
     """FastAPI dependency: enforce X-API-Key on protected endpoints.
 
@@ -308,7 +316,7 @@ async def require_api_key(request: Request) -> None:
         if auth.lower().startswith("bearer "):
             provided = auth[7:].strip()
 
-    if not provided or not _secrets.compare_digest(provided, expected):
+    if not provided or not _same_secret(provided, expected):
         raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
     request.state.person = people.OWNER_ID
     people.set_current(people.OWNER_ID)
@@ -661,7 +669,7 @@ def _llm_proxy_allowed(request: Request) -> bool:
     expected = _os.environ.get("FREEHAND_LLM_PROXY_TOKEN", "").strip()
     auth = request.headers.get("authorization", "").strip()
     provided = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-    return bool(expected) and bool(provided) and _secrets.compare_digest(provided, expected)
+    return bool(expected) and bool(provided) and _same_secret(provided, expected)
 
 
 @app.get("/internal/llm/v1/models")
@@ -768,12 +776,40 @@ async def camera_status():
     return {"available": camera_coach.available()}
 
 
+async def _camera_body(request: Request, limit: int) -> bytes:
+    """The request body, refused once it's bigger than the limit, so a
+    huge upload is never read whole into memory."""
+    try:
+        if int(request.headers.get("content-length") or 0) > limit:
+            raise HTTPException(status_code=413, detail="The picture is too big.")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="That picture couldn't be read.")
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > limit:
+            raise HTTPException(status_code=413, detail="The picture is too big.")
+    return bytes(data)
+
+
+async def _camera_json(request: Request, pictures: int = 1) -> dict:
+    """A JSON body with base64 pictures (a third bigger than the pictures)."""
+    import json
+    from core import camera_coach
+    data = await _camera_body(request, pictures * (camera_coach.MAX_PHOTO_BYTES * 4 // 3) + 65536)
+    try:
+        body = json.loads(data or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="That picture couldn't be read.")
+    return body if isinstance(body, dict) else {}
+
+
 @app.post("/api/camera/look", dependencies=[Depends(require_api_key)])
 async def camera_look(request: Request):
     """The console's camera coach sends a still from the webcam here (raw
     JPEG body) and gets back one short direction. Nothing is kept."""
     from core import camera_coach
-    data = await request.body()
+    data = await _camera_body(request, camera_coach.MAX_IMAGE_BYTES)
     mode = "object" if request.query_params.get("mode") == "object" else "me"
     result = await asyncio.to_thread(camera_coach.look, data, mode)
     if result.get("error"):
@@ -789,7 +825,7 @@ async def camera_ask(request: Request):
     import base64
     import binascii
     from core import camera_coach
-    body = await request.json() or {}
+    body = await _camera_json(request)
     try:
         image = base64.b64decode(str(body.get("image") or ""), validate=True)
     except (binascii.Error, ValueError):
@@ -814,7 +850,7 @@ async def camera_check_object(request: Request):
     """Taking a photo of something: is it ready? Only while the person has
     asked FreeHand to guide them. JSON: {"image", "what"}."""
     from core import camera_coach
-    body = await request.json() or {}
+    body = await _camera_json(request)
     result = await camera_coach.check_object(_camera_image(body.get("image")), str(body.get("what") or ""))
     if result.get("error"):
         raise HTTPException(status_code=400, detail=result["error"])
@@ -826,7 +862,7 @@ async def camera_photo_pick(request: Request):
     """A few shots of the same photo: which is sharpest, and what's in it.
     JSON: {"images": [base64 JPEG, ...], "what"}. Nothing is kept."""
     from core import camera_coach
-    body = await request.json() or {}
+    body = await _camera_json(request, pictures=5)
     images = [_camera_image(i) for i in (body.get("images") or [])[:5]]
     if not images:
         raise HTTPException(status_code=400, detail="No photo came from the camera.")
@@ -843,7 +879,7 @@ async def camera_photo_save(request: Request):
     """Keep the photo: saved in the work folder's Photos folder, with its
     alt text. JSON: {"image", "name", "alt"}."""
     from core import camera_coach
-    body = await request.json() or {}
+    body = await _camera_json(request)
     result = await asyncio.to_thread(camera_coach.save_photo, _camera_image(body.get("image")),
                                      str(body.get("name") or ""), str(body.get("alt") or ""))
     if result.get("error"):
@@ -2482,7 +2518,7 @@ async def telegram_webhook(request: Request):
             status_code=503,
         )
     provided = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "").strip()
-    if not provided or not _secrets.compare_digest(provided, expected):
+    if not provided or not _same_secret(provided, expected):
         raise HTTPException(status_code=401, detail="Invalid or missing Telegram secret token")
     try:
         update = await request.json()
@@ -2518,7 +2554,7 @@ async def whatsapp_webhook(request: Request):
             status_code=503,
         )
     provided = request.headers.get("X-Bridge-Secret", "").strip()
-    if not provided or not _secrets.compare_digest(provided, expected):
+    if not provided or not _same_secret(provided, expected):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Bridge-Secret")
 
     try:

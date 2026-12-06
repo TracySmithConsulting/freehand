@@ -14,6 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connected one with such a name, they could connect it again and make it
   theirs. FreeHand now refuses: an account already connected is only
   reconnected by whoever it belongs to.
+- **Add-on tools that delete things ask first,** even at Full access, when
+  another app uses FreeHand's tools (MCP), as they already did when
+  FreeHand itself used them. Approving one from MCP now runs it with the
+  right details too.
+- **Small hardening.** A camera picture that's small as a file but huge
+  once opened is refused before it's opened, and an oversized camera
+  upload is stopped as it arrives. A page range like 1-999999999999 no
+  longer keeps a document tool busy. A wrong key or secret with accented
+  letters is refused, instead of causing an error.
+
+### Fixed
+
+- **The Test button on Connections** works for Facebook and email on your
+  own domain. It never waited for the check, so it couldn't answer.
+- **Expired sign-in links are tidied away** instead of being left behind.
 
 ## [0.1.37] — 2026-12-06
 
