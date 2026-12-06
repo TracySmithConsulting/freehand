@@ -346,7 +346,7 @@ def _get_redirect_uri(service: str, request: Request) -> str:
     return current
 
 
-def _get_composio_callback_uri(service: str, label: str, request: Request) -> str:
+def _get_composio_callback_uri(service: str, label: str, request: Request, token: str = "") -> str:
     """Build the callback Composio will redirect to after hosted auth."""
     settings = _load_oauth_settings()
     from core.agent_config import resolve_public_base_url
@@ -356,7 +356,8 @@ def _get_composio_callback_uri(service: str, label: str, request: Request) -> st
     else:
         base = f"{request.url.scheme}://{request.url.netloc}"
     path = f"{base}/api/integrations/{service}/composio/callback"
-    return f"{path}?{urllib.parse.urlencode({'label': label})}"
+    query = {"label": label, **({"t": token} if token else {})}
+    return f"{path}?{urllib.parse.urlencode(query)}"
 
 
 def kind_for(service: str) -> str:
@@ -563,7 +564,8 @@ async def get_authorize_url(service: str, label: str = "default", request: Reque
     _composio = importlib.import_module("core.oauth.composio")
     if service in ("facebook", "instagram") and _composio.is_configured(service):
         try:
-            callback_url = _get_composio_callback_uri(service, label, request)
+            token = _composio.start_pending(service, label)
+            callback_url = _get_composio_callback_uri(service, label, request, token)
             link = await _composio.create_connect_link(service, label, callback_url)
             redirect_url = link["redirect_url"]
             if _wants_html(request):
@@ -677,6 +679,7 @@ async def handle_composio_callback(
     status: str = Query(default=""),
     connected_account_id: str = Query(default=""),
     label: str = Query(default="default"),
+    t: str = Query(default=""),
 ):
     """Finish a Composio hosted connection and close the popup."""
     service = service.lower()
@@ -701,6 +704,19 @@ async def handle_composio_callback(
             "<p>FreeHand could not record the connected account. Please try again.</p>"
             "</body></html>",
             status_code=502,
+        )
+
+    # Only a connection FreeHand started, with its one-time code (this page
+    # needs no key, so anyone could otherwise record an account here).
+    started = _composio.take_pending(service, label, t)
+    if not started or started.get("id") not in ("", connected_account_id):
+        return HTMLResponse(
+            "<!DOCTYPE html><html><body style='font-family:system-ui;padding:2rem'>"
+            f"<h2>{_h(service.title())} connection wasn't recorded</h2>"
+            "<p>This sign-in link has expired or didn't come from FreeHand. "
+            "Close this window and choose Connect again in FreeHand.</p>"
+            "</body></html>",
+            status_code=400,
         )
 
     pending = _composio.get_account(service, label)

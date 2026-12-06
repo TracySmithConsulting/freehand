@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Facebook and Instagram connections can't be faked.** The page
+  Composio sends you back to after connecting needs no key, and it would
+  record any account it was told about. Now it only records a connection
+  FreeHand started, using a one-time code that's part of the return
+  address and works once, for an hour. Account ids also can't change
+  which Composio address FreeHand calls. Found in the second security
+  pass.
 - **The sign-in pages are safe from links that carry their own code.**
   The pages FreeHand shows when a connection's sign-in finishes or fails
   need no key, and they put text from the address on the page without
