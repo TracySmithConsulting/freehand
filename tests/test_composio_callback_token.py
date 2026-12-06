@@ -115,3 +115,16 @@ def test_account_id_cannot_change_the_api_path(monkeypatch):
     asyncio.run(composio.delete_connected_account("a/b"))
     assert seen == ["/api/v3.1/connected_accounts/..%2F..%2Fx%3Fy",
                     "/api/v3.1/connected_accounts/a%2Fb"]
+
+
+def test_tests_never_use_the_real_composio_setup():
+    """conftest keeps every test away from the developer's Composio key and
+    vault (one test used to make a real Facebook connection each run)."""
+    import os
+    real_vault = (Path(__file__).resolve().parent.parent / "vault").resolve()
+    for path in (composio.ACCOUNTS_PATH, composio.IDENTITY_PATH, composio.PENDING_PATH):
+        assert real_vault not in path.resolve().parents
+    from core.tools import composio_registry
+    assert real_vault not in composio_registry.STORAGE_PATH.resolve().parents
+    assert not os.environ.get("COMPOSIO_API_KEY")
+    assert not composio.is_configured("facebook")
