@@ -4,7 +4,6 @@ first on a shared Linux computer."""
 import os
 import shutil
 import stat
-import sys
 import tempfile
 from pathlib import Path
 
@@ -39,10 +38,13 @@ def test_a_folder_someone_else_made_first_isnt_used(fresh):
             shutil.rmtree(planted, ignore_errors=True)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
 def test_only_this_user_can_open_it(fresh):
-    mode = stat.S_IMODE(os.stat(doc_render._profile()).st_mode)
-    assert mode == 0o700
+    profile = doc_render._profile()
+    assert profile.is_dir()
+    # Folder permissions only mean this on Linux and Mac (the shared
+    # computers this is about); CI checks it there.
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(profile).st_mode) == 0o700
 
 
 def test_it_is_kept_for_the_next_document_and_made_again_if_removed(fresh):
