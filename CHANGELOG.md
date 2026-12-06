@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **LibreOffice's settings are FreeHand's own.** LibreOffice (which FreeHand
+  uses to see documents and save PDFs) kept its settings in a fixed folder
+  in /tmp. On a shared Linux computer, another user could have made that
+  folder first and filled it with their own settings. FreeHand now makes a
+  fresh, private folder and tidies it away when it stops.
+
+### Security
+
 - **A team member can't take over your accounts.** A member can connect
   accounts named after them, like thandi-personal, but if you had already
   connected one with such a name, they could connect it again and make it
