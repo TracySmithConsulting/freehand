@@ -27,7 +27,7 @@ from core.tools.integrations import (
     post_to_instagram, get_connections_summary,
 )
 from core.memory import search_memory
-from core import conversation, long_memory, skills
+from core import conversation, long_memory, page_guard, skills
 
 # Background memory saves; kept referenced so they aren't garbage-collected.
 _background_tasks: set = set()
@@ -892,6 +892,10 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
     recent_call_keys: List[str] = []
     DUPLICATE_BREAK_THRESHOLD = 3
     last_tool_call_key: Optional[str] = None
+    # Web pages after reading the person's documents or email ask first
+    # (core/page_guard.py): has this request read any, and asked already?
+    read_private = False
+    asked_pages: Optional[dict] = None
 
     # H3 fix: cap tool result size sent to the LLM. A single `read_sheets`
     # returning 5000 rows would blow context on the next turn. 8K chars is
@@ -1100,6 +1104,8 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         # requiring approval rather than silently bypassing the check.
         from core.agent_config import get_tool_permission
         permission = get_tool_permission(tool_name)
+        if tool_name in page_guard.PRIVATE_READS:
+            read_private = True
 
         # Someone else's account (core/accounts.py): refused before anyone
         # is asked to approve it, whatever the permission level.
@@ -1107,9 +1113,28 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         from core import accounts, member_limits
         account_refusal = accounts.tool_refusal(tool_name, tool_args) or member_limits.refusal(tool_name, tool_args)
 
+        page_url = str((tool_args or {}).get("url") or "") if tool_name in PAGE_TOOLS else ""
         if account_refusal:
             tool_result = {"role": "tool", "tool_call_id": tool_call["id"], "content": json.dumps(
                 {"error": "not_allowed", "tell_the_person": account_refusal})}
+        elif (tool_name in PAGE_TOOLS and read_private
+              and page_guard.needs_ok(page_url, command, source, caller_id)):
+            # Once per request: the first page asks, the rest say the same.
+            if asked_pages is None:
+                result = intercept_action(
+                    "oauth_access", page_guard.describe(page_url),
+                    {"tool": page_guard.TOOL, "args": {"first": page_guard.host_of(page_url)},
+                     "source": source, "caller_id": caller_id},
+                    source, caller_id, force_confirm=True,
+                )
+                asked_pages = {
+                    "error": "needs_ok",
+                    "approval_id": result.get("approval_id"),
+                    "tell_the_person": page_guard.waiting(page_url, _approval_hint(source, result.get("approval_id")))
+                    if result.get("approval_id") else
+                    "FreeHand's permission level doesn't allow opening web pages after reading documents or email.",
+                }
+            tool_result = {"role": "tool", "tool_call_id": tool_call["id"], "content": json.dumps(asked_pages)}
         elif member_limits.needs_owner_approval(tool_name, tool_args) or _children.needs_parent(tool_name):
             # A member's change on a shared account: the owner approves it,
             # at any permission level, and the member can't approve it. A

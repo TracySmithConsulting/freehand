@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workflows use is pinned to an exact version, with Dependabot offering
   updates. Workflows start read-only, and publishing to PyPI gets only
   its own key, not every secret.
+- **Web pages after reading your documents or email ask first.** Once
+  FreeHand has read a document or an email during a request, it asks
+  once before opening a web page, so something it read can't quietly
+  send your words to a website. Approving allows web pages in that chat
+  for 30 minutes: say carry on and the work goes ahead. Websites you name
+  in your own message, and web searches, don't ask.
 - **A running job or a team member can't set up jobs,** even if the AI
   tries.
 
