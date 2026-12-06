@@ -110,6 +110,12 @@ def test_no_browser_is_started_for_a_file(monkeypatch):
 class _FakeRequest:
     def __init__(self, url):
         self.url = url
+        self.method = "GET"
+
+
+class _FakeResponse:
+    status = 200
+    headers: dict = {}
 
 
 class _FakeRoute:
@@ -122,6 +128,14 @@ class _FakeRoute:
 
     async def abort(self):
         self.outcome = "aborted"
+
+    # Allowed web requests are fetched by FreeHand one redirect at a time
+    # (security pass 2, C4), then handed to the page.
+    async def fetch(self, url=None, max_redirects=None, **kwargs):
+        return _FakeResponse()
+
+    async def fulfill(self, response=None):
+        self.outcome = "fetched"
 
 
 class _FakeContext:
@@ -156,7 +170,8 @@ class _FakeBrowser:
         self.context = _FakeContext(page)
         self.closed = False
 
-    async def new_context(self):
+    async def new_context(self, **kwargs):
+        self.context_options = kwargs
         return self.context
 
     async def close(self):
@@ -192,7 +207,7 @@ def test_a_page_cant_load_this_computers_services(monkeypatch):
         asyncio.run(guard(route))
         return route.outcome
 
-    assert outcome("https://example.com/style.css") == "continued"
+    assert outcome("https://example.com/style.css") == "fetched"
     assert outcome("data:image/png;base64,AAAA") == "continued"
     assert outcome("http://hindsight:8888/v1/default/banks") == "aborted"
     assert outcome("http://127.0.0.1:8000/api/settings") == "aborted"
