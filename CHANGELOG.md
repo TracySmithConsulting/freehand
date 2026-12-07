@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.43] — 2026-12-07
+
 ### Security
 
 - **Web pages can't switch addresses to reach this computer.** FreeHand
