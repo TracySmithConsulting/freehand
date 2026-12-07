@@ -7,10 +7,17 @@ updates:
     schedule:
       interval: weekly
   # The base images FreeHand's Docker images are built on (pinned by
-  # digest in the Dockerfiles).
+  # digest in the Dockerfiles). Only refreshes of the same versions:
+  # security fixes to Python 3.11, and Node 22's own updates. Moving to a
+  # new Python or Node is a bigger change, tested and done by hand.
   - package-ecosystem: docker
     directories:
       - /
       - /freehand/bridge
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
