@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.41] — 2026-12-07
+
+### Security
+
+- **No PyPI key is stored on GitHub.** Releases now reach PyPI through
+  PyPI's trusted publishing: PyPI checks GitHub's signed proof that the
+  upload comes from FreeHand's own release workflow, and it gets the same
+  files that were just released and fingerprinted.
+
 ## [0.1.40] — 2026-12-07
 
 ### Security
