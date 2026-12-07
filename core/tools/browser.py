@@ -540,7 +540,15 @@ async def _get_page(url: str, mode: str = "headless", timeout: int = 30000):
 
     # Attach network capture handlers if active
     # No service workers: their requests don't pass through the guard.
-    context = await browser.new_context(service_workers="block")
+    # Everything goes out through FreeHand's own proxy, which looks each
+    # name up once, checks it and connects to that very address, so a
+    # site can't pass the check and then send the browser to this
+    # computer by changing its answer (DNS rebinding). "<-loopback>"
+    # sends this computer's own addresses through it too (and refused).
+    from core.tools import page_proxy
+    proxy_address = await asyncio.to_thread(page_proxy.address)
+    context = await browser.new_context(
+        service_workers="block", proxy={"server": proxy_address, "bypass": "<-loopback>"})
 
     # Everything the page loads (frames, scripts, pictures) must be on the
     # internet too, or a page could show this computer's services in a frame.

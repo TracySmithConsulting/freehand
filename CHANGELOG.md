@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Web pages can't switch addresses to reach this computer.** FreeHand
+  checks that every address a page uses is on the internet. A site could
+  pass that check and then change what its name points to, sending the
+  browser to FreeHand's own or Docker's services instead ("DNS
+  rebinding"). The browser now goes out through a small guard inside
+  FreeHand that looks each name up once, checks it and connects to
+  exactly that address.
 ## [0.1.42] — 2026-12-07
 
 ### Security
