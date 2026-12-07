@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **FreeHand no longer runs as root in its container.** It starts as root
+  only long enough to hand its own data folder to a normal user, then
+  runs as that user, unable to gain any rights back. On Linux that's the
+  person who installed it; on Windows, FreeHand's own user. An existing
+  install's data folder is handed over by itself at the next start. The
+  WhatsApp bridge already ran as a normal user, and now can't gain rights
+  either.
+- **The image installs exact, checked library versions.** FreeHand's
+  Python libraries are locked to the versions that were tested, each
+  checked against its fingerprint, and the base images are pinned too,
+  so a bad new release of a library can't slip into the next image.
+  Dependabot proposes updates.
+
 ## [0.1.43] — 2026-12-07
 
 ### Security

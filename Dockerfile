@@ -28,7 +28,9 @@
 #   docker compose up -d
 
 # ── Stage 1: builder ────────────────────────────────────────────────────
-FROM python:3.11-slim AS builder
+# Base images pinned by digest, so every build starts from the same
+# tested image; Dependabot proposes updates (.github/dependabot.yml).
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS builder
 
 WORKDIR /build
 
@@ -42,26 +44,29 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy ONLY the project metadata first — this layer caches when only
 # source files change.
-COPY pyproject.toml ./
+COPY pyproject.toml requirements-docker.txt ./
 
-# Install runtime deps + the package itself. `--no-cache-dir` keeps
-# the layer small. The package isn't installed editable — the image
-# IS the deploy artifact.
-# [voice]: local speech to text (faster-whisper) for voice notes.
-# [browser]: Playwright, for the browser tools (reading and filling in
-# websites). Its Chromium is installed in the runtime stage.
-RUN pip install --no-cache-dir ".[voice,browser]"
+# Every library at the exact version that was tested, each checked
+# against its fingerprint (--require-hashes), so a bad new release of a
+# library can't slip into the next image. requirements-docker.txt is
+# made from pyproject.toml with [voice] (local speech to text) and
+# [browser] (Playwright; its Chromium is installed in the runtime
+# stage). To update it: sh scripts/lock-docker-deps.sh
+RUN pip install --no-cache-dir --require-hashes -r requirements-docker.txt
+# Then FreeHand itself, with nothing more downloaded: its libraries are
+# all there, and the build tools come with the base image.
+RUN pip install --no-cache-dir --no-deps --no-build-isolation .
 
 # ── Stage 2: runtime ───────────────────────────────────────────────────
-FROM python:3.11-slim AS runtime
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS runtime
 
 # Build-args let the host's UID/GID match the in-container freehand
 # user. Linux hosts override at build time with
 # --build-arg UID=$(id -u) --build-arg GID=$(id -g).
 # Default 1000 (Nov 2026): 0 clashed with the root group, so a build
 # without build-args (the published image) failed. Which user FreeHand
-# runs as is set when it starts (compose.yml "user:", 0:0 by default
-# for Windows hosts), not here.
+# runs as is decided when it starts (scripts/container-start.sh): the
+# vault folder's owner, or this freehand user. Never root.
 ARG UID=1000
 ARG GID=1000
 
@@ -104,6 +109,13 @@ COPY --chown=freehand:freehand . /app/
 # overrides this at runtime, but it makes `docker run` without `-v`
 # produce a sensible (if empty) vault state instead of a crash.
 RUN mkdir -p /app/vault && chown -R freehand:freehand /app/vault
+
+# How the container starts: as root only to hand FreeHand's own folders
+# to a normal user, then FreeHand runs as that user (scripts/
+# container-start.sh). Kept apart from /app and owned by root, so
+# FreeHand itself can't change what runs as root at the next start.
+COPY --chown=root:root --chmod=755 scripts/container-start.sh /usr/local/bin/freehand-start
+ENTRYPOINT ["/usr/local/bin/freehand-start"]
 
 USER freehand
 

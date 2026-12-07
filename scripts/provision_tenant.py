@@ -472,6 +472,8 @@ services:
     {bridge_source}
     container_name: freehand-whatsapp-{safe}
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       - BRIDGE_IN_DOCKER=1
       - BRIDGE_HOST=0.0.0.0
@@ -489,9 +491,11 @@ services:
     {freehand_source}
     container_name: freehand-app-{safe}
     restart: unless-stopped
-    # Match the in-container user to the host user that owns the vault
-    # so the bind mount stays writable. Override in .env if needed.
+    # Starts as root only to hand the vault to a normal user (the host
+    # user that owns it, set in .env), then FreeHand runs as that user.
     user: "${{FREEHAND_USER:-0:0}}"
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       open-connector:
         condition: service_healthy

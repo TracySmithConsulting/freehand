@@ -148,9 +148,11 @@ openssl rand -base64 32  # → OC_ENCRYPTION_KEY (must be exactly 32 bytes)
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 # Seed vault/encryption.key with the output BEFORE first compose-up.
 
-# Match your host's UID/GID (Linux only):
-UID=$(id -u) GID=$(id -g) docker compose up
-FREEHAND_USER=${UID}:${GID}   # add to .env so compose runs FreeHand non-root
+# FreeHand never runs as root: the container starts as root only to hand
+# vault/ to its owner (or to the image's freehand user when root owns
+# it), then runs FreeHand as that user (scripts/container-start.sh).
+# To start it as a given user instead (that user must own vault/):
+FREEHAND_USER=${UID}:${GID}   # optional, in .env
 ```
 
 ## Healthchecks
@@ -208,11 +210,7 @@ sqlite3.OperationalError: attempt to write a readonly database
 
 (or similar — could be `permissions denied` on any other write).
 
-**Workaround (default):** `compose.yml` sets `FREEHAND_USER=0:0` by default, which makes FreeHand run as root inside the container. Root can write to anything, so the bind-mount writable issue is bypassed. The trade-off: FreeHand is no longer running as a non-root user inside the container.
-
-**Linux hosts and macOS:** not affected. UID mapping propagates cleanly. Override `FREEHAND_USER=${UID}:${GID}` in `.env` for non-root.
-
-**Future fix**: a Round 11+ candidate could read `UID`/`GID` from `.env` and chown the COPY'd sources accordingly. Not blocking.
+**Fixed (December 2026):** the container starts as root only long enough to give `vault/` (and the voice models volume) to a normal user: the folder's owner when that isn't root (on Linux, the person who installed FreeHand), otherwise the image's `freehand` user. Then FreeHand runs as that user, with no capabilities and `no-new-privileges` (scripts/container-start.sh). Docker Desktop on Windows keeps these owners in its own records, so this works there too, and an existing vault made by root is handed over at the next start. If you set `FREEHAND_USER` yourself, that user must own `vault/`.
 
 ## Known issue: OC's `requestedScopes` is global
 

@@ -146,11 +146,13 @@ services:
         GID: ${GID:-1000}
     container_name: freehand-app
     restart: unless-stopped
-    # Override the in-container user. Default to root (UID 0:0) for
-    # Windows-host compatibility. Linux hosts should override via
-    # `user: "${UID:-1000}:${GID:-1000}"` in their .env-driven override
-    # or via a docker-compose.override.yml.
+    # Starts as root only to hand the vault to a normal user, then
+    # FreeHand runs as that user, never as root (scripts/container-start.sh).
+    # FREEHAND_USER=uid:gid in .env starts it as that user instead.
     user: "${FREEHAND_USER:-0:0}"
+    # Nothing inside can gain more rights than it starts with.
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       open-connector:
         # Don't start FreeHand until OC is healthy. avoids the
@@ -245,6 +247,9 @@ services:
       context: ./freehand/bridge
     container_name: freehand-whatsapp-bridge
     restart: unless-stopped
+    # Runs as the image's "node" user. Nothing inside can gain more rights.
+    security_opt:
+      - no-new-privileges:true
     env_file:
       # BRIDGE_SECRET (must equal FreeHand's bridge_secret). Optional so
       # FreeHand starts even before WhatsApp is set up.
