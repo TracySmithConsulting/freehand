@@ -92,3 +92,12 @@ def test_base_images_are_pinned_by_digest():
             assert re.search(r"@sha256:[0-9a-f]{64}$", image), (path, image)
     dependabot = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
     assert "package-ecosystem: docker" in dependabot
+
+
+def test_dependabot_only_refreshes_the_same_python_and_node():
+    import yaml
+    config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    [docker] = [u for u in config["updates"] if u["package-ecosystem"] == "docker"]
+    ignored = {i["dependency-name"]: set(i["update-types"]) for i in docker["ignore"]}
+    assert ignored["python"] == {"version-update:semver-major", "version-update:semver-minor"}
+    assert ignored["node"] == {"version-update:semver-major"}
