@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.42] — 2026-12-07
+
+### Security
+
+- **WhatsApp bridge security updates.** The bridge's libraries are updated
+  to fix the problems GitHub's new security alerts found: 1 critical
+  (proxy-addr), several high (axios, follow-redirects, sharp, ws,
+  body-parser) and some medium (music-metadata, qs, express). No security
+  alerts are open now.
+
 ## [0.1.41] — 2026-12-07
 
 ### Security
