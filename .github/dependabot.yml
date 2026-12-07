@@ -6,3 +6,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # The base images FreeHand's Docker images are built on (pinned by
+  # digest in the Dockerfiles).
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /freehand/bridge
+    schedule:
+      interval: weekly

@@ -69,7 +69,12 @@ services:
     image: ghcr.io/tracysmithconsulting/freehand:${FREEHAND_VERSION:-latest}
     container_name: freehand-app
     restart: unless-stopped
+    # Starts as root only to hand the vault to a normal user, then
+    # FreeHand runs as that user, never as root. Nothing inside can gain
+    # more rights than it starts with.
     user: "${FREEHAND_USER:-0:0}"
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       open-connector:
         condition: service_healthy
@@ -122,6 +127,8 @@ services:
     image: ghcr.io/tracysmithconsulting/freehand-whatsapp-bridge:${FREEHAND_VERSION:-latest}
     container_name: freehand-whatsapp-bridge
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       - BRIDGE_IN_DOCKER=1
       - BRIDGE_HOST=0.0.0.0
