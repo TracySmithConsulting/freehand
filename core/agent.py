@@ -1104,7 +1104,7 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         # requiring approval rather than silently bypassing the check.
         from core.agent_config import get_tool_permission
         permission = get_tool_permission(tool_name)
-        if tool_name in page_guard.PRIVATE_READS:
+        if page_guard.is_private_read(tool_name):
             read_private = True
 
         # Someone else's account (core/accounts.py): refused before anyone
