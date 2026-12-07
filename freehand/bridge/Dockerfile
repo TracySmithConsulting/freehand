@@ -3,7 +3,7 @@
 # computer. The linked-device session is NOT in the image: compose mounts
 # it from freehand/bridge/auth_info_baileys.
 # Pinned by digest; Dependabot proposes updates (.github/dependabot.yml).
-FROM node:22.12-bookworm-slim@sha256:35531c52ce27b6575d69755c73e65d4468dba93a25644eed56dc12879cae9213
+FROM node:22.23-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 
 # git: one of Baileys' dependencies installs from a git repository.
 RUN apt-get update \
