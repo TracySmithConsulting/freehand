@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **LibreOffice's settings are FreeHand's own.** LibreOffice (which FreeHand
+  uses to see documents and save PDFs) kept its settings in a fixed folder
+  in /tmp. On a shared Linux computer, another user could have made that
+  folder first and filled it with their own settings. FreeHand now makes a
+  fresh, private folder and tidies it away when it stops.
+
 ## [0.1.38] — 2026-12-07
 
 ### Security

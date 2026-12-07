@@ -55,18 +55,35 @@ NOT_INSTALLED = ("Seeing documents needs LibreOffice, which isn't in this FreeHa
                  "Updating FreeHand should add it.")
 
 
+_profile_dir: Optional[Path] = None
+
+
+def _profile() -> Path:
+    """LibreOffice's settings folder: FreeHand's own, made fresh and private
+    (only this user can open it) the first time it's needed. It used to be
+    a fixed /tmp/freehand-libreoffice, which on a shared Linux computer
+    another user could make first and fill with their own settings and
+    macros. Call with _lock held."""
+    global _profile_dir
+    if _profile_dir is None or not _profile_dir.is_dir():
+        _profile_dir = Path(tempfile.mkdtemp(prefix="freehand-libreoffice-"))
+        import atexit
+        atexit.register(shutil.rmtree, _profile_dir, True)  # tidied away when FreeHand stops
+    return _profile_dir
+
+
 def _to_pdf(source: Path, out_dir: Path) -> Path:
     """LibreOffice: source to a tagged PDF in out_dir. Raises Refused."""
     office = soffice()
     if not office:
         raise Refused(NOT_INSTALLED)
-    profile = Path(tempfile.gettempdir()) / "freehand-libreoffice"
-    args = [office, f"-env:UserInstallation=file://{profile.as_posix()}", "--headless", "--norestore",
-            "--convert-to", PDF_FILTERS.get(source.suffix.lower(), "pdf"), "--outdir", str(out_dir), str(source)]
     with _lock:
+        profile = _profile()
+        args = [office, f"-env:UserInstallation={profile.as_uri()}", "--headless", "--norestore",
+                "--convert-to", PDF_FILTERS.get(source.suffix.lower(), "pdf"), "--outdir", str(out_dir), str(source)]
         try:
             subprocess.run(args, capture_output=True, timeout=TIMEOUT, check=False,
-                           env={**os.environ, "HOME": str(profile.parent)})
+                           env={**os.environ, "HOME": str(profile)})
         except subprocess.TimeoutExpired:
             raise Refused("LibreOffice took too long to open that file.")
     made = out_dir / (source.stem + ".pdf")
