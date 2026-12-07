@@ -82,10 +82,22 @@ jobs:
           generate_release_notes: true
           draft: false
 
-  # A release made here, with GitHub's own token, doesn't set off other
-  # workflows (GitHub's rule against loops), so PyPI is called directly.
+  # PyPI's trusted publishing: PyPI checks GitHub's signed record that
+  # this is release.yml in this repo, in the "pypi" environment, so no
+  # PyPI key is stored here. It sends the same files that were just
+  # attested and released.
   pypi:
     needs: release
-    uses: ./.github/workflows/publish-pypi.yml
-    secrets:
-      PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}  # only the one it needs
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist
+          path: dist/
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true  # already there (sent by hand, or twice): nothing to do

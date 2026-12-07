@@ -234,12 +234,16 @@ def test_every_action_is_pinned_to_a_full_commit():
                 assert re.search(r"@[0-9a-f]{40}$", m.group(1)), f"{workflow.name}: {line.strip()}"
 
 
-def test_workflows_start_read_only_and_pypi_gets_only_its_secret():
-    for name in ("ci.yml", "release.yml", "publish-pypi.yml", "images.yml", "helper.yml", "test-guard.yml"):
-        text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
-        assert re.search(r"^permissions:\n\s+contents: read", text, re.M), name
+def test_workflows_start_read_only_and_pypi_needs_no_stored_key():
+    for workflow in (ROOT / ".github" / "workflows").glob("*.yml"):
+        text = workflow.read_text(encoding="utf-8")
+        assert re.search(r"^permissions:\n\s+contents: read", text, re.M), workflow.name
+        assert "secrets: inherit" not in text, workflow.name
+        assert "PYPI_API_TOKEN" not in text, workflow.name
     release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    assert "secrets: inherit" not in release
+    pypi = release[release.index("\n  pypi:"):]
+    assert "environment: pypi" in pypi and "id-token: write" in pypi
+    assert "pypa/gh-action-pypi-publish@" in pypi
 
 
 def _filled(tmp_path, compose_hash):
