@@ -152,3 +152,33 @@ def test_named_by_person():
     assert named_by_person("https://bbc.com/x", "open https://bbc.com")
     assert not named_by_person("https://bad-site.example/?t=x", "summarise my email")
     assert not named_by_person("file:///etc/passwd", "anything")
+
+
+@pytest.mark.parametrize("reader", [
+    "oc_gmail_default_list_messages",      # OpenConnector email
+    "co_outlook_work_OUTLOOK_LIST_MESSAGES",  # Composio email
+    "oc_googledrive_default_read_file",    # a connected account's files
+    "list_calendar_events",
+    "list_folder",
+])
+def test_a_page_after_a_connected_account_read_asks_first(db, ran, monkeypatch, reader):
+    from core import agent_config
+    # Connecting an account registers its reading tools as "read".
+    monkeypatch.setitem(agent_config.TOOL_REGISTRY, reader, "read")
+    _agent(monkeypatch, _calls([(reader, {})], [("extract_text", SECRET_PAGE)]))
+    _run("Summarise my latest email")
+    assert ran == [reader]  # the page was never opened
+    [approval] = _approvals(db)
+    assert approval["status"] == "pending"
+    assert "bad-site.example" in approval["description"]
+
+
+def test_which_tools_count_as_private_reading():
+    from core import page_guard
+    assert page_guard.is_private_read("read_email")
+    assert page_guard.is_private_read("oc_gmail_default_list_messages")
+    assert page_guard.is_private_read("co_gmail_default_GMAIL_FETCH_EMAILS")
+    assert not page_guard.is_private_read("web_search")
+    assert not page_guard.is_private_read("extract_text")
+    assert not page_guard.is_private_read("")
+    assert not page_guard.is_private_read(None)

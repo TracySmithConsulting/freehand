@@ -1,6 +1,7 @@
 """Web pages after private reading (security pass 2, C5).
 
-FreeHand reads documents and email, and opens web pages, without asking.
+FreeHand reads documents, email and connected accounts, and opens web
+pages, without asking.
 Text it reads (a web page, an email) could try to trick it into opening
 an address with a private document's words in it, which would send them
 to whoever runs that site. So once a request has read a document or an
@@ -28,7 +29,19 @@ PRIVATE_READS = frozenset({
     "document_save_pdf", "document_make_book", "document_picture",
     "read_docx", "read_xlsx", "read_pptx", "read_text_file",
     "read_email", "open_email", "read_sheets", "read_sheet_range", "walkthrough_report",
+    "list_calendar_events", "list_folder",
 })
+
+# Tools for the person's connected accounts (email, files, chat and the
+# rest): OpenConnector's start oc_, Composio's co_. They read private
+# things too, so they count as private reading.
+CONNECTED_PREFIXES = ("oc_", "co_")
+
+
+def is_private_read(tool_name: str) -> bool:
+    """Whether this tool reads the person's own documents, email or accounts."""
+    name = str(tool_name or "")
+    return name in PRIVATE_READS or name.startswith(CONNECTED_PREFIXES)
 
 # Where pages are allowed for a while: (person, source, caller_id) -> until.
 _grants: dict = {}

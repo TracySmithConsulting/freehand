@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Connected accounts count as private reading.** Once FreeHand has read
+  your documents or email in a request, it asks before opening a web page,
+  in case something it read is trying to send your words to a website.
+  Email, files and calendars read through a connected account (and your
+  calendar and folder lists) now count too, not just FreeHand's own email
+  and document tools.
+
 ## [0.1.39] — 2026-12-07
 
 ### Security
