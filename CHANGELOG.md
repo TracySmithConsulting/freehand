@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.44] — 2026-12-07
+
 ### Security
 
 - **A release's installs run exactly that release's images.** When a
