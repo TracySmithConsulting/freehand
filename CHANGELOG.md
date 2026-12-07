@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A release's installs run exactly that release's images.** When a
+  release is made, it waits for its Docker images to be built, checks
+  GitHub's signature on each, and names them by their exact fingerprint
+  in the release's compose.yml. install.sh already checks that file's
+  fingerprint, so on Linux every step from install.sh to the images is
+  checked. (The FreeHand app for Windows gets the same with its next
+  release.)
 - **FreeHand no longer runs as root in its container.** It starts as root
   only long enough to hand its own data folder to a normal user, then
   runs as that user, unable to gain any rights back. On Linux that's the

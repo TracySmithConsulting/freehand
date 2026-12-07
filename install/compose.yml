@@ -15,7 +15,10 @@
 #   docker compose down       stop it (your data stays)
 #
 # FREEHAND_VERSION picks the version: "latest" (the newest release) unless
-# the .env says otherwise.
+# the .env says otherwise. A release's own copy of this file (what install.sh
+# downloads) names FreeHand's images by fingerprint instead, so it runs
+# exactly the images built and signed for that release
+# (scripts/pin_release_images.py).
 #
 # tests/test_install_compose.py checks this stays in step with ../compose.yml.
 

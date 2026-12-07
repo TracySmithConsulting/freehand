@@ -52,10 +52,44 @@ jobs:
       #   releases/latest/download/install.sh   (Linux)
       #   releases/latest/download/install.ps1  (Windows)
       #   releases/latest/download/compose.yml  (what install.sh sets up)
+      # The release's compose.yml names each image by its fingerprint
+      # (digest), so an install runs exactly the images built for this
+      # release. images.yml builds them from this tag at the same time;
+      # this waits until GitHub confirms images.yml made and signed each
+      # one, then takes its digest.
+      - name: Wait for this release's images, and check their signatures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          : > image-digests
+          for name in freehand freehand-whatsapp-bridge; do
+            image="ghcr.io/tracysmithconsulting/$name"
+            digest=""
+            for _ in $(seq 1 120); do  # up to an hour: the ARM build is slow
+              found=$(docker buildx imagetools inspect "$image:$version" --format '{{json .Manifest}}' 2>/dev/null | jq -r '.digest // empty' || true)
+              if [ -n "$found" ] && gh attestation verify "oci://$image@$found" --repo "$GITHUB_REPOSITORY" \
+                   --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/images.yml" > /dev/null 2>&1; then
+                digest="$found"
+                break
+              fi
+              sleep 30
+            done
+            if [ -z "$digest" ]; then
+              echo "::error::$image:$version wasn't built and signed by images.yml within an hour."
+              exit 1
+            fi
+            echo "$name: $digest (signed by images.yml)"
+            echo "$name=$digest" >> image-digests
+          done
+
       - name: Add the install files
         run: |
           mkdir -p install-files
           cp scripts/install.sh scripts/install.ps1 install/compose.yml install-files/
+          # Name the images by fingerprint in the release's compose.yml.
+          python3 scripts/pin_release_images.py install-files/compose.yml "${GITHUB_REF_NAME#v}" $(cat image-digests)
+          [ "$(grep -c '@sha256:' install-files/compose.yml)" -ge 2 ]
           # install.sh checks the compose.yml it downloads against this.
           hash=$(sha256sum install-files/compose.yml | cut -d' ' -f1)
           sed -i -e "s/@@COMPOSE_SHA256@@/$hash/" -e "s/@@RELEASE_TAG@@/${GITHUB_REF_NAME}/" install-files/install.sh
