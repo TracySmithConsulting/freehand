@@ -21,6 +21,7 @@ using System.Net.WebSockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -38,6 +39,8 @@ namespace FreeHand.Helper
         [STAThread]
         static int Main(string[] args)
         {
+            // GitHub only speaks TLS 1.2 or newer; older .NET defaults may not offer it.
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             if (args.Length == 2 && args[0] == "--selftest")
                 return SelfTest(args[1]);
             if (args.Length == 3 && args[0] == "--selftest-open")
@@ -50,6 +53,8 @@ namespace FreeHand.Helper
                 return SelfTestSetup(args[1]);
             if (args.Length == 3 && args[0] == "--selftest-pull")
                 return SelfTestPull(args[1], args[2]);
+            if (args.Length == 2 && args[0] == "--selftest-safety")
+                return SelfTestSafety(args[1]);
             bool first;
             using (var mutex = new Mutex(true, "FreeHandHelperSingleInstance", out first))
             {
@@ -61,7 +66,6 @@ namespace FreeHand.Helper
                     return 0;
                 }
                 Native.SetProcessDPIAware();
-                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 bool background = Array.IndexOf(args, "--background") >= 0;
@@ -163,6 +167,35 @@ namespace FreeHand.Helper
             return 0;
         }
 
+        // FreeHandHelper.exe --selftest-safety out.json: which addresses may
+        // pair over plain http, and whether the newest release's compose.yml
+        // downloads, matches its fingerprint list and names every image by
+        // fingerprint. Nothing is changed.
+        static int SelfTestSafety(string outFile)
+        {
+            var result = new Dictionary<string, object>();
+            try
+            {
+                var addresses = new[] { "http://localhost:8000", "http://127.0.0.1:8000", "http://[::1]:8000", "http://192.168.1.20:8000",
+                    "http://10.0.0.5:8000", "http://172.20.0.2:8000", "http://desktop.local:8000", "http://x.localhost:8000",
+                    "http://[fd00::5]:8000", "http://example.com", "http://8.8.8.8", "http://localhost.example.com" };
+                var where = new Dictionary<string, object>();
+                foreach (var a in addresses)
+                    where[a] = MainForm.IsThisComputer(a) ? "this computer" : MainForm.IsHomeNetwork(a) ? "home network" : "internet";
+                result["addresses"] = where;
+                result["built_in_compose_pinned"] = Engine.ImagesPinned(Engine.ComposeFile());
+                var release = Engine.ReleaseComposeFile();
+                result["release_compose_ok"] = release != null;
+                if (release != null)
+                    foreach (Match m in Regex.Matches(release, @"ghcr\.io/tracysmithconsulting/[a-z-]+:\S+"))
+                        result[m.Value.Split('/')[2].Split(':')[0]] = m.Value.Split(':')[1].Split('@')[0];
+                result["ok"] = true;
+            }
+            catch (Exception ex) { result["ok"] = false; result["error"] = ex.ToString(); }
+            File.WriteAllText(outFile, new JavaScriptSerializer().Serialize(result));
+            return result.ContainsKey("error") ? 1 : 0;
+        }
+
         // FreeHandHelper.exe --selftest-engine out.json: what the installer
         // would find on this computer (Windows, memory, space, WSL, whether
         // FreeHand's Linux is there and FreeHand answers). Nothing is changed.
@@ -227,7 +260,7 @@ namespace FreeHand.Helper
 
     static class Native
     {
-        public const uint MB_OK = 0x0, MB_YESNO = 0x4, MB_ICONQUESTION = 0x20, MB_ICONINFORMATION = 0x40,
+        public const uint MB_OK = 0x0, MB_YESNO = 0x4, MB_ICONQUESTION = 0x20, MB_ICONWARNING = 0x30, MB_ICONINFORMATION = 0x40,
             MB_TOPMOST = 0x40000, MB_SETFOREGROUND = 0x10000, MB_DEFBUTTON2 = 0x100;
         public const int IDYES = 6;
         public const int WM_HOTKEY = 0x0312;
@@ -658,14 +691,27 @@ namespace FreeHand.Helper
         {
             var server = serverBox.Text.Trim().TrimEnd('/');
             if (!server.StartsWith("http://") && !server.StartsWith("https://")) server = "http://" + server;
-            if (server.StartsWith("http://") && !IsLocal(server))
+            if (server.StartsWith("http://") && !IsThisComputer(server))
             {
-                // Over the internet the pairing code and the computer's key
-                // must be encrypted on the way.
-                Native.MessageBoxW(Handle, "For a FreeHand on the internet, the address must start with https:// (for example https://yourname.example.com).",
-                    "Pairing didn't work", Native.MB_OK | Native.MB_ICONINFORMATION);
-                serverBox.Focus();
-                return;
+                if (!IsHomeNetwork(server))
+                {
+                    // Over the internet the pairing code and the computer's key
+                    // must be encrypted on the way.
+                    Native.MessageBoxW(Handle, "For a FreeHand on the internet, the address must start with https:// (for example https://yourname.example.com).",
+                        "Pairing didn't work", Native.MB_OK | Native.MB_ICONINFORMATION);
+                    serverBox.Focus();
+                    return;
+                }
+                // Another computer at home: plain http can be read by anyone
+                // else on the same network. The person decides; No is the default.
+                if (Native.MessageBoxW(Handle, "This address isn't encrypted (it starts with http://). Anyone else on the same Wi-Fi or network "
+                        + "could read what passes between this computer and FreeHand, including pictures of this screen, and could copy "
+                        + "this computer's key.\n\nAn https:// address is safer. Pair without encryption anyway?",
+                        "FreeHand Helper", Native.MB_YESNO | Native.MB_ICONWARNING | Native.MB_DEFBUTTON2) != Native.IDYES)
+                {
+                    serverBox.Focus();
+                    return;
+                }
             }
             var body = json.Serialize(new Dictionary<string, object> { { "code", codeBox.Text.Trim() }, { "name", nameBox.Text.Trim() } });
             pairButton.Enabled = false;
@@ -714,17 +760,32 @@ namespace FreeHand.Helper
             finally { pairButton.Enabled = true; }
         }
 
-        // This computer or the local network: plain http is fine there.
-        static bool IsLocal(string url)
+        // This computer: plain http never leaves it. Only addresses that
+        // always mean this computer count; a name like "pc.local" or
+        // "x.localhost" could be answered by another machine.
+        public static bool IsThisComputer(string url)
         {
             Uri u;
             if (!Uri.TryCreate(url, UriKind.Absolute, out u)) return false;
-            var h = u.Host.ToLowerInvariant();
-            if (h == "localhost" || h == "127.0.0.1" || h == "[::1]" || h == "::1" || h.EndsWith(".local") || h.EndsWith(".localhost")) return true;
+            var h = u.Host.ToLowerInvariant().Trim('[', ']');
+            if (h == "localhost") return true;
+            IPAddress ip;
+            return IPAddress.TryParse(h, out ip) && IPAddress.IsLoopback(ip);
+        }
+
+        // Another computer on the home network: a private address
+        // (10.x, 172.16-31.x, 192.168.x, IPv6 fc00::/7) or a ".local" name.
+        public static bool IsHomeNetwork(string url)
+        {
+            Uri u;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out u)) return false;
+            var h = u.Host.ToLowerInvariant().Trim('[', ']');
+            if (h.EndsWith(".local") || h.EndsWith(".localhost")) return true;
             IPAddress ip;
             if (!IPAddress.TryParse(h, out ip)) return false;
             var b = ip.GetAddressBytes();
-            return b.Length == 4 && (b[0] == 10 || (b[0] == 192 && b[1] == 168) || (b[0] == 172 && b[1] >= 16 && b[1] <= 31));
+            if (b.Length == 16) return (b[0] & 0xfe) == 0xfc;
+            return b[0] == 10 || (b[0] == 192 && b[1] == 168) || (b[0] == 172 && b[1] >= 16 && b[1] <= 31);
         }
 
         void Unpair()

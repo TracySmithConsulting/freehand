@@ -50,6 +50,23 @@ jobs:
           if (-not (Test-Path selftest.json)) { throw "The Helper didn't run" }
           Get-Content selftest.json -Raw | ConvertFrom-Json | Select-Object ok, error | Format-List
 
+      - name: Check which addresses may pair over plain http, and the release's compose.yml
+        shell: pwsh
+        run: |
+          $p = Start-Process helper\windows\FreeHandHelper.exe -ArgumentList '--selftest-safety', 'safety.json' -Wait -PassThru
+          if (-not (Test-Path safety.json)) { throw "The Helper didn't run" }
+          $r = Get-Content safety.json -Raw | ConvertFrom-Json
+          $r | ConvertTo-Json -Depth 4
+          if (-not $r.ok) { throw "The safety self-test failed: $($r.error)" }
+          $want = @{ 'http://localhost:8000' = 'this computer'; 'http://[::1]:8000' = 'this computer'; 'http://192.168.1.20:8000' = 'home network';
+                     'http://desktop.local:8000' = 'home network'; 'http://x.localhost:8000' = 'home network'; 'http://example.com' = 'internet';
+                     'http://localhost.example.com' = 'internet' }
+          foreach ($k in $want.Keys) { if ($r.addresses.$k -ne $want[$k]) { throw "$k should count as $($want[$k]), not $($r.addresses.$k)" } }
+          if ($r.built_in_compose_pinned) { throw "The built-in compose.yml shouldn't count as pinned" }
+          # The newest release's compose.yml: a release made before images were
+          # pinned (0.1.43 or older) wouldn't pass, so only say so then.
+          if (-not $r.release_compose_ok) { Write-Output "::warning::The newest release's compose.yml didn't download or check out" }
+
       - name: Keep the unsigned build
         id: unsigned
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

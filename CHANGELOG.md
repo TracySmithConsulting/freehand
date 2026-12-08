@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **The FreeHand app installs and updates the release's checked images.**
+  Before, the Windows app used the compose.yml built into it, which asks
+  for the newest images by name. Now it downloads the newest release's
+  compose.yml, checks it against the release's SHA256SUMS, makes sure
+  every image is named by fingerprint (the release checked those images'
+  signatures), and makes sure it works with this FreeHand's settings. If
+  any of that fails, it uses the built-in one as before, and says why in
+  its install log.
+- **The Helper no longer pairs over plain http without asking.** Plain
+  http is still fine for a FreeHand on the same computer. For another
+  computer on the home network, the Helper now warns that others on the
+  same network could read the connection, pictures of the screen
+  included, and asks (No is the default). Names like `pc.local` or
+  `x.localhost` no longer count as "this computer", because another
+  machine can answer them. A Helper already paired keeps working.
+- **New self-test:** `FreeHandHelper.exe --selftest-safety out.json`,
+  also run on every Helper build.
+
 ## [0.1.44] — 2026-12-07
 
 ### Security

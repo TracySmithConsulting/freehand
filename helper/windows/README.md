@@ -75,6 +75,10 @@ there's nothing to install, and it makes `FreeHandHelper.exe`.
 2. In the Helper, type the address and the code, then press **Pair**.
    A FreeHand on the internet (hosted) needs an address starting with
    `https://`; the Helper won't send the code or its key without encryption.
+   Plain `http://` is fine for a FreeHand on this computer. For another
+   computer at home, the Helper warns that others on the same network could
+   read the connection (pictures of the screen included) and asks first;
+   No is the default.
    The site password isn't needed: the code is the proof.
 
 The Helper then runs by the clock, and reconnects by itself.
