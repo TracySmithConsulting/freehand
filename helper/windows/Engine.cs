@@ -365,13 +365,11 @@ namespace FreeHand.Helper
             return file;
         }
 
-        /// compose.yml (built into this app) and .env (random secrets, made
-        /// once and kept: changing them later would lock FreeHand out of its
-        /// own connections).
+        /// .env (random secrets, made once and kept: changing them later
+        /// would lock FreeHand out of its own connections), then compose.yml.
         public static void WriteSettings()
         {
             Must(Sh("mkdir -p " + AppDir + "/vault", 30), "FreeHand's folder couldn't be made");
-            WriteFile(AppDir + "/compose.yml", ComposeFile());
             if (!Yes("test -s " + AppDir + "/.env", 60))
             {
                 var env = new StringBuilder();
@@ -385,6 +383,89 @@ namespace FreeHand.Helper
                 // A new FreeHand: the person chose on the Ready to install screen.
                 if (ShareFolders) AddFoldersToEnv(FoundFolders());
             }
+            WriteCompose();
+        }
+
+        /// The newest release's compose.yml when it can be had and checks
+        /// out, so the engine downloads exactly the images that release
+        /// checked; otherwise the one built into this app (which asks for
+        /// the newest images by name, as before).
+        static void WriteCompose()
+        {
+            var release = ReleaseComposeFile();
+            if (release != null)
+            {
+                WriteFile(AppDir + "/compose.yml.new", release);
+                // With this FreeHand's own .env: a newer release might need a
+                // setting this app doesn't make yet.
+                var check = Compose("-f compose.yml.new config --quiet", 120);
+                if (check.Code == 0)
+                {
+                    Must(Sh("mv -f " + AppDir + "/compose.yml.new " + AppDir + "/compose.yml", 30), "FreeHand's settings couldn't be written");
+                    Note("Using the newest release's compose.yml, which names FreeHand's images by fingerprint.");
+                    return;
+                }
+                Note("The newest release's compose.yml doesn't work with this FreeHand's settings: " + Last(check.Text));
+                Sh("rm -f " + AppDir + "/compose.yml.new", 30);
+            }
+            Note("Using the compose.yml built into this app.");
+            WriteFile(AppDir + "/compose.yml", ComposeFile());
+        }
+
+        // Where each FreeHand release keeps its files.
+        const string ReleaseFiles = "https://github.com/TracySmithConsulting/freehand/releases/latest/download/";
+
+        /// compose.yml from the newest FreeHand release, or null (with the
+        /// reason in the log). Before publishing it, the release checked
+        /// that FreeHand's images were built and signed by FreeHand's own
+        /// workflow, and named them by fingerprint. Here it must match the
+        /// release's SHA256SUMS, and name every image by fingerprint.
+        public static string ReleaseComposeFile()
+        {
+            try
+            {
+                byte[] file;
+                string sums;
+                using (var web = new WebClient())
+                {
+                    sums = Encoding.UTF8.GetString(web.DownloadData(ReleaseFiles + "SHA256SUMS"));
+                    file = web.DownloadData(ReleaseFiles + "compose.yml");
+                }
+                var listed = Regex.Match(sums, @"^([0-9a-f]{64}) [ *]?compose\.yml\r?$", RegexOptions.Multiline);
+                string got;
+                using (var sha = SHA256.Create())
+                    got = BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
+                if (!listed.Success || listed.Groups[1].Value != got)
+                {
+                    Note("The newest release's compose.yml didn't match its fingerprint list, so it wasn't used.");
+                    return null;
+                }
+                var text = Encoding.UTF8.GetString(file).Replace("\r\n", "\n");
+                if (!ImagesPinned(text))
+                {
+                    Note("The newest release's compose.yml doesn't name FreeHand's images by fingerprint, so it wasn't used.");
+                    return null;
+                }
+                return text;
+            }
+            catch (Exception ex)
+            {
+                Note("The newest release's compose.yml couldn't be downloaded: " + ex.Message);
+                return null;
+            }
+        }
+
+        /// Every image named by fingerprint, FreeHand's two included.
+        public static bool ImagesPinned(string compose)
+        {
+            var images = Regex.Matches(compose, @"^[ \t]*image:[ \t]*(\S+)[ \t]*$", RegexOptions.Multiline);
+            if (images.Count == 0) return false;
+            foreach (Match m in images)
+                if (!Regex.IsMatch(m.Groups[1].Value, @"@sha256:[0-9a-f]{64}$")) return false;
+            foreach (var name in new[] { "freehand", "freehand-whatsapp-bridge" })
+                if (!Regex.IsMatch(compose, @"^[ \t]*image:[ \t]*ghcr\.io/tracysmithconsulting/" + name + @":\d+\.\d+\.\d+@sha256:[0-9a-f]{64}[ \t]*$", RegexOptions.Multiline))
+                    return false;
+            return true;
         }
 
         // ── Hermes and OpenClaw (core/folders.py) ───────────────────────
@@ -466,7 +547,7 @@ namespace FreeHand.Helper
             Must(Compose("up -d", 900), "FreeHand didn't restart");
         }
 
-        static string ComposeFile()
+        public static string ComposeFile()
         {
             using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("compose.yml"))
             {
@@ -521,7 +602,7 @@ namespace FreeHand.Helper
         public static void Update(Action<int, string> progress)
         {
             StartEngine();
-            WriteSettings();  // a newer app may bring a newer compose.yml
+            WriteSettings();  // the newest release's compose.yml
             progress(10, "Downloading the newest FreeHand. Only what changed is downloaded...");
             Pull(progress, 10, 79);
             progress(80, "Restarting FreeHand...");
