@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+The first two items below reach Windows in the FreeHand app 0.6.0
+(tag `helper-v0.6.0`).
+
 - **The FreeHand app installs and updates the release's checked images.**
   Before, the Windows app used the compose.yml built into it, which asks
   for the newest images by name. Now it downloads the newest release's
