@@ -86,6 +86,9 @@ caddy/sites/*
 # The FreeHand Helper is built on each PC (helper/windows/build.cmd), or
 # downloaded signed from a release later; never committed.
 helper/windows/*.exe
+# The Microsoft Store package and what goes into it (helper/windows/msix/build-msix.ps1).
+helper/windows/*.msix
+helper/windows/msix/layout/
 
 # Empty folder compose.yml shows FreeHand when a folder isn't shared (core/folders.py).
 host-folders/

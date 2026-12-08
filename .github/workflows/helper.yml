@@ -67,6 +67,44 @@ jobs:
           # pinned (0.1.43 or older) wouldn't pass, so only say so then.
           if (-not $r.release_compose_ok) { Write-Output "::warning::The newest release's compose.yml didn't download or check out" }
 
+      # The Microsoft Store package. The Store signs it, so it's kept
+      # unsigned. To check it installs and runs, a copy is signed with a
+      # throwaway certificate and installed on this throwaway runner only.
+      - name: Make the Microsoft Store package, and try it here
+        shell: pwsh
+        run: |
+          helper\windows\msix\build-msix.ps1
+          $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=FreeHand Test' -KeyUsage DigitalSignature `
+            -FriendlyName 'FreeHand package test' -CertStoreLocation Cert:\CurrentUser\My `
+            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          helper\windows\msix\build-msix.ps1 -Out FreeHand-test.msix -CertThumbprint $cert.Thumbprint
+          Export-Certificate -Cert $cert -FilePath test.cer | Out-Null
+          Import-Certificate -FilePath test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          Add-AppxPackage FreeHand-test.msix
+          # Started the way Windows starts it at sign-in. Its answer goes in
+          # %LOCALAPPDATA%: if the package's writes there were kept private,
+          # the file wouldn't show up out here (nor would WSL see the Linux).
+          $out = Join-Path $env:LOCALAPPDATA 'FreeHand package test\safety.json'
+          New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
+          $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\FreeHand.exe'
+          if (-not (Test-Path $alias)) { throw "The package didn't add FreeHand.exe to WindowsApps" }
+          Start-Process $alias -ArgumentList '--selftest-safety', "`"$out`"" -Wait
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $out); $i++) { Start-Sleep 1 }
+          if (-not (Test-Path $out)) { throw "The packaged app's answer didn't reach %LOCALAPPDATA%" }
+          $r = Get-Content $out -Raw | ConvertFrom-Json
+          $r | Select-Object ok, packaged, launch_path | Format-List
+          if (-not $r.ok) { throw "The packaged app's self-test failed: $($r.error)" }
+          if (-not $r.packaged) { throw "The packaged app doesn't know it's packaged" }
+          if ($r.launch_path -ne $alias) { throw "The packaged app would start at sign-in from $($r.launch_path)" }
+          Get-AppxPackage TracySmithConsulting.FreeHand | Remove-AppxPackage
+
+      - name: Keep the Microsoft Store package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: FreeHand-msix
+          path: helper/windows/FreeHand.msix
+          if-no-files-found: error
+
       - name: Keep the unsigned build
         id: unsigned
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -67,6 +67,35 @@ info**, then **Run anyway**.
 `build.cmd`. It uses the C# compiler that comes with Windows 10 and 11, so
 there's nothing to install, and it makes `FreeHandHelper.exe`.
 
+## The Microsoft Store package
+
+Apps in the Microsoft Store are signed by Microsoft, so Windows trusts
+them without a certificate of our own. Each build also makes
+`FreeHand.msix` (the build's **FreeHand-msix** download), and checks that
+it installs, starts, and writes where WSL can see on a throwaway computer.
+
+To make it yourself: build the app, then
+`pwsh helper\windows\msix\build-msix.ps1`. The package description is
+[msix/AppxManifest.xml](msix/AppxManifest.xml).
+
+To put it in the Store:
+
+1. Sign up as an individual developer at
+   [Partner Center](https://partner.microsoft.com/dashboard) and reserve
+   the name FreeHand.
+2. Under **Product identity**, Partner Center shows the package's Name,
+   Publisher and Publisher display name. Make the package with them:
+   `build-msix.ps1 -Name ... -Publisher "CN=..." -PublisherName ...`.
+3. Upload `FreeHand.msix` in a new submission. It asks why the app needs
+   two restricted capabilities. *runFullTrust*: it's an ordinary Windows
+   program that sets up WSL and helps the user with other programs.
+   *unvirtualizedResources*: WSL keeps FreeHand's Linux in
+   `%LOCALAPPDATA%\FreeHand`, and FreeHand starts at sign-in from the
+   usual Run key, so its writes there must be real.
+
+Uninstalling the Store app doesn't remove FreeHand's Linux. Use
+**Uninstall FreeHand** in the app first.
+
 ## Pairing
 
 1. In FreeHand: Settings view on ("Show all settings and tools"), then **Help

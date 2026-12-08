@@ -189,6 +189,10 @@ namespace FreeHand.Helper
                 if (release != null)
                     foreach (Match m in Regex.Matches(release, @"ghcr\.io/tracysmithconsulting/[a-z-]+:\S+"))
                         result[m.Value.Split('/')[2].Split(':')[0]] = m.Value.Split(':')[1].Split('@')[0];
+                // Installed from the Microsoft Store (an MSIX package), and how
+                // Windows would start it at sign-in.
+                result["packaged"] = SetupForm.Packaged;
+                result["launch_path"] = SetupForm.LaunchPath;
                 result["ok"] = true;
             }
             catch (Exception ex) { result["ok"] = false; result["error"] = ex.ToString(); }
