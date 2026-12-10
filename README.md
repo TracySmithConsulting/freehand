@@ -123,6 +123,9 @@ freehand start
   when there's an update. That sends nothing about you. To stop it, add
   `FREEHAND_UPDATE_CHECK=off` to FreeHand's `.env`.
 
+The full [privacy policy](PRIVACY.md) says what stays on your computer and
+what goes to the services you choose.
+
 ## For developers
 
 The commands, the connection setup, importing from other agents, how it
