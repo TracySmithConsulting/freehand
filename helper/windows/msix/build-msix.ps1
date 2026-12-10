@@ -7,14 +7,14 @@
 # test install on one computer, -CertThumbprint signs it with a certificate
 # from your own certificate store (Cert:\CurrentUser\My).
 #
-# Name, Publisher and PublisherName must match what Partner Center shows
-# under Product identity once the app's name is reserved there. Until then
-# the defaults are only good for testing.
+# Name, Publisher and PublisherName are FreeHand's Store identity, from
+# Partner Center (Product identity, Store ID 9NHGWS0Q83Z8). A test-signed
+# copy needs -Publisher set to its own certificate's subject instead.
 param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\FreeHandHelper.exe'),
     [string]$Out = (Join-Path $PSScriptRoot '..\FreeHand.msix'),
     [string]$Name = 'TracySmithConsulting.FreeHand',
-    [string]$Publisher = 'CN=FreeHand Test',
+    [string]$Publisher = 'CN=73636261-1B23-4110-9A96-7D47BC32044C',
     [string]$PublisherName = 'Tracy Smith Consulting',
     [string]$CertThumbprint = ''
 )
