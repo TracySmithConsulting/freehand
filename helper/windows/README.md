@@ -80,13 +80,11 @@ To make it yourself: build the app, then
 
 To put it in the Store:
 
-1. Sign up as an individual developer at
-   [Partner Center](https://partner.microsoft.com/dashboard) and reserve
-   the name FreeHand.
-2. Under **Product identity**, Partner Center shows the package's Name,
-   Publisher and Publisher display name. Make the package with them:
-   `build-msix.ps1 -Name ... -Publisher "CN=..." -PublisherName ...`.
-3. Upload `FreeHand.msix` in a new submission. It asks why the app needs
+1. Done: the name FreeHand is reserved in
+   [Partner Center](https://partner.microsoft.com/dashboard) (Store ID
+   9NHGWS0Q83Z8), and `build-msix.ps1` uses its Product identity. A
+   reservation lapses if nothing is submitted within three months.
+2. Upload `FreeHand.msix` in a new submission. It asks why the app needs
    two restricted capabilities. *runFullTrust*: it's an ordinary Windows
    program that sets up WSL and helps the user with other programs.
    *unvirtualizedResources*: WSL keeps FreeHand's Linux in
