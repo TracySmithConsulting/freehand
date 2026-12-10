@@ -32,12 +32,15 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+This reaches Windows in the FreeHand app 0.6.1 (tag `helper-v0.6.1`),
+whose release also carries FreeHand.msix for the Store.
+
 - **A Microsoft Store package of the FreeHand app (FreeHand.msix).** The
   Store signs the apps it publishes, so this is a free way to a signed
   app if SignPath doesn't come through. Every build makes it and checks
   that it installs and starts on a throwaway computer. When installed
   this way, the app starts at sign-in through the name the package gives
-  it. Putting it in the Store is still to do (see
+  it. The name FreeHand is reserved in the Store; submitting it is still to do (see
   `helper/windows/README.md`).
 
 ## [0.1.44] — 2026-12-07
