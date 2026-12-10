@@ -218,7 +218,7 @@ namespace FreeHand.Helper
                 try
                 {
                     using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce"))
-                        key.SetValue("FreeHand setup", "\"" + Application.ExecutablePath + "\" --setup");
+                        key.SetValue("FreeHand setup", "\"" + LaunchPath + "\" --setup");
                 }
                 catch (Exception) { }
                 var done = Screen("Restart the computer");
@@ -330,11 +330,39 @@ namespace FreeHand.Helper
             {
                 using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
                 {
-                    if (on) key.SetValue("FreeHand", "\"" + Application.ExecutablePath + "\" --background");
+                    if (on) key.SetValue("FreeHand", "\"" + LaunchPath + "\" --background");
                     else key.DeleteValue("FreeHand", false);
                 }
             }
             catch (Exception) { }
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int GetCurrentPackageFullName(ref int length, System.Text.StringBuilder name);
+
+        /// Installed from the Microsoft Store (an MSIX package)? Windows
+        /// answers 15700 (APPMODEL_ERROR_NO_PACKAGE) for a plain FreeHand.exe.
+        public static bool Packaged
+        {
+            get
+            {
+                try { int length = 0; return GetCurrentPackageFullName(ref length, null) != 15700; }
+                catch (Exception) { return false; }
+            }
+        }
+
+        /// How Windows should start the app later, at sign-in or after a
+        /// restart. A Store app can't be started from its own folder, only by
+        /// the name its package gives it, FreeHand.exe in
+        /// %LOCALAPPDATA%\Microsoft\WindowsApps.
+        public static string LaunchPath
+        {
+            get
+            {
+                return Packaged
+                    ? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\FreeHand.exe")
+                    : Application.ExecutablePath;
+            }
         }
     }
 

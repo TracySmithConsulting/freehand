@@ -30,6 +30,16 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 - **New self-test:** `FreeHandHelper.exe --selftest-safety out.json`,
   also run on every Helper build.
 
+### Added
+
+- **A Microsoft Store package of the FreeHand app (FreeHand.msix).** The
+  Store signs the apps it publishes, so this is a free way to a signed
+  app if SignPath doesn't come through. Every build makes it and checks
+  that it installs and starts on a throwaway computer. When installed
+  this way, the app starts at sign-in through the name the package gives
+  it. Putting it in the Store is still to do (see
+  `helper/windows/README.md`).
+
 ## [0.1.44] — 2026-12-07
 
 ### Security

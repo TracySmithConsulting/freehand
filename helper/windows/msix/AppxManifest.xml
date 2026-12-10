@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The FreeHand app for Windows as a Microsoft Store package (MSIX).
+  build-msix.ps1 fills in the $...$ values. The Store gives the real Name,
+  Publisher and PublisherDisplayName once the app's name is reserved in
+  Partner Center, and signs the package itself, so no certificate is needed.
+
+  Why the two restricted capabilities:
+  - runFullTrust: it's an ordinary Windows program, not a sandboxed app.
+  - unvirtualizedResources (with the two "disabled" lines below): WSL keeps
+    FreeHand's Linux in %LOCALAPPDATA%\FreeHand, and Windows starts FreeHand
+    at sign-in from HKCU\...\Run. Without this, a Store app's writes there
+    land in a private copy that WSL and Windows never see.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 desktop desktop6 rescap">
+
+  <Identity Name="$NAME$" Publisher="$PUBLISHER$" Version="$VERSION$" ProcessorArchitecture="neutral" />
+
+  <Properties>
+    <DisplayName>FreeHand</DisplayName>
+    <PublisherDisplayName>$PUBLISHER_NAME$</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+  </Properties>
+
+  <Dependencies>
+    <!-- Windows 10 version 2004 or newer, the same as WSL 2 needs. -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="FreeHand" Executable="FreeHand.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="FreeHand"
+        Description="Installs FreeHand, an accessible AI helper, on this computer, and lets it look, act and make changes here, asking first."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <!-- FreeHand.exe in %LOCALAPPDATA%\Microsoft\WindowsApps, so the
+             app can be started at sign-in and after a restart. -->
+        <uap3:Extension Category="windows.appExecutionAlias" EntryPoint="Windows.FullTrustApplication" Executable="FreeHand.exe">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="FreeHand.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+</Package>
