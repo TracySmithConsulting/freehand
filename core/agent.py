@@ -265,6 +265,14 @@ def parse_tool_call(message: dict) -> Optional[dict]:
     return {"id": tc.get("id", ""), "name": name, "args": args}
 
 
+_workbench_edge_tools = ("workbench_run", "workbench_install")
+
+
+async def _workbench_ask_first(tool: str, args: dict):
+    from core.tools import workbench
+    return await workbench.ask_first(tool, args)
+
+
 def _approval_hint(source: str, approval_id) -> str:
     """Where the person approves it, so the reply doesn't say "reply yes"
     (Nov 2026: it did, and a "yes" in the chat does nothing)."""
@@ -1174,6 +1182,26 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
             # A team member asked for a tool it wasn't given.
             tool_result = {"role": "tool", "tool_call_id": tool_call["id"], "content": json.dumps(
                 {"error": f"{tool_name} isn't one of {member['name']}'s tools."})}
+        elif tool_name in _workbench_edge_tools and (edge := await _workbench_ask_first(tool_name, tool_args)):
+            # The workbench's edge (docs/design/coding.md): the internet,
+            # packages (checked for malware first) and risky commands ask,
+            # at every permission level.
+            if edge.get("refuse"):
+                content = {"error": "not_allowed", "tell_the_person": edge["refuse"]}
+            else:
+                result = intercept_action(
+                    "oauth_access", edge["ask"],
+                    {"tool": tool_name, "args": tool_args, "source": source, "caller_id": caller_id},
+                    source, caller_id, force_confirm=True,
+                )
+                content = {
+                    "error": f"Waiting for the person's approval for {tool_name}.",
+                    "approval_id": result.get("approval_id"),
+                    "tell_the_person": _approval_hint(source, result.get("approval_id"))
+                    if result.get("approval_id") else
+                    "FreeHand's permission level doesn't allow this in the workbench.",
+                }
+            tool_result = {"role": "tool", "tool_call_id": tool_call["id"], "content": json.dumps(content)}
         elif member and permission == "write":
             # A team member: "Ask me first" unless the person switched on
             # "Just do it" for this tool. Deleting always asks, and the

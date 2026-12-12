@@ -8,7 +8,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends git bash ca-certificates procps \
     && rm -rf /var/lib/apt/lists/*
 
-COPY service.py ops.py /srv/workbench/
+COPY service.py ops.py gate.py /srv/workbench/
 RUN chmod 0755 /srv/workbench && chmod 0644 /srv/workbench/*.py
 
 WORKDIR /projects

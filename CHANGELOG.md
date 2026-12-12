@@ -29,9 +29,25 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   machine can answer them. A Helper already paired keeps working.
 - **New self-test:** `FreeHandHelper.exe --selftest-safety out.json`,
   also run on every Helper build.
+- **Programs in the workbench could reach FreeHand's own web address**,
+  because FreeHand shares the workbench's private network to send it
+  requests. They'd still have needed FreeHand's key, and the workbench is
+  off unless switched on. FreeHand now turns away anything coming from
+  the workbench.
 
 ### Added
 
+- **Packages and the internet in the workbench, after asking** (stage 4 of
+  `docs/design/coding.md`). FreeHand can install Python packages into a
+  project. Each one is first checked against the public list of harmful
+  packages (OSV): one with a malware warning is refused, and so is one
+  that couldn't be checked. Then FreeHand asks, at every permission level,
+  before the workbench uses the internet. The internet comes through a
+  small gate (`workbench-gate`) that's shut until then, opens for that one
+  run only, and even open reaches only the internet: never this computer,
+  the home network or FreeHand. Commands that look risky (wiping
+  everything, running a download unseen, a fork bomb) are asked about
+  too.
 - **Seeing what the workbench made** (stage 3 of `docs/design/coding.md`).
   FreeHand can give a link that opens a page it made in the browser,
   through FreeHand's own address, or that downloads a file or the whole

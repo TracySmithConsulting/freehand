@@ -53,7 +53,7 @@ BUILTIN_GROUPS: dict[str, tuple[str, ...]] = {
     # The workbench (core/tools/workbench.py), only when switched on.
     "workbench": ("workbench_project", "workbench_read", "workbench_search", "workbench_write",
                   "workbench_edit", "workbench_run", "workbench_undo", "workbench_plan",
-                  "workbench_show"),
+                  "workbench_show", "workbench_install"),
 }
 
 # Big groups only some people use: sent only when the words call for them
@@ -121,7 +121,7 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
                   "python", "javascript", "js", "html", "css", "webpage", "app", "apps", "bug", "bugs",
                   "crash", "crashes", "debug", "error", "errors", "compile", "build", "workbench",
                   "project", "projects", "undo", "function", "terminal", "command", "test", "tests",
-                  "preview", "download", "zip"),
+                  "preview", "download", "zip", "install", "package", "packages", "library", "pip", "npm"),
 }
 
 _WORD = re.compile(r"[a-z0-9][a-z0-9.\-']*")

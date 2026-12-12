@@ -196,6 +196,7 @@ services:
       - FREEHAND_LLM_PROXY_TOKEN=${FREEHAND_LLM_PROXY_TOKEN:?FREEHAND_LLM_PROXY_TOKEN is not set - run python scripts/setup_env.py}
       # The workbench service below (core/tools/workbench.py).
       - FREEHAND_WORKBENCH_URL=http://workbench:8080
+      - FREEHAND_WORKBENCH_GATE=http://workbench-gate
     networks:
       - default
       - workbench
@@ -311,7 +312,8 @@ services:
       - projects:/projects
       - workbench-key:/key
     # No internet and no way to FreeHand's other containers or this
-    # computer's network: the workbench network has nothing else on it.
+    # computer's network: on the workbench network are only FreeHand and
+    # the internet gate below, which is shut until the person says yes.
     networks:
       - workbench
     healthcheck:
@@ -321,10 +323,37 @@ services:
       retries: 3
       start_period: 10s
 
+  workbench-gate:
+    # The workbench's only way to the internet (workbench/gate.py): a small
+    # web proxy, shut until FreeHand opens it for one person's run after
+    # they said yes, and shut again afterwards. Even open, it only reaches
+    # the internet: never this computer, the home network or FreeHand's
+    # other containers.
+    build:
+      context: ./workbench
+    container_name: freehand-workbench-gate
+    restart: unless-stopped
+    command: ["python3", "-I", "/srv/workbench/gate.py"]
+    # Nobody's user, in FreeHand's group so it can read the workbench key.
+    user: "65534:${GID:-1000}"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
+    volumes:
+      - workbench-key:/key:ro
+    networks:
+      - default
+      - workbench
+
 networks:
   workbench:
-    # internal: no way out to the internet (docs/design/coding.md: the
-    # internet gate comes later, and asks first).
+    # internal: no way out to the internet except through the gate
+    # (workbench-gate), which asks first.
     internal: true
 
 volumes:
