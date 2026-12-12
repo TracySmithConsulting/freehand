@@ -1,0 +1,213 @@
+# Coding with FreeHand: a safe box, with undo
+
+Status: idea, with Tracy's decisions (12 December 2026, see the end).
+Nothing is built yet.
+
+## What it's for
+
+FreeHand can read a GitHub project today (`core/tools/github_read.py`, used
+by the Developer team member), but it can't write code, run it or test it.
+People will ask for that:
+
+- "Make me a little web page for my aunt's bakery."
+- "Write a script that renames all my photos by date."
+- "This Python program crashes. Find out why and fix it."
+- "Add a dark mode to my project on GitHub, and open a pull request."
+
+Two kinds of people ask:
+
+1. **People who code**, including blind and DeafBlind developers. They want
+   an assistant that works the way Claude Code or Hermes does, but with
+   FreeHand's plain words, screen reader output and "asks first".
+2. **People who don't code** but want a small thing made. They should never
+   need to know what a terminal is.
+
+## The idea in plain words
+
+FreeHand gets a **workbench**: a separate little Linux machine, next to
+FreeHand, where it can write files and run programs.
+
+- **It's a sealed box.** It has no keys, no passwords, no memories and no
+  view of the person's computer. If a program goes wrong, the box is hurt,
+  not the person's things or FreeHand.
+- **Everything can be undone.** Before each change FreeHand takes a quiet
+  snapshot. "Undo that" puts the files back as they were.
+- **Inside the box, FreeHand just works**: writing, editing, running and
+  testing don't stop to ask. Anything that **reaches outside** the box asks
+  first, as everything in FreeHand does.
+
+## What it can do
+
+| Ask | What happens |
+|---|---|
+| Start a project | A new folder on the workbench, or a copy of a GitHub project ("open my-app from GitHub"). |
+| Read and write files | Read, create, edit and search files. Edits match forgivingly, so a near-miss by the AI doesn't fail. |
+| Run things | Run a command, a program or the tests, and say what happened in plain words. Long jobs (a web server, a build) run in the background and can be checked or stopped. |
+| Keep a plan | For bigger jobs, a short to-do list the person can read: what's done, what's next. |
+| Undo | Go back one step, or to any earlier snapshot, listed in plain words ("before adding the menu"). |
+| Show the result | A web page it made opens in the browser through FreeHand's own address. A file can be downloaded. |
+| Share the result | Push to GitHub, or open a pull request, after asking. |
+
+## How it works
+
+```
+ FreeHand (container)                 Workbench (container)
+ ┌────────────────────┐  private     ┌─────────────────────────┐
+ │ the agent           │  network,    │ tiny command service     │
+ │ coding tools ──────────────────────>│ runs commands, files    │
+ │ approvals, memory   │  one token   │ snapshots (git)         │
+ │ keys and passwords  │              │ /projects (its own disk)│
+ └────────────────────┘              └─────────────────────────┘
+```
+
+In words:
+
+- The workbench is **one more service in FreeHand's `compose.yml`**. That
+  works on every install: Docker on a server, and the free Docker engine
+  inside FreeHand's own Linux on Windows (the FreeHand app sets that up
+  already).
+- FreeHand talks to it over Docker's **private network**, with a random
+  token from `.env`. Nothing else can reach it.
+- **FreeHand is not given the Docker socket.** Access to the socket would let
+  it control every container on the computer, which is as good as full
+  control of the computer. So the workbench is started by `compose`, not by
+  FreeHand. That's the main difference from Hermes, which starts a fresh
+  container per job.
+- The workbench has its own disk (a named volume, `freehand-projects`). It
+  has none of FreeHand's `vault/`, `.env` or mounts.
+- It runs **hardened**, as Hermes does: no extra Linux powers (`cap_drop:
+  ALL`), `no-new-privileges`, a process limit, and memory and CPU limits.
+- **The internet is off until it's needed.** The workbench sits on a private
+  network with no way out except a small gate (a web proxy service) that
+  FreeHand opens and closes. When installing a package, or a program that
+  needs the internet, FreeHand asks "May the workbench use the internet for
+  this?", opens the gate, and closes it again when the job is done. A gate
+  is used because, without the Docker socket, FreeHand can't plug networks
+  in and out. Even with the gate open, the box can't reach FreeHand's other
+  containers or the person's own network.
+
+## Safety
+
+**Free inside the box, ask at the edge.** Because the box is sealed, asking
+before every edit would only be noise. These do ask, at every permission
+level:
+
+- **Pushing to GitHub, or opening a pull request**: it says what's going
+  where, as with sending an email.
+- **Installing a package**: first it's checked against the public malware
+  database (OSV, from Hermes's `osv_check.py`). A package with a known
+  malware warning is refused, and FreeHand says why.
+- **Giving the box a secret**, such as an API key a program needs: the
+  person names the key; it's never read out or saved in a file the AI writes.
+- **Deleting a whole project.**
+
+These need no yes, but are always written in the log, in plain words:
+commands, edits and test runs inside the box.
+
+**Risky commands** (wiping a disk, a download piped straight into the
+shell, and so on) are spotted with Hermes's patterns (`approval.py`) and
+asked about even inside the box. They can't harm the person's computer,
+but they usually mean the AI has gone wrong, and the person should know.
+
+**Children** don't get the workbench unless a parent switches it on, and
+then everything that asks goes to the parent, as elsewhere.
+
+**Team members**: the Developer team member gets the workbench if the
+person allows it, in its own folder.
+
+## Screen readers and plain words
+
+- **Changes are told, not dumped.** "I changed 3 lines in `menu.html`:
+  added a Dark mode button." The full change (a diff) is one click away, as
+  a list of lines added and removed with their line numbers, never colour
+  alone.
+- **Command output is summarised**: what was run, whether it worked, and the
+  first error in plain words. The full output is in a collapsible section
+  with a heading, so it's easy to skip.
+- **Long output is cut to the useful part**, as Hermes does
+  (`tool_output_limits.py`). That helps screen readers, and the AI bill.
+- The plan and the snapshots are ordinary lists with headings.
+
+## Cost
+
+- The coding tools are only sent when the words are about code or a
+  project (see [economy.md](economy.md)), so everyday chats cost nothing
+  extra.
+- Shortened output and forgiving edits mean fewer, smaller AI calls.
+- The live cost of the current job is shown, so the person can stop a job
+  that's getting expensive. (The GitGem article on the other "FreeHand"
+  calls this a live cost meter. FreeHand counts AI uses per person per month
+  in `core/ai_use.py`, but not the cost of one job yet, so this is new.)
+
+## What comes from Hermes
+
+Hermes is MIT licensed (Copyright (c) 2025 Nous Research), so its code can
+be reused if the notice is kept. The plan is to take the ideas and the
+core parts, written FreeHand's way, not to copy 27,000 lines.
+
+| Hermes file | Used for | How much |
+|---|---|---|
+| `tools/environments/docker.py` | The hardening settings for the workbench | The settings, in `compose.yml` |
+| `tools/terminal_tool.py`, `process_registry.py` | Running commands, background jobs, time limits | The approach; a much smaller version |
+| `tools/file_tools.py`, `file_operations.py` | Reading, writing and searching files | Ported, trimmed |
+| `tools/patch_parser.py`, `fuzzy_match.py` | Forgiving edits | Ported nearly as is |
+| `tools/checkpoint_manager.py` | Snapshots and undo, with a hidden git store | Ported, simplified (one workbench, not many folders) |
+| `tools/approval.py` | Spotting risky commands | The patterns |
+| `tools/osv_check.py` | The malware check for packages | Ported as is (169 lines) |
+| `tools/todo_tool.py` | The plan | Ported, with plain-words output |
+| `tools/tool_output_limits.py` | Cutting long output | The approach |
+| `tools/path_security.py` | Keeping file paths inside the project | Ported as is |
+
+Not taken: Hermes's other places to run code (SSH, Modal, Daytona,
+Singularity). The workbench covers FreeHand's installs. A server can be
+added later if people ask.
+
+## Building it, in stages
+
+1. **The workbench, files and running.** The compose service, the command
+   service, and tools to read, write, edit, search and run. Snapshots and
+   undo from the start, because undo is what makes it safe to try.
+2. **Plain-words results.** Summaries, the accessible change view, the plan
+   list, cutting long output, and the cost of the job.
+3. **Showing results.** A web page made in the box opens through
+   FreeHand's address, and a file can be downloaded. This comes early
+   because people who don't code come first, and seeing the result is the
+   point for them.
+4. **Packages and the internet, safely.** The internet gate, the malware
+   check, and the risky-command patterns.
+5. **GitHub, for people who code.** Copy a project in, and push or open a
+   pull request after asking, using the person's GitHub connection. The key
+   is handed to one push at a time, never stored in the box.
+
+Each stage has tests, and stage 1 is tried in a throwaway setup first,
+never on Tracy's own FreeHand.
+
+## Decisions
+
+Tracy answered the five questions on 12 December 2026.
+
+1. **People who don't code come first**, then people who code. So the
+   first words and tools are about making small things ("make me a little
+   page"), and showing the result moved up to stage 3. GitHub is last.
+2. **Off by default.** A switch in Settings turns it on: "Let FreeHand
+   write and run programs, in a safe box". Until then the workbench
+   doesn't run, so it costs no memory or disk.
+3. **A 5 GB disk limit**, which the person can raise in Settings if they
+   need more. Docker can't cap a volume's size on every install, so the
+   command service keeps count: it warns at 80% ("The workbench is 4 GB
+   full. Shall I tidy up old projects, or would you like more space?"),
+   and stops new writes at the limit until the person tidies up or raises
+   it.
+4. **The internet is switched on when needed**, after asking, and off again
+   afterwards. See the internet gate under "How it works".
+5. **Hosted FreeHands: one workbench, with a private folder per person**
+   (confirmed by Tracy). Each person gets their own Linux user in
+   the box, so their programs can't read or change anyone else's folder. A
+   **team folder** is for sharing: "share this with Sam" copies the project
+   there, after asking. Why not a separate box per person:
+   - FreeHand would have to start boxes itself, which needs the Docker
+     socket, the very power this design keeps away from it.
+   - Every box costs memory, even when idle.
+   - The people on one hosted FreeHand are already one family or team. A
+     client who needs stronger separation from someone gets their own
+     hosted FreeHand, as today.
