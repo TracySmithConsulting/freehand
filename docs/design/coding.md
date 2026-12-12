@@ -1,6 +1,7 @@
 # Coding with FreeHand: a safe box, with undo
 
-Status: idea, for Tracy to decide (December 2026). Nothing is built yet.
+Status: idea, with Tracy's decisions (12 December 2026, see the end).
+Nothing is built yet.
 
 ## What it's for
 
@@ -76,8 +77,14 @@ In words:
   has none of FreeHand's `vault/`, `.env` or mounts.
 - It runs **hardened**, as Hermes does: no extra Linux powers (`cap_drop:
   ALL`), `no-new-privileges`, a process limit, and memory and CPU limits.
-- **It can reach the internet**, because installing packages needs it, but it
-  can't reach FreeHand's other containers or the person's own network.
+- **The internet is off until it's needed.** The workbench sits on a private
+  network with no way out except a small gate (a web proxy service) that
+  FreeHand opens and closes. When installing a package, or a program that
+  needs the internet, FreeHand asks "May the workbench use the internet for
+  this?", opens the gate, and closes it again when the job is done. A gate
+  is used because, without the Docker socket, FreeHand can't plug networks
+  in and out. Even with the gate open, the box can't reach FreeHand's other
+  containers or the person's own network.
 
 ## Safety
 
@@ -162,29 +169,45 @@ added later if people ask.
    undo from the start, because undo is what makes it safe to try.
 2. **Plain-words results.** Summaries, the accessible change view, the plan
    list, cutting long output, and the cost of the job.
-3. **GitHub.** Copy a project in, and push or open a pull request after
-   asking, using the person's GitHub connection. The key is handed to one
-   push at a time, never stored in the box.
-4. **Packages, safely.** The malware check, and the risky-command patterns.
-5. **Showing results.** A web page made in the box opens through
-   FreeHand's address.
+3. **Showing results.** A web page made in the box opens through
+   FreeHand's address, and a file can be downloaded. This comes early
+   because people who don't code come first, and seeing the result is the
+   point for them.
+4. **Packages and the internet, safely.** The internet gate, the malware
+   check, and the risky-command patterns.
+5. **GitHub, for people who code.** Copy a project in, and push or open a
+   pull request after asking, using the person's GitHub connection. The key
+   is handed to one push at a time, never stored in the box.
 
 Each stage has tests, and stage 1 is tried in a throwaway setup first,
 never on Tracy's own FreeHand.
 
-## Questions for Tracy
+## Decisions
 
-1. **Who first?** People who code (more like Claude Code), or people who
-   don't (more like "make me a little page")? The workbench is the same;
-   the words and the tools offered differ.
-2. **On or off by default?** Suggestion: off, with a switch in Settings
-   ("Let FreeHand write and run programs, in a safe box"), because it adds a
-   container and uses disk space.
-3. **Disk space:** a limit for the workbench, for example 5 GB, with a
-   warning as it fills?
-4. **Internet in the box:** always on, or only while installing packages?
-   Only-while-installing is safer, but some programs need the internet
-   to run.
-5. **Hosted FreeHands** (a client on a server): one workbench per person,
-   or one shared with a folder each? One per person is safer, but costs
-   more memory.
+Tracy answered the five questions on 12 December 2026.
+
+1. **People who don't code come first**, then people who code. So the
+   first words and tools are about making small things ("make me a little
+   page"), and showing the result moved up to stage 3. GitHub is last.
+2. **Off by default.** A switch in Settings turns it on: "Let FreeHand
+   write and run programs, in a safe box". Until then the workbench
+   doesn't run, so it costs no memory or disk.
+3. **A 5 GB disk limit**, which the person can raise in Settings if they
+   need more. Docker can't cap a volume's size on every install, so the
+   command service keeps count: it warns at 80% ("The workbench is 4 GB
+   full. Shall I tidy up old projects, or would you like more space?"),
+   and stops new writes at the limit until the person tidies up or raises
+   it.
+4. **The internet is switched on when needed**, after asking, and off again
+   afterwards. See the internet gate under "How it works".
+5. **Hosted FreeHands: one workbench, with a private folder per person**
+   (suggested; Tracy to confirm). Each person gets their own Linux user in
+   the box, so their programs can't read or change anyone else's folder. A
+   **team folder** is for sharing: "share this with Sam" copies the project
+   there, after asking. Why not a separate box per person:
+   - FreeHand would have to start boxes itself, which needs the Docker
+     socket, the very power this design keeps away from it.
+   - Every box costs memory, even when idle.
+   - The people on one hosted FreeHand are already one family or team. A
+     client who needs stronger separation from someone gets their own
+     hosted FreeHand, as today.
