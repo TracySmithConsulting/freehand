@@ -201,7 +201,7 @@ Tracy answered the five questions on 12 December 2026.
 4. **The internet is switched on when needed**, after asking, and off again
    afterwards. See the internet gate under "How it works".
 5. **Hosted FreeHands: one workbench, with a private folder per person**
-   (suggested; Tracy to confirm). Each person gets their own Linux user in
+   (confirmed by Tracy). Each person gets their own Linux user in
    the box, so their programs can't read or change anyone else's folder. A
    **team folder** is for sharing: "share this with Sam" copies the project
    there, after asking. Why not a separate box per person:
