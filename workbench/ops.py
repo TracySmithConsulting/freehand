@@ -131,14 +131,16 @@ def _has_snapshots(home: Path, name: str) -> bool:
     return _git(home, name, "rev-parse", "--verify", "--quiet", "HEAD", check=False).returncode == 0
 
 
-def snapshot(home: Path, name: str, label: str) -> str | None:
+def snapshot(home: Path, name: str, label: str, always: bool = False, note: str = "") -> str | None:
     """Keep the project as it is now. None if nothing changed since the
-    last snapshot."""
+    last snapshot (unless always: going back is always recorded)."""
     _ensure_store(home, name)
     _git(home, name, "add", "--all", ".")
-    if _has_snapshots(home, name) and _git(home, name, "diff", "--cached", "--quiet", check=False).returncode == 0:
+    if (not always and _has_snapshots(home, name)
+            and _git(home, name, "diff", "--cached", "--quiet", check=False).returncode == 0):
         return None
-    _git(home, name, "commit", "--quiet", "--allow-empty", "--no-verify", "-m", label[:200])
+    message = label[:200] + (f"\n\n{note}" if note else "")
+    _git(home, name, "commit", "--quiet", "--allow-empty", "--no-verify", "-m", message)
     return _git(home, name, "rev-parse", "--short=8", "HEAD").stdout.strip()
 
 
@@ -193,7 +195,17 @@ def undo(home: Path, name: str, to: str = "") -> dict:
         target = found.stdout.strip()
     else:
         target = ""
-        log = _git(home, name, "log", "-n", "200", "--format=%H%x09%s").stdout.splitlines()
+        # Just went back? Then carry on back from there, not from before it
+        # (which would undo the going back instead).
+        start = "HEAD"
+        head = _git(home, name, "log", "-n", "1", "--format=%s%x00%b", "HEAD").stdout
+        subject, _, body = head.partition("\x00")
+        went = re.search(r"Went-back-to: ([0-9a-f]{40})", body)
+        if subject.startswith(UNDO_LABEL) and went:
+            start = went.group(1) + "^"
+            if _git(home, name, "rev-parse", "--verify", "--quiet", start, check=False).returncode != 0:
+                raise Refused("The project is already as it was at the oldest snapshot.")
+        log = _git(home, name, "log", "-n", "200", "--format=%H%x09%s", start).stdout.splitlines()
         for row in log:
             sha, _, label = row.partition("\t")
             if label.startswith(UNDO_LABEL):
@@ -204,12 +216,114 @@ def undo(home: Path, name: str, to: str = "") -> dict:
         if not target:
             raise Refused("The project is already as it was at the oldest snapshot.")
     label = _git(home, name, "log", "-n", "1", "--format=%s", target).stdout.strip()
-    snapshot(home, name, f"{UNDO_LABEL} to: {label}"[:200])
+    snapshot(home, name, f"{UNDO_LABEL} to: {label}"[:200], always=True, note=f"Went-back-to: {target}")
     _git(home, name, "restore", f"--source={target}", "--staged", "--worktree", "--", ":/")
     _git(home, name, "clean", "-fdq")
     _log(home, f"{name}: went back to \"{label}\"")
     return {"project": name, "went_back_to": label, "snapshot": target[:8],
             "note": "Going back is itself kept, so this can be undone too."}
+
+
+HUNK_RE = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+MAX_CHANGE_LINES = 400
+
+
+def _parse_diff(text: str) -> list[dict]:
+    """git's diff as plain lists, for screen readers: per file, each line
+    added or removed with its line number (never colour alone)."""
+    files, current, old_no, new_no = [], None, 0, 0
+    shown = 0
+    for line in text.splitlines():
+        if line.startswith("diff --git "):
+            current = {"path": line.split(" b/", 1)[-1], "status": "changed", "lines": []}
+            files.append(current)
+        elif current is None:
+            continue
+        elif line.startswith("new file"):
+            current["status"] = "added"
+        elif line.startswith("deleted file"):
+            current["status"] = "removed"
+        elif line.startswith("Binary files"):
+            current["note"] = "Not a text file, so the lines aren't shown."
+        elif m := HUNK_RE.match(line):
+            old_no, new_no = int(m.group(1)), int(m.group(2))
+        elif line.startswith(("+++", "---")):
+            continue
+        elif line.startswith("+") or line.startswith("-"):
+            if shown >= MAX_CHANGE_LINES:
+                current["more"] = True
+                continue
+            if line.startswith("+"):
+                current["lines"].append({"kind": "added", "line": new_no, "text": line[1:]})
+                new_no += 1
+            else:
+                current["lines"].append({"kind": "removed", "line": old_no, "text": line[1:]})
+                old_no += 1
+            shown += 1
+        elif line.startswith("\\"):
+            continue
+    return files
+
+
+def changes(home: Path, name: str, snapshot_id: str = "") -> dict:
+    """What a change did. Snapshots are taken just before each change, so
+    for a snapshot it's what happened next: up to the following snapshot,
+    or up to now for the newest. Without one: what changed since the
+    newest snapshot."""
+    _project(home, name)
+    _ensure_store(home, name)
+    if not _has_snapshots(home, name):
+        return {"project": name, "files": []}
+    _git(home, name, "add", "--all", ".")
+    if snapshot_id:
+        if not re.fullmatch(r"[0-9a-f]{4,40}", snapshot_id.strip()):
+            raise Refused("That isn't a snapshot. List the snapshots to see their names.")
+        found = _git(home, name, "rev-parse", "--verify", "--quiet", snapshot_id.strip() + "^{commit}", check=False)
+        if found.returncode != 0:
+            raise Refused("There's no snapshot with that name.")
+        start = found.stdout.strip()
+        after = _git(home, name, "rev-list", "--reverse", "--ancestry-path", f"{start}..HEAD").stdout.split()
+        label = _git(home, name, "log", "-n", "1", "--format=%s", start).stdout.strip()
+        ends = [after[0]] if after else []
+        until = "the next snapshot" if after else "now"
+    else:
+        start, ends, label, until = "HEAD", [], "", "now"
+    args = ["diff", "--no-color", "--no-renames", "-U0", start, *ends]
+    if not ends:
+        args.insert(1, "--cached")
+    files = _parse_diff(_git(home, name, *args).stdout)
+    return {"project": name, "after": label or "the newest snapshot", "until": until, "files": files}
+
+
+def _plan_file(home: Path, name: str) -> Path:
+    return home / ".plans" / f"{name}.json"
+
+
+def plan(home: Path, name: str, items=None) -> dict:
+    """The plan for a bigger job: a short to-do list the person can read.
+    With items, the plan is replaced by them; without, it's read."""
+    _project(home, name)
+    path = _plan_file(home, name)
+    if items is not None:
+        if not isinstance(items, list) or len(items) > 30:
+            raise Refused("A plan is a list of up to 30 steps.")
+        clean = []
+        for item in items:
+            text = str((item or {}).get("step") or "").strip()[:200] if isinstance(item, dict) else str(item)[:200]
+            if not text:
+                continue
+            status = (item.get("status") if isinstance(item, dict) else "") or "to do"
+            if status not in ("to do", "doing", "done"):
+                status = "to do"
+            clean.append({"step": text, "status": status})
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(clean), encoding="utf-8")
+    try:
+        steps = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        steps = []
+    done = sum(1 for s in steps if s["status"] == "done")
+    return {"project": name, "plan": steps, "done": done, "total": len(steps)}
 
 
 # ── Projects ──────────────────────────────────────────────────────────
@@ -549,6 +663,8 @@ OPS = {
                                a.get("timeout_seconds") or 60, a.get("room_bytes") or 0),
     "snapshots": lambda home, a: snapshots(home, a.get("project", "")),
     "undo": lambda home, a: undo(home, a.get("project", ""), a.get("to", "") or ""),
+    "changes": lambda home, a: changes(home, a.get("project", ""), a.get("snapshot", "") or ""),
+    "plan": lambda home, a: plan(home, a.get("project", ""), a.get("steps")),
 }
 
 

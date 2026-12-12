@@ -593,6 +593,10 @@
     /* While FreeHand works on a message: what it's doing, in plain words. */
     #work-progress { border-left: 4px solid #1a5fb4; padding: 0.4rem 0 0.4rem 0.8rem; margin: 0.6rem 0; }
     #work-progress-head { margin: 0; font-weight: 600; }
+    /* The Workbench page's changes: the words say added or removed; the colour only helps. */
+    .wbp-added { border-left: 4px solid #26a269; padding-left: 0.5rem; }
+    .wbp-removed { border-left: 4px dashed #c01c28; padding-left: 0.5rem; }
+    #wbp-snaps li { margin-bottom: 0.5rem; }
     #work-steps { margin: 0.4rem 0 0; padding-left: 1.4rem; }
     #work-steps li:last-child { font-weight: 600; }
     @media (prefers-color-scheme: dark) { #work-progress { border-left-color: #99c1f1; } }
@@ -1109,6 +1113,7 @@
           <li><a href="#brush-strokes">Brush strokes</a></li>
           <li><a href="#camera-coach">Camera coach</a></li>
           <li id="nav-family" hidden><a href="#family">Your children</a></li>
+          <li id="nav-workbench" hidden><a href="#workbench">Workbench</a></li>
           <li data-advanced data-owner-only><a href="#people">People</a></li>
           <li data-advanced><a href="#memory">Memory</a></li>
         <li data-advanced data-owner-only><a href="#skills">Skills</a></li>
@@ -1282,6 +1287,8 @@
         <div id="work-progress" hidden>
           <p id="work-progress-head">FreeHand is working on it <span id="work-progress-time" class="hint"></span></p>
           <ol id="work-steps"></ol>
+          <p id="work-ai" class="hint"></p>
+          <button type="button" class="secondary" id="work-stop">Stop</button>
         </div>
         <p id="work-status" class="sr-only" role="status" aria-live="polite"></p>
         <div id="agent-response" aria-live="polite"><p class="empty-state" id="reply-empty">No reply yet. Replies appear here, and Alt+R brings you back to them.</p></div>
@@ -1750,6 +1757,30 @@
     </section>
 
     <!-- The People page: who uses this FreeHand (core/people.py, core/sessions.py). -->
+    <!-- The workbench: your projects in FreeHand's safe box (core/tools/workbench.py) -->
+    <section id="workbench" data-page hidden aria-labelledby="wbp-heading">
+      <h2 id="wbp-heading">Workbench</h2>
+      <p class="hint">Your projects in FreeHand's safe box. Choose one to see its plan and every change FreeHand
+        made, line by line, and go back to before any of them. Going back is kept too, so it can be undone.
+        Only you see your projects.</p>
+      <div class="form-group">
+        <label for="wbp-project">Project</label>
+        <select id="wbp-project"></select>
+      </div>
+      <button type="button" class="secondary" id="wbp-refresh">Check again</button>
+      <p id="wbp-status" role="status" aria-live="polite"></p>
+      <div id="wbp-detail" hidden>
+        <h3 id="wbp-plan-heading">Plan</h3>
+        <ol id="wbp-plan" aria-labelledby="wbp-plan-heading"></ol>
+        <h3 id="wbp-snaps-heading">Changes, newest first</h3>
+        <ul id="wbp-snaps" aria-labelledby="wbp-snaps-heading"></ul>
+        <div id="wbp-changes" hidden>
+          <h3 id="wbp-changes-heading" tabindex="-1"></h3>
+          <div id="wbp-changes-list"></div>
+        </div>
+      </div>
+    </section>
+
     <section id="people" data-page data-advanced data-owner-only aria-labelledby="people-heading">
       <h2 id="people-heading">People who use this FreeHand</h2>
       <p class="hint">
@@ -3071,6 +3102,15 @@
         setTimeout(function() { el.textContent = text; }, 50);
       }
 
+      function showAi(ai) {
+        var el = document.getElementById('work-ai');
+        if (!el) return;
+        if (!ai || !ai.calls) { el.textContent = ''; return; }
+        // Shown, not read out. Tokens are the pieces of text the AI reads and writes, which it charges for.
+        el.textContent = 'AI use so far: ' + ai.calls + (ai.calls === 1 ? ' call, ' : ' calls, ') +
+          'about ' + Math.round(ai.tokens / 1000) + ' thousand tokens. Press Stop to end it here.';
+      }
+
       function showSteps() {
         var list = document.getElementById('work-steps');
         list.innerHTML = '';
@@ -3090,6 +3130,9 @@
         document.getElementById('agent-response').setAttribute('aria-busy', 'true');
         document.getElementById('work-progress').hidden = false;
         document.getElementById('work-progress-time').textContent = '';
+        var stopBtn = document.getElementById('work-stop');
+        if (stopBtn) { stopBtn.disabled = false; stopBtn.textContent = 'Stop'; }
+        showAi(null);
         showSteps();
         workSay('Sent. FreeHand is working on it.');
         work.tick = setInterval(function() {
@@ -3106,6 +3149,7 @@
           apiFetch('/api/agent/progress/' + encodeURIComponent(work.id))
             .then(function(res) { return res.ok ? res.json() : null; })
             .then(function(d) {
+              if (d && work.busy) showAi(d.ai);
               if (!d || !work.busy || !d.steps || d.steps.length === work.steps.length) return;
               work.steps = d.steps;
               showSteps();
@@ -3126,6 +3170,17 @@
         document.getElementById('agent-response').removeAttribute('aria-busy');
         return steps;
       }
+
+      // Stop: FreeHand finishes the step it's on, then replies with what it had done.
+      if (document.getElementById('work-stop')) document.getElementById('work-stop').onclick = function() {
+        if (!work.busy || !work.id) return;
+        var btn = document.getElementById('work-stop');
+        btn.disabled = true;
+        btn.textContent = 'Stopping...';
+        apiFetch('/api/agent/progress/' + encodeURIComponent(work.id) + '/stop', { method: 'POST' })
+          .then(function() { workSay('Stopping after this step.'); })
+          .catch(function() { btn.disabled = false; btn.textContent = 'Stop'; });
+      };
 
       // ---- The camera coach (core/camera_coach.py) ----
       // A still from the webcam goes to FreeHand on this computer about every
@@ -7117,6 +7172,131 @@
         return function() { load(); loadGallery(); applyActive(); };
       })();
 
+      // ---- The Workbench page (core/tools/workbench.py) ----
+      // Shown in the menu only while the workbench is switched on (and not to
+      // children). Changes are told as lines added and removed, with their
+      // line numbers, in words: never colour alone.
+      (function() {
+        var page = document.getElementById('workbench');
+        if (!page) return;
+        function el(id) { return document.getElementById(id); }
+        var wanted = /^#workbench$/.test(location.hash || '');
+        function status(text) { el('wbp-status').textContent = text || ''; }
+        function when(value) {
+          var d = new Date(value);
+          return isNaN(d.getTime()) ? String(value) :
+            d.toLocaleString(undefined, { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+        }
+        function what(label) {
+          // Snapshots are kept just before each change: "Before writing x" is the change "Writing x".
+          var m = /^Before (.*)$/.exec(label || '');
+          if (!m) return label || 'A change';
+          return m[1].charAt(0).toUpperCase() + m[1].slice(1);
+        }
+        function json(res) { return res.json().then(function(d) { if (!res.ok) throw new Error(d.detail); return d; }); }
+        function showChanges(snap) {
+          var name = el('wbp-project').value;
+          var box = el('wbp-changes'), list = el('wbp-changes-list');
+          list.textContent = 'Loading...';
+          box.hidden = false;
+          apiFetch('/api/workbench/changes?name=' + encodeURIComponent(name) + '&snapshot=' + encodeURIComponent(snap.id))
+            .then(json).then(function(d) {
+              el('wbp-changes-heading').textContent = 'What changed: ' + what(snap.label);
+              list.innerHTML = '';
+              if (!d.files.length) list.textContent = 'Nothing changed in the files.';
+              d.files.forEach(function(f) {
+                var h = document.createElement('h4');
+                var adds = f.lines.filter(function(l) { return l.kind === 'added'; }).length;
+                var rems = f.lines.length - adds;
+                h.textContent = f.path + ' (' + ({ added: 'new file', removed: 'removed', changed: 'changed' }[f.status] || f.status) +
+                  ': ' + adds + ' added, ' + rems + ' removed)';
+                list.appendChild(h);
+                if (f.note) { var n = document.createElement('p'); n.className = 'hint'; n.textContent = f.note; list.appendChild(n); }
+                var ul = document.createElement('ul');
+                f.lines.forEach(function(l) {
+                  var li = document.createElement('li');
+                  li.className = 'wbp-' + l.kind;
+                  li.textContent = 'Line ' + l.line + ' ' + l.kind + ': ' + (l.text.trim() ? l.text : '(empty line)');
+                  ul.appendChild(li);
+                });
+                list.appendChild(ul);
+                if (f.more) { var m = document.createElement('p'); m.className = 'hint'; m.textContent = 'There are more changes than are shown here.'; list.appendChild(m); }
+              });
+              el('wbp-changes-heading').focus();
+            })
+            .catch(function(e) { list.textContent = e.message || 'The changes could not be shown.'; });
+        }
+        function goBack(snap) {
+          var name = el('wbp-project').value;
+          status('Going back...');
+          apiFetch('/api/workbench/go-back', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ project: name, snapshot: snap.id }) })
+            .then(json).then(function(d) { status(d.said || 'Done.'); loadProject(); })
+            .catch(function(e) { status(e.message || 'That did not work.'); });
+        }
+        function loadProject() {
+          var name = el('wbp-project').value;
+          el('wbp-changes').hidden = true;
+          if (!name) { el('wbp-detail').hidden = true; return; }
+          apiFetch('/api/workbench/project?name=' + encodeURIComponent(name)).then(json).then(function(d) {
+            el('wbp-detail').hidden = false;
+            var plan = el('wbp-plan'); plan.innerHTML = '';
+            if (!d.plan.length) { var e = document.createElement('li'); e.textContent = 'No plan: FreeHand makes one for bigger jobs.'; plan.appendChild(e); }
+            d.plan.forEach(function(s) {
+              var li = document.createElement('li');
+              li.textContent = s.step + ' (' + s.status + ')';
+              plan.appendChild(li);
+            });
+            var snaps = el('wbp-snaps'); snaps.innerHTML = '';
+            d.snapshots.forEach(function(snap) {
+              var li = document.createElement('li');
+              var text = document.createElement('span');
+              text.textContent = what(snap.label) + ', ' + when(snap.when) + ' ';
+              li.appendChild(text);
+              var see = document.createElement('button');
+              see.type = 'button'; see.className = 'secondary';
+              see.textContent = 'What changed';
+              see.setAttribute('aria-label', 'What changed: ' + what(snap.label));
+              see.onclick = function() { showChanges(snap); };
+              li.appendChild(see);
+              var back = document.createElement('button');
+              back.type = 'button'; back.className = 'secondary';
+              back.textContent = 'Go back to before this';
+              back.setAttribute('aria-label', 'Go back to before: ' + what(snap.label));
+              back.onclick = function() { goBack(snap); };
+              li.appendChild(back);
+              snaps.appendChild(li);
+            });
+          }).catch(function(e) { status(e.message || 'The project could not be shown.'); });
+        }
+        function loadWorkbench() {
+          return apiFetch('/api/workbench/projects').then(function(res) {
+            var on = res.ok;
+            el('nav-workbench').hidden = !on;
+            page.hidden = !on;
+            if (!on) return null;
+            return res.json().then(function(d) {
+              var select = el('wbp-project'), keep = select.value;
+              select.innerHTML = '';
+              d.projects.forEach(function(p) {
+                var o = document.createElement('option');
+                o.value = o.textContent = p.name;
+                select.appendChild(o);
+              });
+              if (keep && d.projects.some(function(p) { return p.name === keep; })) select.value = keep;
+              status(d.projects.length ? '' : 'No projects yet. Ask FreeHand to make something, for example a little web page.');
+              loadProject();
+              if (wanted && window.revealSection) window.revealSection('workbench', true);
+              wanted = false;
+            });
+          }).catch(function() {});
+        }
+        el('wbp-project').onchange = loadProject;
+        el('wbp-refresh').onclick = loadWorkbench;
+        window.addEventListener('hashchange', function() { if (location.hash === '#workbench') loadWorkbench(); });
+        window.loadWorkbench = loadWorkbench;
+      })();
+
       // ---- Your children (a parent's view, core/children.py) ----
       // The page is hidden until FreeHand knows there are children, so an
       // address ending #family is remembered and opened once it shows.
@@ -7666,6 +7846,7 @@
         loadVoiceStatus();
         loadConnections();  // a member sees their own and the shared accounts
         loadFamily();  // a parent: their children (core/children.py)
+        if (window.loadWorkbench) window.loadWorkbench();
         loadBrushStrokes();
         if (me.owner) {
           loadPeople();

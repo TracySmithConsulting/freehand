@@ -52,7 +52,7 @@ BUILTIN_GROUPS: dict[str, tuple[str, ...]] = {
                 "get_captured_requests", "stop_request_capture"),
     # The workbench (core/tools/workbench.py), only when switched on.
     "workbench": ("workbench_project", "workbench_read", "workbench_search", "workbench_write",
-                  "workbench_edit", "workbench_run", "workbench_undo"),
+                  "workbench_edit", "workbench_run", "workbench_undo", "workbench_plan"),
 }
 
 # Big groups only some people use: sent only when the words call for them
@@ -80,7 +80,7 @@ GROUP_SUMMARIES = {
              "pages look, save PDFs, and make DAISY books, EPUBs and web pages"),
     "browser": "work on web pages: click, fill in forms, screenshots",
     "workbench": ("the workbench: make and run programs, web pages and scripts in a sealed box, "
-                  "read, write and fix code, and undo"),
+                  "read, write and fix code, keep a plan, and undo"),
 }
 
 # Words that bring a group in. Whole words, case-insensitive.

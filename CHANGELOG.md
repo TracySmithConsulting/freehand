@@ -32,6 +32,20 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **The workbench in plain words** (stage 2 of `docs/design/coding.md`).
+  Each result comes with a sentence for the person ("Ran python app.py:
+  it didn't work. The error was: NameError..."), and each step shows
+  while FreeHand works ("Running python app.py in bakery"). For bigger
+  jobs FreeHand keeps a plan, a short list of what's done and what's next.
+  A new **Workbench** page (in the menu while the workbench is on) lists
+  each person's own projects, their plan and every change, shows what a
+  change did as lines added and removed with their line numbers, in
+  words, and can go back to before any change.
+- **The cost of a job, and Stop.** While FreeHand works on a message, the
+  console shows how much AI it has used so far (calls and tokens), with a
+  Stop button. Stop lets the current step finish, then FreeHand replies
+  with what it had done, without asking the AI again. This works for every
+  message, not only programs.
 - **The workbench: FreeHand can write and run programs, in a safe box,
   with undo** (stage 1 of `docs/design/coding.md`). A sealed container
   beside FreeHand, with no keys, passwords or memories, no internet, and
