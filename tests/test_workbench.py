@@ -473,3 +473,126 @@ def test_going_back_twice_after_a_run_that_changed_nothing(home):
     assert page.read_text() == "one\n"
     labels = [s["label"] for s in do(home, "snapshots", project="bakery")["snapshots"]][:2]
     assert labels == ["Before going back to: Before changing index.html", "Before going back to: Before adding check.py"]
+
+
+# ── Stage 3: showing the page, and downloads ─────────────────────────
+
+def test_fetching_a_file_or_a_folders_page(home):
+    import base64
+    do(home, "write", project="bakery", path="index.html", content="<h1>Buns</h1>\n")
+    do(home, "write", project="bakery", path="menu/index.html", content="<h1>Menu</h1>\n")
+    top = do(home, "fetch", project="bakery", path="")
+    assert top["path"] == "index.html" and base64.b64decode(top["data"]) == b"<h1>Buns</h1>\n"
+    assert do(home, "fetch", project="bakery", path="menu")["path"] == "menu/index.html"
+    assert "There's no" in do(home, "fetch", project="bakery", path="nope.css")["error"]
+    assert "error" in do(home, "fetch", project="bakery", path="../../x")
+
+
+def test_the_whole_project_as_a_zip(home):
+    import base64
+    import io
+    import zipfile
+    do(home, "write", project="bakery", path="index.html", content="<h1>Buns</h1>\n")
+    (home / "projects/bakery/node_modules").mkdir()
+    (home / "projects/bakery/node_modules/big.js").write_text("x")
+    out = do(home, "zip", project="bakery")
+    names = zipfile.ZipFile(io.BytesIO(base64.b64decode(out["data"]))).namelist()
+    assert names == ["bakery/index.html"]  # the folders that can be made again are left out
+
+
+def test_links_are_signed_and_run_out(settings, monkeypatch, tmp_path):
+    monkeypatch.setattr(agent_config, "VAULT_DIR", tmp_path)
+    token = workbench.make_token("sam", "bakery", now=1000)
+    assert workbench.read_token(token, now=1000 + 3600) == ("sam", "bakery")
+    assert workbench.read_token(token, now=1000 + 13 * 3600) is None  # after 12 hours
+    part, sig = token.split(".")
+    import base64
+    forged = base64.urlsafe_b64encode(b'{"p":"owner","j":"bakery","e":99999999999}').decode().rstrip("=")
+    assert workbench.read_token(f"{forged}.{sig}", now=1000) is None
+    assert workbench.read_token("nonsense", now=1000) is None
+    assert (tmp_path / "workbench-links.key").exists()
+
+
+@pytest.fixture
+def viewer(settings, monkeypatch, tmp_path):
+    """The view route, with the workbench stood in for."""
+    import base64
+    from fastapi.testclient import TestClient
+    from server import app
+    monkeypatch.setattr(agent_config, "VAULT_DIR", tmp_path)
+    workbench.save(on=True)
+    files = {"index.html": b"<h1>Buns</h1><script>fetch('/api/settings')</script>",
+             "style.css": b"h1{color:brown}", "notes.docx": b"PK\x03\x04", "menu/index.html": b"<h1>Menu</h1>"}
+    asked = []
+
+    async def fake_post(body):
+        asked.append(body)
+        if body["op"] == "zip":
+            return {"project": "bakery", "data": base64.b64encode(b"PKzip").decode()}
+        if body["op"] == "fetch":
+            path = (body["args"].get("path") or "").strip("/")
+            path = path if path in files else (path + "/index.html").lstrip("/")
+            if path not in files:
+                return {"error": "There's no such file in bakery."}
+            return {"project": "bakery", "path": path, "data": base64.b64encode(files[path]).decode()}
+        return {"projects": [{"name": "bakery"}]}
+    monkeypatch.setattr(workbench, "_post", fake_post)
+    return TestClient(app), asked
+
+
+def test_the_page_opens_fenced_off_from_freehand(viewer):
+    client, asked = viewer
+    token = workbench.make_token("sam", "bakery")
+    page = client.get(f"/workbench-view/{token}/")
+    assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+    assert "sandbox allow-scripts" in page.headers["content-security-policy"]
+    assert "allow-same-origin" not in page.headers["content-security-policy"]
+    assert page.headers["referrer-policy"] == "no-referrer" and "content-disposition" not in page.headers
+    assert asked[-1]["person"] == "sam" and asked[-1]["args"] == {"project": "bakery", "path": ""}
+    assert client.get(f"/workbench-view/{token}/style.css").headers["content-type"].startswith("text/css")
+
+
+def test_downloads_and_the_zip(viewer):
+    client, asked = viewer
+    token = workbench.make_token("sam", "bakery")
+    word = client.get(f"/workbench-view/{token}/notes.docx")
+    assert "attachment" in word.headers["content-disposition"]  # not shown, downloaded
+    css = client.get(f"/workbench-view/{token}/style.css?download=1")
+    assert "attachment" in css.headers["content-disposition"]
+    z = client.get(f"/workbench-view/{token}/?zip=1")
+    assert z.content == b"PKzip" and "bakery.zip" in z.headers["content-disposition"]
+
+
+def test_a_folder_gets_its_slash(viewer):
+    client, _ = viewer
+    token = workbench.make_token("sam", "bakery")
+    r = client.get(f"/workbench-view/{token}/menu", follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"].endswith("/menu/")
+
+
+def test_bad_or_old_links_and_switched_off(viewer):
+    client, asked = viewer
+    before = len(asked)
+    assert client.get("/workbench-view/made-up.0123456789abcdef0123456789abcdef/").status_code == 404
+    old = workbench.make_token("sam", "bakery", hours=-1)
+    assert "run out" in client.get(f"/workbench-view/{old}/").text
+    assert len(asked) == before  # the workbench was never asked
+    workbench.save(on=False)
+    assert client.get(f"/workbench-view/{workbench.make_token('sam', 'bakery')}/").status_code == 403
+
+
+def test_the_show_tool_gives_a_link(viewer):
+    workbench.save(on=True)
+    token = people.set_current("sam")
+    try:
+        out = run_tool("workbench_show", {"project": "bakery"})
+        whole = run_tool("workbench_show", {"project": "bakery", "download": True})
+        missing = run_tool("workbench_show", {"project": "bakery", "path": "nope.css"})
+    finally:
+        people.reset(token)
+    assert "/workbench-view/" in out["url"] and out["path"] == "index.html"
+    assert out["said"].startswith("Here's the page: http") and "12 hours" in out["said"]
+    assert whole["url"].endswith("/?zip=1") and "zip file" in whole["said"]
+    assert "There's no such file" in missing["error"]
+    found = workbench.read_token(out["url"].split("/workbench-view/")[1].split("/")[0])
+    assert found == ("sam", "bakery")

@@ -1,7 +1,7 @@
 # Coding with FreeHand: a safe box, with undo
 
 Status: Tracy's decisions are at the end (12 December 2026). Stages 1
-and 2 are built: `workbench/` (the box and its command service), the
+to 3 are built: `workbench/` (the box and its command service), the
 tools in `core/tools/workbench.py`, the switch in Settings, and the
 Workbench page.
 
@@ -228,6 +228,29 @@ never on Tracy's own FreeHand.
   current step and replies with the steps done, with no further AI call.
   FreeHand has no prices for the many AI services it works with, so it
   shows use, not money.
+
+### What stage 3 does
+
+- **`workbench_show`** gives the person a link: a project's page (its
+  `index.html`, or another file), a download of a file, or the whole
+  project as a zip (without the big folders that can be made again).
+  The Workbench page has "Open the page" and "Download the whole
+  project".
+- **The link is the pass**, as the page has no FreeHand key: it names one
+  person's project, is signed with a key only FreeHand has
+  (`vault/workbench-links.key`), and runs out after 12 hours.
+  `/workbench-view/<link>/<file>` serves the files, so a page's own
+  links (its stylesheet, its pictures) work.
+- **Fenced off**: every file comes with the browser's sandbox (a
+  Content-Security-Policy without `allow-same-origin`), so the page runs
+  as if from nowhere. Tried in Edge: a page's script couldn't read
+  FreeHand's key from the browser, or use FreeHand. `Referrer-Policy:
+  no-referrer` keeps the link from going to sites the page loads from.
+- **Not yet**: programs that need to keep running to be seen (a web app
+  with its own server). Pages made of files (HTML, CSS, JavaScript,
+  pictures) cover the "make me a little page" case.
+- The Claude desktop app's own browser pane blocks a sandboxed page's
+  stylesheet (`ERR_BLOCKED_BY_CLIENT`); Edge and other browsers don't.
 
 ## Decisions
 

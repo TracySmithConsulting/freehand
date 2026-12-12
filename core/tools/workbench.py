@@ -25,7 +25,7 @@ URL = os.environ.get("FREEHAND_WORKBENCH_URL", "http://workbench:8080")
 KEY_FILE = Path(os.environ.get("FREEHAND_WORKBENCH_KEY", "/run/workbench/token"))
 
 TOOLS = ("workbench_project", "workbench_read", "workbench_search", "workbench_write",
-         "workbench_edit", "workbench_run", "workbench_undo", "workbench_plan")
+         "workbench_edit", "workbench_run", "workbench_undo", "workbench_plan", "workbench_show")
 
 NOT_INSTALLED = ("This FreeHand doesn't have the workbench yet. It comes with FreeHand's newest version: "
                  "update FreeHand, then try again.")
@@ -136,6 +136,8 @@ async def use(tool: str, args: dict) -> dict:
             result = await call("undo", {"project": a.get("project", ""), "to": a.get("snapshot", "")})
         else:
             result = await call("snapshots", {"project": a.get("project", "")})
+    elif tool == "workbench_show":
+        result = await show(a.get("project", ""), a.get("path", "") or "", bool(a.get("download")))
     elif tool == "workbench_plan":
         steps = a.get("steps")
         result = await call("plan", {"project": a.get("project", ""),
@@ -143,6 +145,103 @@ async def use(tool: str, args: dict) -> dict:
     else:
         return {"error": f"There's no workbench tool called {tool}."}
     return with_words(tool, a, result)
+
+
+# ── Showing results (stage 3): signed links to a page or a download ──
+# A link names one person's project and lasts LINK_HOURS. It's signed with a
+# key only FreeHand has (vault/workbench-links.key), so it can't be made up
+# or changed to reach someone else's project. The page is served with the
+# browser's sandbox (server.py), so whatever it does, it can't reach
+# FreeHand, its key or anything else on FreeHand's address.
+
+LINK_HOURS = 12
+VIEW_PATH = "/workbench-view"
+
+
+def _link_key() -> bytes:
+    import secrets
+    from core import agent_config
+    path = agent_config.VAULT_DIR / "workbench-links.key"
+    try:
+        key = path.read_bytes().strip()
+        if len(key) >= 32:
+            return key
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = secrets.token_urlsafe(48).encode()
+    path.write_bytes(key)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return key
+
+
+def make_token(person: str, project: str, hours: float = LINK_HOURS, now: Optional[float] = None) -> str:
+    import base64
+    import hashlib
+    import hmac
+    import json
+    import time
+    body = json.dumps({"p": person, "j": project, "e": int((now or time.time()) + hours * 3600)},
+                      separators=(",", ":")).encode()
+    part = base64.urlsafe_b64encode(body).decode().rstrip("=")
+    sig = hmac.new(_link_key(), part.encode(), hashlib.sha256).hexdigest()[:32]
+    return f"{part}.{sig}"
+
+
+def read_token(token: str, now: Optional[float] = None) -> Optional[tuple[str, str]]:
+    """(person, project) for a good, unexpired link; None otherwise."""
+    import base64
+    import hashlib
+    import hmac
+    import json
+    import time
+    part, _, sig = (token or "").partition(".")
+    if not part or len(sig) != 32:
+        return None
+    good = hmac.new(_link_key(), part.encode(), hashlib.sha256).hexdigest()[:32]
+    if not hmac.compare_digest(good, sig):
+        return None
+    try:
+        body = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except ValueError:
+        return None
+    if not isinstance(body, dict) or int(body.get("e") or 0) < (now or time.time()):
+        return None
+    return str(body.get("p") or ""), str(body.get("j") or "")
+
+
+def link(person: str, project: str, path: str = "", download: bool = False, whole: bool = False) -> str:
+    """whole: the whole project as a zip file."""
+    from urllib.parse import quote
+    from core import security
+    base = security._get_approval_base_url()
+    tail = quote(path.strip().lstrip("/"), safe="/") if path and not whole else ""
+    url = f"{base}{VIEW_PATH}/{make_token(person, project)}/{tail}"
+    return url + ("?zip=1" if whole else "?download=1" if download else "")
+
+
+async def show(project: str, path: str = "", download: bool = False) -> dict:
+    """A link for the person: the page (a project's index.html, or a file),
+    or a download. Checked first, so the link isn't to nothing."""
+    from core import people
+    person = people.current()
+    if download and not path:
+        found = await call("projects")
+        if found.get("error"):
+            return found
+        if project not in [p["name"] for p in found.get("projects", [])]:
+            return {"error": f"There's no project called {project}."}
+        return {"project": project, "url": link(person, project, whole=True),
+                "kind": "the whole project, as a zip file", "hours": LINK_HOURS}
+    checked = await call("fetch", {"project": project, "path": path})
+    if checked.get("error"):
+        return {"error": checked["error"]}
+    shown = checked.get("path") or path
+    return {"project": project, "path": shown, "url": link(person, project, shown, download=download),
+            "kind": "a download" if download else "the page", "hours": LINK_HOURS}
 
 
 # ── Plain words (docs/design/coding.md: "changes are told, not dumped") ──
@@ -216,6 +315,12 @@ def said(tool: str, args: dict, r: dict) -> str:
         return f"The plan: {r.get('done', 0)} of {len(steps)} done." + (f" Now: {now}." if now else "")
     if tool == "workbench_search":
         return f"Found it in {len(r.get('found') or [])} places." if r.get("found") else "It isn't in the project."
+    if tool == "workbench_show":
+        where = "" if "localhost" not in str(r.get("url")) and "127.0.0.1" not in str(r.get("url")) else \
+            " It opens on the computer FreeHand runs on."
+        what = r.get("kind", "the page")
+        name = f" ({r['path']})" if r.get("path") and what != "the page" else ""
+        return f"Here's {what}{name}: {r.get('url')} The link works for {r.get('hours', LINK_HOURS)} hours.{where}"
     return ""
 
 
@@ -292,6 +397,16 @@ SCHEMAS = {
             "project": {"type": "string"}, "action": {"type": "string", "enum": ["list", "go_back"]},
             "snapshot": {"type": "string", "description": "A snapshot's id, from the list"}},
             "required": ["project", "action"]},
+    },
+    "workbench_show": {
+        "description": ("Show the person what you made: a link that opens a web page from a workbench project in "
+                        "their browser (the project's index.html, or another file), or a download of a file or, "
+                        "with no path, the whole project as a zip. Give them the link."),
+        "parameters": {"type": "object", "properties": {
+            "project": {"type": "string"},
+            "path": {"type": "string", "description": "A file; leave out for the project's index.html"},
+            "download": {"type": "boolean", "description": "Download instead of opening"}},
+            "required": ["project"]},
     },
     "workbench_plan": {
         "description": ("For a job with several steps: write the plan as a short list the person can read, and "

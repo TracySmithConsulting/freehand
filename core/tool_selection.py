@@ -52,7 +52,8 @@ BUILTIN_GROUPS: dict[str, tuple[str, ...]] = {
                 "get_captured_requests", "stop_request_capture"),
     # The workbench (core/tools/workbench.py), only when switched on.
     "workbench": ("workbench_project", "workbench_read", "workbench_search", "workbench_write",
-                  "workbench_edit", "workbench_run", "workbench_undo", "workbench_plan"),
+                  "workbench_edit", "workbench_run", "workbench_undo", "workbench_plan",
+                  "workbench_show"),
 }
 
 # Big groups only some people use: sent only when the words call for them
@@ -80,7 +81,7 @@ GROUP_SUMMARIES = {
              "pages look, save PDFs, and make DAISY books, EPUBs and web pages"),
     "browser": "work on web pages: click, fill in forms, screenshots",
     "workbench": ("the workbench: make and run programs, web pages and scripts in a sealed box, "
-                  "read, write and fix code, keep a plan, and undo"),
+                  "read, write and fix code, keep a plan, undo, and show the page made or download it"),
 }
 
 # Words that bring a group in. Whole words, case-insensitive.
@@ -119,7 +120,8 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
     "workbench": ("code", "coding", "coder", "program", "programs", "programming", "script", "scripts",
                   "python", "javascript", "js", "html", "css", "webpage", "app", "apps", "bug", "bugs",
                   "crash", "crashes", "debug", "error", "errors", "compile", "build", "workbench",
-                  "project", "projects", "undo", "function", "terminal", "command", "test", "tests"),
+                  "project", "projects", "undo", "function", "terminal", "command", "test", "tests",
+                  "preview", "download", "zip"),
 }
 
 _WORD = re.compile(r"[a-z0-9][a-z0-9.\-']*")

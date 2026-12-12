@@ -295,6 +295,51 @@ def changes(home: Path, name: str, snapshot_id: str = "") -> dict:
     return {"project": name, "after": label or "the newest snapshot", "until": until, "files": files}
 
 
+MAX_FETCH = 25 * 1024 * 1024   # one file shown or downloaded
+MAX_ZIP = 50 * 1024 * 1024     # a whole project, zipped
+
+
+def fetch(home: Path, name: str, path: str = "") -> dict:
+    """A file's bytes, for showing a page or downloading (stage 3). A folder
+    gives its index.html."""
+    import base64
+    project = _project(home, name)
+    target = _inside(project, path)
+    if target.is_dir():
+        target = target / "index.html"
+    if not target.is_file():
+        raise Refused(f"There's no {path or 'index.html'} in {name}.")
+    if any(part in SKIP_DIRS for part in Path(_rel(project, target)).parts):
+        raise Refused("That folder isn't shown.")
+    size = target.stat().st_size
+    if size > MAX_FETCH:
+        raise Refused(f"{_rel(project, target)} is too big to show or download here ({size // 1024**2} MB).")
+    return {"project": name, "path": _rel(project, target), "bytes": size,
+            "data": base64.b64encode(target.read_bytes()).decode()}
+
+
+def zip_project(home: Path, name: str) -> dict:
+    """The whole project as a zip file (without the big folders that can be
+    made again), for downloading."""
+    import base64
+    import io
+    import zipfile
+    project = _project(home, name)
+    buffer, total = io.BytesIO(), 0
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+        for file in _walk_files(project):
+            if file.is_symlink() or not file.is_file():
+                continue
+            total += file.stat().st_size
+            if total > MAX_ZIP:
+                raise Refused(f"{name} is too big to download in one go (over {MAX_ZIP // 1024**2} MB).")
+            z.write(file, f"{name}/{_rel(project, file)}")
+    data = buffer.getvalue()
+    if len(data) > MAX_ZIP:
+        raise Refused(f"{name} is too big to download in one go.")
+    return {"project": name, "bytes": len(data), "data": base64.b64encode(data).decode()}
+
+
 def _plan_file(home: Path, name: str) -> Path:
     return home / ".plans" / f"{name}.json"
 
@@ -665,6 +710,8 @@ OPS = {
     "undo": lambda home, a: undo(home, a.get("project", ""), a.get("to", "") or ""),
     "changes": lambda home, a: changes(home, a.get("project", ""), a.get("snapshot", "") or ""),
     "plan": lambda home, a: plan(home, a.get("project", ""), a.get("steps")),
+    "fetch": lambda home, a: fetch(home, a.get("project", ""), a.get("path", "") or ""),
+    "zip": lambda home, a: zip_project(home, a.get("project", "")),
 }
 
 

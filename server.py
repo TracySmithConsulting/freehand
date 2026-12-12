@@ -17,7 +17,7 @@ for _stream in (sys.stdout, sys.stderr):
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Request, Depends, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, FileResponse, StreamingResponse, HTMLResponse
+from fastapi.responses import JSONResponse, FileResponse, StreamingResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 import sys
 from importlib import resources as importlib_resources
@@ -221,6 +221,7 @@ MEMBER_ROUTES = frozenset({
     # see their own projects there.
     ("GET", "/api/workbench/projects"), ("GET", "/api/workbench/project"),
     ("GET", "/api/workbench/changes"), ("POST", "/api/workbench/go-back"),
+    ("GET", "/api/workbench/link"),
     ("GET", "/api/tasks"), ("POST", "/api/tasks"), ("GET", "/api/tasks/limits"),
     ("POST", "/api/tasks/{task_id}/pause"), ("DELETE", "/api/tasks/{task_id}"),
     ("GET", "/api/approvals"), ("POST", "/api/approvals/clear"),
@@ -1808,6 +1809,79 @@ def _workbench_answer(result: dict) -> dict:
     if isinstance(result, dict) and result.get("error"):
         raise HTTPException(status_code=400, detail=result["error"])
     return result
+
+
+# Showing what the workbench made (stage 3). No FreeHand key here: the link
+# itself is the pass (signed, one person's project, for 12 hours). Every
+# page comes with the browser's sandbox, so whatever its code does, it runs
+# as if from nowhere: it can't read FreeHand's key or call FreeHand.
+
+WORKBENCH_VIEW_HEADERS = {
+    "Content-Security-Policy": ("sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; "
+                                "default-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval'"),
+    "Referrer-Policy": "no-referrer",   # the link never leaks to sites the page loads from
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",        # a change shows straight away
+}
+WORKBENCH_INLINE = ("text/", "image/", "audio/", "video/", "font/", "application/javascript", "application/json",
+                    "application/pdf", "application/wasm", "application/xml")
+
+
+def _workbench_view_message(text: str, status: int) -> HTMLResponse:
+    import html
+    page = ("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>FreeHand workbench</title>"
+            f"<main><h1>FreeHand workbench</h1><p>{html.escape(text)}</p></main></html>")
+    return HTMLResponse(page, status_code=status, headers=WORKBENCH_VIEW_HEADERS)
+
+
+@app.get("/workbench-view/{token}/{path:path}")
+async def workbench_view(token: str, path: str, request: Request):
+    import base64
+    import mimetypes
+    from urllib.parse import quote
+    from core import children
+    from core.tools import workbench
+    found = workbench.read_token(token)
+    if not found:
+        return _workbench_view_message("This link has run out, or isn't quite right. Ask FreeHand for a new one.", 404)
+    person, project = found
+    if not workbench.enabled() or children.is_child(person):
+        return _workbench_view_message(workbench.OFF if not workbench.enabled() else
+                                       "Children can't use the workbench.", 403)
+    query = request.query_params
+    if query.get("zip"):
+        result = await workbench.call("zip", {"project": project}, person=person)
+        name, ctype, attach = f"{project}.zip", "application/zip", True
+    else:
+        result = await workbench.call("fetch", {"project": project, "path": path}, person=person)
+        name = (result.get("path") or path).rsplit("/", 1)[-1]
+        if not result.get("error") and path and not path.endswith("/") and result["path"] != path.strip("/"):
+            # A folder: send the browser to it with a / so the page's own links work.
+            return RedirectResponse(f"{request.url.path}/", status_code=307)
+        ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        attach = bool(query.get("download")) or not ctype.startswith(WORKBENCH_INLINE)
+    if result.get("error"):
+        return _workbench_view_message(result["error"], 404)
+    headers = dict(WORKBENCH_VIEW_HEADERS)
+    if attach:
+        headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(name)}"
+    if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+        ctype += "; charset=utf-8"
+    return Response(base64.b64decode(result.get("data") or ""), media_type=ctype, headers=headers)
+
+
+@app.get("/api/workbench/link", dependencies=[Depends(require_api_key)])
+async def workbench_link(name: str, request: Request, path: str = "", download: str = "", whole: str = ""):
+    """A link to open or download from the Workbench page."""
+    from core.tools import workbench
+    from core import people
+    person = _workbench_person(request)
+    token = people.set_current(person)
+    try:
+        result = await workbench.show(name, "" if whole else path, bool(download or whole))
+    finally:
+        people.reset(token)
+    return _workbench_answer(result)
 
 
 @app.get("/api/workbench/projects", dependencies=[Depends(require_api_key)])
