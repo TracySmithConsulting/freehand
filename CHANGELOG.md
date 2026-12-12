@@ -32,6 +32,20 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **The workbench: FreeHand can write and run programs, in a safe box,
+  with undo** (stage 1 of `docs/design/coding.md`). A sealed container
+  beside FreeHand, with no keys, passwords or memories, no internet, and
+  no way to this computer or FreeHand's other containers. FreeHand can
+  start projects, read, write, search and change files (small differences
+  in spaces are forgiven) and run commands there, and says what happened
+  in plain words. A snapshot is kept before every change, so "undo that"
+  puts the files back, and going back can be undone too. Each person has
+  their own folder and Linux user, so their programs can't reach anyone
+  else's; children can't use it. Off until the owner switches it on in
+  Settings, where they can also give it more than its 5 GB. For now it
+  comes with FreeHand run from its source code (`compose.yml`); ready-made
+  installs get it once its image is published.
+
 This reaches Windows in the FreeHand app 0.6.1 (tag `helper-v0.6.1`),
 whose release also carries FreeHand.msix for the Store.
 

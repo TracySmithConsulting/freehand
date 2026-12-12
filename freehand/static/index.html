@@ -2113,6 +2113,21 @@
         <p id="ws-result" role="status"></p>
       </fieldset>
 
+      <fieldset id="workbench-settings">
+        <legend>Writing and running programs</legend>
+        <p class="hint" id="wb-hint">FreeHand can make web pages, scripts and small apps, and fix code, in a workbench:
+          a sealed box with no keys, passwords or memories, that can't see this computer or reach the internet.
+          Everything it changes there can be undone. Each person has their own folder, and children can't use it.</p>
+        <label><input type="checkbox" id="wb-enabled" aria-describedby="wb-hint wb-status">
+          Let FreeHand write and run programs, in a safe box</label>
+        <div class="form-group">
+          <label for="wb-disk">Space it may use, in GB</label>
+          <input type="number" id="wb-disk" min="1" max="500" step="1" value="5" aria-describedby="wb-status">
+        </div>
+        <button type="button" id="wb-save">Save space</button>
+        <p id="wb-status" role="status"></p>
+      </fieldset>
+
       <fieldset>
         <legend>How much FreeHand may do on its own</legend>
         <form id="tier-form" novalidate>
@@ -4589,6 +4604,47 @@
             .then(function(res) { return res.json(); })
             .then(function(d) { el('ws-result').textContent = d.message; })
             .catch(function() { el('ws-result').textContent = 'The search could not be tried.'; });
+        };
+      })();
+
+      // ---- The workbench: writing and running programs (core/tools/workbench.py) ----
+      (function() {
+        var box = document.getElementById('workbench-settings');
+        if (!box || !box.querySelector) return;
+        function el(id) { return document.getElementById(id) || {}; }
+        function show(d) {
+          el('wb-enabled').checked = !!d.enabled;
+          el('wb-disk').value = d.disk_gb;
+          var words;
+          if (!d.installed) {
+            words = d.enabled ? 'Switched on, but this FreeHand doesn\'t have the workbench yet: update FreeHand.'
+                              : 'This FreeHand doesn\'t have the workbench yet: update FreeHand first.';
+          } else {
+            var used = (d.used_mb || 0) >= 1024 ? ((d.used_mb / 1024).toFixed(1) + ' GB') : (Math.round(d.used_mb || 0) + ' MB');
+            words = (d.enabled ? 'Switched on. ' : 'Switched off. ') + 'It uses ' + used + ' of ' + d.disk_gb + ' GB.';
+          }
+          el('wb-status').textContent = words;
+        }
+        function save(body, done) {
+          apiFetch('/api/workbench', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+          })
+          .then(function(res) { return res.json().then(function(d) { if (!res.ok) throw new Error(d.detail); return d; }); })
+          .then(function(d) { show(d); if (done) showStatus(done(d), 'success'); })
+          .catch(function(err) { el('wb-status').textContent = err.message || 'That could not be saved.'; });
+        }
+        apiFetch('/api/workbench').then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(d) { if (d) show(d); }).catch(function() {});
+        el('wb-enabled').onchange = function() {
+          save({ enabled: el('wb-enabled').checked }, function(d) {
+            return d.enabled ? 'FreeHand can now write and run programs, in its safe box.'
+                             : 'FreeHand no longer writes or runs programs. The projects are kept.';
+          });
+        };
+        el('wb-save').onclick = function() {
+          save({ disk_gb: parseInt(el('wb-disk').value, 10) }, function(d) {
+            return 'The workbench may now use ' + d.disk_gb + ' GB.';
+          });
         };
       })();
 

@@ -184,9 +184,10 @@ def list_available_tools() -> List[Dict]:
     TOOL_SCHEMAS. No need to edit this function.
     """
     tools = []
+    hidden = () if _workbench.enabled() else _workbench.TOOLS
     for name in TOOL_REGISTRY.keys():
         schema = TOOL_SCHEMAS.get(name)
-        if schema is None:
+        if schema is None or name in hidden:
             continue
         tools.append({
             "type": "function",
@@ -1009,6 +1010,13 @@ TOOL_SCHEMAS: Dict[str, Dict[str, Any]] = {
         },
     },
 }
+
+# The workbench (core/tools/workbench.py): a sealed box with undo, so working
+# inside it needs no approval. Sent only when the owner has switched it on.
+from core.tools import workbench as _workbench  # noqa: E402
+
+TOOL_SCHEMAS.update(_workbench.SCHEMAS)
+TOOL_REGISTRY.update({name: "read" for name in _workbench.TOOLS})
 
 
 def get_tool_permission(name: str) -> str:

@@ -1764,6 +1764,27 @@ async def test_web_search():
     return {"ok": True, "message": f"Search works, using {out['source']}: {len(out['results'])} results."}
 
 
+# ── The workbench: coding in a sealed box (core/tools/workbench.py) ──
+
+@app.get("/api/workbench", dependencies=[Depends(require_api_key)])
+async def get_workbench():
+    """On or off, the disk limit, whether it's installed, and the space used."""
+    from core.tools import workbench
+    return await workbench.status()
+
+
+@app.post("/api/workbench", dependencies=[Depends(require_api_key)])
+async def set_workbench(body: dict):
+    from core.tools import workbench
+    body = body or {}
+    try:
+        workbench.save(on=body.get("enabled") if "enabled" in body else None,
+                       disk_gb=body.get("disk_gb") if "disk_gb" in body else None)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return await workbench.status()
+
+
 @app.get("/api/tasks/limits", dependencies=[Depends(require_api_key)])
 async def get_job_limits():
     """How often scheduled jobs may use AI each month, and how often they have."""

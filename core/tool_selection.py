@@ -50,12 +50,15 @@ BUILTIN_GROUPS: dict[str, tuple[str, ...]] = {
                 "get_validation_summary", "save_checkpoint", "restore_checkpoint",
                 "delete_checkpoint", "list_checkpoints", "start_request_capture",
                 "get_captured_requests", "stop_request_capture"),
+    # The workbench (core/tools/workbench.py), only when switched on.
+    "workbench": ("workbench_project", "workbench_read", "workbench_search", "workbench_write",
+                  "workbench_edit", "workbench_run", "workbench_undo"),
 }
 
 # Big groups only some people use: sent only when the words call for them
 # (or the model asks with load_tools), even outside lean mode. Together
 # they're about 1,500 tokens, which every message would otherwise carry.
-TOPIC_ONLY = frozenset({"work", "walkthroughs"})
+TOPIC_ONLY = frozenset({"work", "walkthroughs", "workbench"})
 
 GROUP_SUMMARIES = {
     "skill_care": "save a new skill, or say how a skill went",
@@ -76,6 +79,8 @@ GROUP_SUMMARIES = {
              "notes, combine, create Word documents and PowerPoints, MAKE PICTURES and put them in, see how "
              "pages look, save PDFs, and make DAISY books, EPUBs and web pages"),
     "browser": "work on web pages: click, fill in forms, screenshots",
+    "workbench": ("the workbench: make and run programs, web pages and scripts in a sealed box, "
+                  "read, write and fix code, and undo"),
 }
 
 # Words that bring a group in. Whole words, case-insensitive.
@@ -111,6 +116,10 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
               "memories", "pull"),
     "browser": ("website", "site", "url", "http", "https", "www", "browse", "browser", "form", "forms",
                 "click", "fill", "screenshot", "login", "sign", "button"),
+    "workbench": ("code", "coding", "coder", "program", "programs", "programming", "script", "scripts",
+                  "python", "javascript", "js", "html", "css", "webpage", "app", "apps", "bug", "bugs",
+                  "crash", "crashes", "debug", "error", "errors", "compile", "build", "workbench",
+                  "project", "projects", "undo", "function", "terminal", "command", "test", "tests"),
 }
 
 _WORD = re.compile(r"[a-z0-9][a-z0-9.\-']*")

@@ -569,6 +569,10 @@ async def execute_tool(name: str, args: dict) -> dict:
             from core.tools.github_read import github_activity
             result = await github_activity(args.get("repo", ""))
             return {"content": json.dumps(result, default=str)}
+        elif name.startswith("workbench_"):
+            from core.tools import workbench
+            result = await workbench.use(name, args)
+            return {"content": json.dumps(result, default=str)}
         elif name == "list_connections":
             result = get_connections_summary()
             return {"content": json.dumps(result, default=str)}
