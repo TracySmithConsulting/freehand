@@ -37,7 +37,10 @@ def test_freehand_gets_everything_it_needs():
     have = {e.split("=", 1)[0] for e in INSTALL["services"]["freehand"]["environment"]}
     # Hosted extras (Composio for Facebook and Instagram) are set up per client, not by installers.
     optional = {"COMPOSIO_API_KEY", "COMPOSIO_AUTH_CONFIG_FACEBOOK", "COMPOSIO_AUTH_CONFIG_INSTAGRAM",
-                "COMPOSIO_BASE_URL"}
+                "COMPOSIO_BASE_URL",
+                # The workbench (docs/design/coding.md) comes to ready-made installs once its image is
+                # published; until then FreeHand says plainly that it isn't installed.
+                "FREEHAND_WORKBENCH_URL"}
     assert want - optional <= have
 
 

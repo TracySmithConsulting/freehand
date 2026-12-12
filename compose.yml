@@ -194,6 +194,11 @@ services:
       - FREEHAND_WORK_FROM=${FREEHAND_WORK_DIR:-}
       # Shared with hindsight: lets it use FreeHand's AI model.
       - FREEHAND_LLM_PROXY_TOKEN=${FREEHAND_LLM_PROXY_TOKEN:?FREEHAND_LLM_PROXY_TOKEN is not set - run python scripts/setup_env.py}
+      # The workbench service below (core/tools/workbench.py).
+      - FREEHAND_WORKBENCH_URL=http://workbench:8080
+    networks:
+      - default
+      - workbench
     extra_hosts:
       # Docker Desktop provides host.docker.internal; Linux needs this line.
       - "host.docker.internal:host-gateway"
@@ -224,6 +229,8 @@ services:
       # documents there and saves results only as new files beside them.
       # Set FREEHAND_WORK_DIR in .env to use it.
       - ${FREEHAND_WORK_DIR:-./host-folders/no-work}:/host/work
+      # The workbench's key (read only): see the workbench service.
+      - workbench-key:/run/workbench:ro
     healthcheck:
       # uvicorn returns the FreeHand HTML index at /. A 200 there
       # means the server bound and the lifespan startup_event ran
@@ -267,6 +274,59 @@ services:
       # (but never run both at once: WhatsApp disconnects one of them).
       - ./freehand/bridge/auth_info_baileys:/data/auth_info_baileys
 
+  workbench:
+    # A sealed box where FreeHand writes and runs programs, with undo
+    # (workbench/, docs/design/coding.md). Idle (a few MB) until the owner
+    # switches it on in Settings. FreeHand is never given the Docker socket:
+    # compose starts this, and FreeHand can only send it requests.
+    build:
+      context: ./workbench
+    container_name: freehand-workbench
+    restart: unless-stopped
+    # A tiny starter that tidies away finished programs, so they don't pile up.
+    init: true
+    # Only the powers it needs to give each person their own Linux user and
+    # folder. People's programs run as their own user, with none of these.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - KILL
+      - DAC_READ_SEARCH   # to count the disk space every folder uses
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    pids_limit: 512
+    mem_limit: 2g
+    cpus: 2
+    environment:
+      # FreeHand's group may read the key; people's programs can't.
+      - FREEHAND_GID=${GID:-1000}
+    volumes:
+      # The projects, snapshots included. `docker compose down -v` deletes them.
+      - projects:/projects
+      - workbench-key:/key
+    # No internet and no way to FreeHand's other containers or this
+    # computer's network: the workbench network has nothing else on it.
+    networks:
+      - workbench
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  workbench:
+    # internal: no way out to the internet (docs/design/coding.md: the
+    # internet gate comes later, and asks first).
+    internal: true
+
 volumes:
   oc-data:
     # OC's own SQLite store. Anonymous Docker volume (managed by Docker,
@@ -281,3 +341,9 @@ volumes:
     # "hindsight-data" so an existing Hindsight install's memories carry
     # over. `docker compose down -v` deletes it - and the memories.
     name: hindsight-data
+  projects:
+    # The workbench's projects and their snapshots (workbench/).
+    name: freehand-projects
+  workbench-key:
+    # The key only FreeHand uses to send the workbench requests.
+    name: freehand-workbench-key

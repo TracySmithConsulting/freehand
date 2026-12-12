@@ -54,10 +54,12 @@ class TestListAvailableTools:
         web_search (36 -> 37), then send_email (37 -> 38), then
         create_calendar_event (38 -> 39), the email, notes and folder tools
         (39 -> 45), walkthrough_report (46), the work folder's 11 (Nov 2026: 57) and
-        document_make_book (Dec 2026: 58)."""
+        document_make_book (Dec 2026: 58). The workbench's 7 (Dec 2026) are
+        sent only once the owner switches it on (tests/test_workbench.py)."""
+        from core.tools import workbench
         tools = agent_config.list_available_tools()
         names = {t["function"]["name"] for t in tools}
-        assert names == set(agent_config.TOOL_REGISTRY.keys())
+        assert names == set(agent_config.TOOL_REGISTRY.keys()) - set(workbench.TOOLS)
         assert len(tools) == 58
 
     def test_write_tools_visible(self):

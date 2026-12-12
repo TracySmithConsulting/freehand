@@ -1,7 +1,8 @@
 # Coding with FreeHand: a safe box, with undo
 
-Status: idea, with Tracy's decisions (12 December 2026, see the end).
-Nothing is built yet.
+Status: Tracy's decisions are at the end (12 December 2026). Stage 1 is
+built: `workbench/` (the box and its command service), the tools in
+`core/tools/workbench.py`, and the switch in Settings.
 
 ## What it's for
 
@@ -67,7 +68,9 @@ In words:
   inside FreeHand's own Linux on Windows (the FreeHand app sets that up
   already).
 - FreeHand talks to it over Docker's **private network**, with a random
-  token from `.env`. Nothing else can reach it.
+  key the workbench makes on its first start. The key sits in a small
+  volume only FreeHand's group can read; people's programs in the box
+  can't. Nothing else can reach it.
 - **FreeHand is not given the Docker socket.** Access to the socket would let
   it control every container on the computer, which is as good as full
   control of the computer. So the workbench is started by `compose`, not by
@@ -182,6 +185,30 @@ added later if people ask.
 Each stage has tests, and stage 1 is tried in a throwaway setup first,
 never on Tracy's own FreeHand.
 
+### What stage 1 does, and what it learned
+
+- Seven tools, sent only when the owner has switched the workbench on and
+  the words are about code: start or list projects, read (or list a
+  folder), search, write, change part of a file, run a command, and undo
+  (list the snapshots, or go back).
+- The command service (`workbench/service.py`) does no file work itself.
+  For each request it starts `workbench/ops.py` as the person's own Linux
+  user, so a program can only reach that person's folder. It keeps just
+  the powers it needs for that (making users and folders, and counting
+  disk space), and nothing a program runs keeps any of them.
+- No background jobs yet: when a command finishes, anything it left
+  running is stopped. Long-running things (a web server to show a page)
+  come with stage 3.
+- Tried in a throwaway box: one person's program couldn't read another's
+  folder, the key, or the list of people; it couldn't reach the internet,
+  become the administrator or use the service without the key. A program
+  that copies itself endlessly (a "fork bomb") first filled the box, so
+  each person now has a limit of 200 programs at once, and finished
+  programs are tidied away (`init: true`). A program writing past the
+  disk limit is stopped there, and going back still works when full.
+- The workbench service runs all the time but sits idle (a few MB of
+  memory) while switched off; FreeHand just doesn't send it anything.
+
 ## Decisions
 
 Tracy answered the five questions on 12 December 2026.
@@ -190,8 +217,8 @@ Tracy answered the five questions on 12 December 2026.
    first words and tools are about making small things ("make me a little
    page"), and showing the result moved up to stage 3. GitHub is last.
 2. **Off by default.** A switch in Settings turns it on: "Let FreeHand
-   write and run programs, in a safe box". Until then the workbench
-   doesn't run, so it costs no memory or disk.
+   write and run programs, in a safe box". Until then the workbench sits
+   idle and FreeHand doesn't use it (a few MB of memory, no disk).
 3. **A 5 GB disk limit**, which the person can raise in Settings if they
    need more. Docker can't cap a volume's size on every install, so the
    command service keeps count: it warns at 80% ("The workbench is 4 GB
