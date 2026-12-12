@@ -327,3 +327,149 @@ def test_tools_go_only_when_the_words_are_about_code(settings):
     assert not names(chat) & set(workbench.TOOLS)
     code, _ = tool_selection.select(every, ["Make me a little web page with some HTML for the bakery"])
     assert set(workbench.TOOLS) <= names(code)
+
+
+# ── Stage 2: plain words, the plan, what changed, the cost of the job ──
+
+def test_what_a_change_did_line_by_line(home):
+    do(home, "write", project="bakery", path="menu.html", content="<ul>\n  <li>Buns</li>\n</ul>\n")
+    do(home, "edit", project="bakery", path="menu.html", old="<li>Buns</li>", new="<li>Rolls</li>")
+    snaps = do(home, "snapshots", project="bakery")["snapshots"]
+    edit = next(s for s in snaps if s["label"] == "Before changing menu.html")
+    out = do(home, "changes", project="bakery", snapshot=edit["id"])
+    assert out["until"] == "now"
+    assert out["files"] == [{"path": "menu.html", "status": "changed", "lines": [
+        {"kind": "removed", "line": 2, "text": "  <li>Buns</li>"},
+        {"kind": "added", "line": 2, "text": "  <li>Rolls</li>"}]}]
+    first = next(s for s in snaps if s["label"] == "New project")
+    added = do(home, "changes", project="bakery", snapshot=first["id"])
+    assert added["until"] == "the next snapshot" and added["files"][0]["status"] == "added"
+    assert [l["line"] for l in added["files"][0]["lines"]] == [1, 2, 3]
+    (home / "projects/bakery/menu.html").write_text("changed by hand\n")
+    since = do(home, "changes", project="bakery")
+    assert since["files"][0]["lines"][-1] == {"kind": "added", "line": 1, "text": "changed by hand"}
+    assert "isn't a snapshot" in do(home, "changes", project="bakery", snapshot="../x")["error"]
+
+
+def test_the_plan(home):
+    assert do(home, "plan", project="bakery")["plan"] == []
+    out = do(home, "plan", project="bakery", steps=[
+        {"step": "Make the page", "status": "done"}, {"step": "Add the menu", "status": "doing"},
+        {"step": "Check it", "status": "maybe"}, {"step": "  ", "status": "done"}])
+    assert out["plan"] == [{"step": "Make the page", "status": "done"}, {"step": "Add the menu", "status": "doing"},
+                           {"step": "Check it", "status": "to do"}]
+    assert (out["done"], out["total"]) == (1, 3)
+    assert do(home, "plan", project="bakery")["total"] == 3
+    assert "up to 30" in do(home, "plan", project="bakery", steps=[{"step": "x"}] * 31)["error"]
+
+
+@pytest.mark.parametrize("tool, args, result, words", [
+    ("workbench_write", {}, {"project": "b", "path": "a.html", "new": True, "lines": 12},
+     "Added a.html to b (12 lines)."),
+    ("workbench_edit", {}, {"project": "b", "path": "m.html", "replaced": 1, "at_line": 4,
+                            "changes": ["@@ -4 +4,2 @@", "-old", "+new", "+more"]},
+     "Changed m.html at line 4: 1 line taken out, 2 lines put in."),
+    ("workbench_run", {}, {"command": "python app.py", "worked": True, "seconds": 0.4,
+                           "files_changed": ["added out.txt"]},
+     "Ran python app.py: it worked, in 0.4 seconds. Files: added out.txt."),
+    ("workbench_run", {}, {"command": "python app.py", "worked": False, "output":
+                           'Traceback (most recent call last):\n  File "app.py", line 3, in <module>\n'
+                           "    print(totl)\nNameError: name 'totl' is not defined"},
+     "Ran python app.py: it didn't work. The error was: NameError: name 'totl' is not defined."),
+    ("workbench_undo", {"project": "b"}, {"went_back_to": "Before writing a.html"},
+     "Put b back as it was: before writing a.html."),
+    ("workbench_plan", {}, {"plan": [{"step": "A", "status": "done"}, {"step": "B", "status": "doing"}], "done": 1},
+     "The plan: 1 of 2 done. Now: B."),
+    ("workbench_read", {}, {"error": "There's no x in b."}, "It didn't work: There's no x in b."),
+])
+def test_results_in_plain_words(tool, args, result, words):
+    assert workbench.said(tool, args, result) == words
+
+
+def test_the_said_line_comes_first(settings, monkeypatch):
+    workbench.save(on=True)
+
+    async def fake_post(body):
+        return {"project": "b", "path": "a.html", "new": True, "lines": 2}
+    monkeypatch.setattr(workbench, "_post", fake_post)
+    out = run_tool("workbench_write", {"project": "b", "path": "a.html", "content": "x"})
+    assert list(out)[0] == "said" and out["said"] == "Added a.html to b (2 lines)."
+
+
+@pytest.mark.parametrize("name, args, step", [
+    ("workbench_run", {"project": "bakery", "command": "python app.py"}, "Running python app.py in bakery"),
+    ("workbench_write", {"project": "bakery", "path": "index.html"}, "Writing index.html in bakery"),
+    ("workbench_edit", {"project": "bakery", "path": "menu.html"}, "Changing menu.html in bakery"),
+    ("workbench_undo", {"project": "bakery", "action": "go_back"}, "Going back a step in bakery"),
+    ("workbench_project", {"action": "create", "name": "site"}, "Starting a project called site"),
+    ("workbench_plan", {"project": "b", "steps": [{"step": "a", "status": "done"}, {"step": "b"}]}, "Plan: 1 of 2 done"),
+])
+def test_workbench_steps_while_it_works(name, args, step):
+    from core import progress
+    assert progress.describe_tool(name, args) == step
+
+
+def test_the_cost_of_the_job_and_stop(monkeypatch):
+    from core import progress
+    calls = []
+
+    async def model(messages, tools=None, config=None):
+        calls.append(1)
+        return {"content": "", "tool_calls": [{"id": f"c{len(calls)}", "type": "function", "function": {
+            "name": "web_search", "arguments": json.dumps({"query": f"step {len(calls)}"})}}],
+            "_usage": {"prompt_tokens": 1500, "completion_tokens": 500}}
+    monkeypatch.setattr(agent, "call_llm", model)
+
+    async def search(name, args):
+        if len(calls) == 2:  # the person presses Stop during the second step
+            assert progress.get("stop-job-123", "owner")["ai"] == {"calls": 2, "tokens": 4000}
+            assert progress.ask_to_stop("stop-job-123", "someone-else") is False
+            assert progress.ask_to_stop("stop-job-123", "owner") is True
+        return {"content": json.dumps({"results": []})}
+    monkeypatch.setattr(agent, "_run_tool", search)
+    token = progress.start("stop-job-123", "owner")
+    try:
+        out = asyncio.run(agent.run_agent("look a lot of things up"))
+    finally:
+        progress.finish(token)
+    assert len(calls) == 2  # no AI calls after Stop, not even for the reply
+    assert out["text"].startswith("Stopped, as you asked. What I'd done:")
+    assert "- Searching the web for “step 2”" in out["text"]
+    assert progress.ask_to_stop("stop-job-123", "owner") is False  # it's finished
+
+
+def test_the_workbench_page_and_stop_button_are_there():
+    page = (ROOT / "freehand" / "static" / "index.html").read_text(encoding="utf-8")
+    for bit in ('id="workbench"', 'id="nav-workbench" hidden', 'id="work-stop"', "/api/workbench/changes",
+                "'Line ' + l.line + ' ' + l.kind", "/stop'"):
+        assert bit in page, bit
+
+
+def test_people_see_only_their_own_workbench(settings, sent):
+    from fastapi.testclient import TestClient
+    from server import app, get_or_create_api_key
+    client = TestClient(app)
+    headers = {"X-API-Key": get_or_create_api_key()}
+    assert client.get("/api/workbench/projects", headers=headers).status_code == 409  # switched off
+    workbench.save(on=True)
+    assert client.get("/api/workbench/projects", headers=headers).status_code == 200
+    assert sent[-1]["person"] == "owner" and sent[-1]["op"] == "projects"
+    client.post("/api/workbench/go-back", json={"project": "b", "snapshot": "abc123"}, headers=headers)
+    assert sent[-1]["op"] == "undo" and sent[-1]["args"] == {"project": "b", "to": "abc123"}
+
+
+def test_going_back_twice_after_a_run_that_changed_nothing(home):
+    """Found trying stage 2: when the newest change changed no files (a
+    program that failed), going back wasn't recorded, so going back again
+    went forward instead."""
+    page = home / "projects/bakery/index.html"
+    do(home, "write", project="bakery", path="index.html", content="one\n")
+    do(home, "edit", project="bakery", path="index.html", old="one", new="two")
+    do(home, "write", project="bakery", path="check.py", content="print(totl)\n")
+    do(home, "run", project="bakery", command="exit 1")
+    assert do(home, "undo", project="bakery")["went_back_to"] == "Before adding check.py"
+    assert not (home / "projects/bakery/check.py").exists() and page.read_text() == "two\n"
+    assert do(home, "undo", project="bakery")["went_back_to"] == "Before changing index.html"
+    assert page.read_text() == "one\n"
+    labels = [s["label"] for s in do(home, "snapshots", project="bakery")["snapshots"]][:2]
+    assert labels == ["Before going back to: Before changing index.html", "Before going back to: Before adding check.py"]

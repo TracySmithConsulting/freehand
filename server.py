@@ -216,6 +216,11 @@ def get_or_create_api_key() -> str:
 # someone decides otherwise (docs/design/people.md, "Who can do what").
 MEMBER_ROUTES = frozenset({
     ("POST", "/api/agent/command"), ("GET", "/api/agent/progress/{run_id}"),
+    ("POST", "/api/agent/progress/{run_id}/stop"),
+    # Their own workbench folder (core/tools/workbench.py); people only ever
+    # see their own projects there.
+    ("GET", "/api/workbench/projects"), ("GET", "/api/workbench/project"),
+    ("GET", "/api/workbench/changes"), ("POST", "/api/workbench/go-back"),
     ("GET", "/api/tasks"), ("POST", "/api/tasks"), ("GET", "/api/tasks/limits"),
     ("POST", "/api/tasks/{task_id}/pause"), ("DELETE", "/api/tasks/{task_id}"),
     ("GET", "/api/approvals"), ("POST", "/api/approvals/clear"),
@@ -1785,6 +1790,61 @@ async def set_workbench(body: dict):
     return await workbench.status()
 
 
+# The Workbench page: each person's own projects, what each change did, and
+# going back (core/tools/workbench.py). Everyone sees only their own folder.
+
+def _workbench_person(request: Request) -> str:
+    from core import children
+    from core.tools import workbench
+    person = _request_person(request)
+    if not workbench.enabled():
+        raise HTTPException(status_code=409, detail=workbench.OFF)
+    if children.is_child(person):
+        raise HTTPException(status_code=403, detail="Children can't use the workbench.")
+    return person
+
+
+def _workbench_answer(result: dict) -> dict:
+    if isinstance(result, dict) and result.get("error"):
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
+
+
+@app.get("/api/workbench/projects", dependencies=[Depends(require_api_key)])
+async def workbench_projects(request: Request):
+    from core.tools import workbench
+    return _workbench_answer(await workbench.call("projects", person=_workbench_person(request)))
+
+
+@app.get("/api/workbench/project", dependencies=[Depends(require_api_key)])
+async def workbench_project(name: str, request: Request):
+    """A project's snapshots (newest first) and its plan."""
+    from core.tools import workbench
+    person = _workbench_person(request)
+    snaps = _workbench_answer(await workbench.call("snapshots", {"project": name}, person=person))
+    plan = await workbench.call("plan", {"project": name}, person=person)
+    return {**snaps, "plan": plan.get("plan", []), "plan_done": plan.get("done", 0)}
+
+
+@app.get("/api/workbench/changes", dependencies=[Depends(require_api_key)])
+async def workbench_changes(name: str, request: Request, snapshot: str = ""):
+    from core.tools import workbench
+    return _workbench_answer(await workbench.call("changes", {"project": name, "snapshot": snapshot},
+                                                  person=_workbench_person(request)))
+
+
+@app.post("/api/workbench/go-back", dependencies=[Depends(require_api_key)])
+async def workbench_go_back(body: dict, request: Request):
+    """Put a project back as it was at a snapshot. Going back is itself kept,
+    so it can be undone too; that's why it doesn't ask first."""
+    from core.tools import workbench
+    body = body or {}
+    result = _workbench_answer(await workbench.call(
+        "undo", {"project": str(body.get("project") or ""), "to": str(body.get("snapshot") or "")},
+        person=_workbench_person(request)))
+    return {**result, "said": workbench.said("workbench_undo", body, result)}
+
+
 @app.get("/api/tasks/limits", dependencies=[Depends(require_api_key)])
 async def get_job_limits():
     """How often scheduled jobs may use AI each month, and how often they have."""
@@ -2247,6 +2307,16 @@ async def agent_progress(run_id: str, request: Request):
     if not progress.valid(run_id):
         raise HTTPException(status_code=400, detail="That isn't a progress id.")
     return progress.get(run_id, _request_person(request))
+
+
+@app.post("/api/agent/progress/{run_id}/stop", dependencies=[Depends(require_api_key)])
+async def agent_stop(run_id: str, request: Request):
+    """The Stop button: FreeHand finishes the step it's on, then stops and
+    says what it had done. Only the person who sent the message."""
+    from core import progress
+    if not progress.valid(run_id):
+        raise HTTPException(status_code=400, detail="That isn't a progress id.")
+    return {"stopping": progress.ask_to_stop(run_id, _request_person(request))}
 
 
 # ── Long-term memory (Hindsight): what FreeHand remembers ──────────────

@@ -885,6 +885,8 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
             usage["completion_tokens"] += int(u.get("completion_tokens") or 0)
             usage["calls"] += 1
             usage["estimated"] = usage["estimated"] or bool(u.get("estimated"))
+            from core import progress as _progress
+            _progress.note_use(usage)  # the cost of the job, shown while it works
 
     final_response = {"text": "", "tools_used": [], "error": None}
     work_log: List[str] = []  # what the document tools did, kept with the turn (core/work_notes.py)
@@ -924,6 +926,13 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
     from core import progress
     progress.say("Thinking about your message")
     while work_turns < max_turns:
+        if progress.stop_asked():
+            # The person pressed Stop: no more AI calls. The reply is the steps
+            # done so far, in plain words, so stopping costs nothing more.
+            done = [s for s in progress.steps_so_far() if s != "Thinking about your message"]
+            final_response["text"] = "Stopped, as you asked." + (
+                " What I'd done:\n" + "\n".join(f"- {s}" for s in done) if done else " I hadn't done anything yet.")
+            break
         llm_resp = await call_llm(messages, tools=tools, config=model_cfg)
         count(llm_resp)
         if "_switched" in llm_resp:

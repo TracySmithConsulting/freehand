@@ -1,8 +1,9 @@
 # Coding with FreeHand: a safe box, with undo
 
-Status: Tracy's decisions are at the end (12 December 2026). Stage 1 is
-built: `workbench/` (the box and its command service), the tools in
-`core/tools/workbench.py`, and the switch in Settings.
+Status: Tracy's decisions are at the end (12 December 2026). Stages 1
+and 2 are built: `workbench/` (the box and its command service), the
+tools in `core/tools/workbench.py`, the switch in Settings, and the
+Workbench page.
 
 ## What it's for
 
@@ -208,6 +209,25 @@ never on Tracy's own FreeHand.
   disk limit is stopped there, and going back still works when full.
 - The workbench service runs all the time but sits idle (a few MB of
   memory) while switched off; FreeHand just doesn't send it anything.
+
+### What stage 2 does
+
+- **Plain words**: every result starts with a `said` line for the person
+  (`core/tools/workbench.py`), and a failed run names the line that says
+  what went wrong (for Python, the last line of the error). Each step
+  shows while FreeHand works (`core/progress.py`).
+- **The plan**: `workbench_plan`, a list of up to 30 steps (to do, doing,
+  done), kept in the person's folder.
+- **The Workbench page**: the person's own projects, the plan and the
+  changes, newest first. "What changed" lists each line added or removed
+  with its number, in words; a coloured edge only helps. "Go back to
+  before this" doesn't ask first, because going back is kept and can be
+  undone too.
+- **The cost of the job**: the console shows the AI calls and tokens used
+  so far on a message, with a Stop button. Stop ends the job after the
+  current step and replies with the steps done, with no further AI call.
+  FreeHand has no prices for the many AI services it works with, so it
+  shows use, not money.
 
 ## Decisions
 

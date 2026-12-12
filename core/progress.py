@@ -59,11 +59,45 @@ def say(text: str) -> None:
     run["updated"] = time.time()
 
 
+def note_use(usage: dict) -> None:
+    """The AI use of this message so far (the cost of the job), shown while
+    FreeHand works so the person can stop a job that's running long."""
+    run = _runs.get(_current.get() or "")
+    if run and isinstance(usage, dict):
+        run["ai"] = {"calls": int(usage.get("calls") or 0),
+                     "tokens": int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)}
+        run["updated"] = time.time()
+
+
+def ask_to_stop(run_id: str, person: str = "owner") -> bool:
+    """The person pressed Stop: FreeHand finishes the step it's on, then stops."""
+    run = _runs.get(run_id)
+    if not run or run["person"] != person or run["done"]:
+        return False
+    run["stop"] = True
+    return True
+
+
+def stop_asked() -> bool:
+    run = _runs.get(_current.get() or "")
+    return bool(run and run.get("stop"))
+
+
+def steps_so_far() -> list:
+    run = _runs.get(_current.get() or "")
+    return list(run["steps"]) if run else []
+
+
 def get(run_id: str, person: str = "owner") -> dict:
     run = _runs.get(run_id)
     if not run or run["person"] != person:
         return {"steps": [], "done": False, "known": False}
-    return {"steps": list(run["steps"]), "done": run["done"], "known": True}
+    out = {"steps": list(run["steps"]), "done": run["done"], "known": True}
+    if run.get("ai"):
+        out["ai"] = dict(run["ai"])
+    if run.get("stop"):
+        out["stopping"] = True
+    return out
 
 
 # ── Plain words for each step ──────────────────────────────────────────
@@ -116,11 +150,39 @@ KEYWORD_STEPS = (
 )
 
 
+def _workbench_step(name: str, args: dict) -> str:
+    """The workbench (core/tools/workbench.py), in plain words."""
+    project = _name(args, "project", "name")
+    inside = f" in {project}" if project else ""
+    path = _name(args, "path")
+    if name == "workbench_project":
+        return f"Starting a project called {project}" if args.get("action") == "create" else "Looking at the projects"
+    if name == "workbench_read":
+        return f"Reading {path}{inside}" if path else f"Looking at the files{inside}"
+    if name == "workbench_search":
+        return f"Looking for “{str(args.get('text') or '')[:40]}”{inside}"
+    if name == "workbench_write":
+        return f"Writing {path}{inside}"
+    if name == "workbench_edit":
+        return f"Changing {path}{inside}"
+    if name == "workbench_run":
+        return f"Running {str(args.get('command') or '').strip()[:60]}{inside}"
+    if name == "workbench_undo":
+        return f"Going back a step{inside}" if args.get("action") == "go_back" else f"Looking at the snapshots{inside}"
+    if name == "workbench_plan":
+        steps = args.get("steps") if isinstance(args.get("steps"), list) else []
+        done = sum(1 for s in steps if isinstance(s, dict) and s.get("status") == "done")
+        return f"Plan: {done} of {len(steps)} done" if steps else f"Reading the plan{inside}"
+    return ""
+
+
 def describe_tool(name: str, args) -> str:
     """A short, friendly line for a step, or "" for steps not worth saying."""
     args = args if isinstance(args, dict) else {}
     if name in ("load_tools", "ask_user"):
         return ""
+    if name.startswith("workbench_"):
+        return _workbench_step(name, args)
     if name == "document_picture":
         into = _name(args, "file")
         return f"Making a picture for {into}" if into else "Making a picture"
