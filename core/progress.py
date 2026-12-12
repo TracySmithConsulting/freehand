@@ -169,6 +169,8 @@ def _workbench_step(name: str, args: dict) -> str:
         return f"Running {str(args.get('command') or '').strip()[:60]}{inside}"
     if name == "workbench_undo":
         return f"Going back a step{inside}" if args.get("action") == "go_back" else f"Looking at the snapshots{inside}"
+    if name == "workbench_show":
+        return f"Getting a download ready{inside}" if args.get("download") else f"Getting the page ready to show{inside}"
     if name == "workbench_plan":
         steps = args.get("steps") if isinstance(args.get("steps"), list) else []
         done = sum(1 for s in steps if isinstance(s, dict) and s.get("status") == "done")

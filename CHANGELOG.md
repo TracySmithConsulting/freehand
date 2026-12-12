@@ -32,6 +32,14 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **Seeing what the workbench made** (stage 3 of `docs/design/coding.md`).
+  FreeHand can give a link that opens a page it made in the browser,
+  through FreeHand's own address, or that downloads a file or the whole
+  project as a zip. The Workbench page has "Open the page" and "Download
+  the whole project" too. Each link names one person's project, is signed
+  so it can't be changed to reach another, and stops working after 12
+  hours. The page opens in the browser's sandbox, so whatever its code
+  does, it can't read FreeHand's key or use FreeHand.
 - **The workbench in plain words** (stage 2 of `docs/design/coding.md`).
   Each result comes with a sentence for the person ("Ran python app.py:
   it didn't work. The error was: NameError..."), and each step shows

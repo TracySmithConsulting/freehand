@@ -1770,6 +1770,12 @@
       <button type="button" class="secondary" id="wbp-refresh">Check again</button>
       <p id="wbp-status" role="status" aria-live="polite"></p>
       <div id="wbp-detail" hidden>
+        <h3 id="wbp-show-heading">See what was made</h3>
+        <p class="hint">The page opens in a new tab, fenced off from FreeHand so it can't do anything else. Links work
+          for 12 hours.</p>
+        <button type="button" id="wbp-open">Open the page</button>
+        <button type="button" class="secondary" id="wbp-zip">Download the whole project</button>
+        <p id="wbp-link" aria-live="polite"></p>
         <h3 id="wbp-plan-heading">Plan</h3>
         <ol id="wbp-plan" aria-labelledby="wbp-plan-heading"></ol>
         <h3 id="wbp-snaps-heading">Changes, newest first</h3>
@@ -7291,7 +7297,24 @@
             });
           }).catch(function() {});
         }
-        el('wbp-project').onchange = loadProject;
+        function getLink(query, words) {
+          var name = el('wbp-project').value;
+          var box = el('wbp-link');
+          box.textContent = 'Getting the link...';
+          apiFetch('/api/workbench/link?name=' + encodeURIComponent(name) + query).then(json).then(function(d) {
+            box.textContent = '';
+            var a = document.createElement('a');
+            a.href = d.url;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = words + ' (opens in a new tab)';
+            box.appendChild(a);
+            a.focus();
+          }).catch(function(e) { box.textContent = e.message || 'The link could not be made.'; });
+        }
+        el('wbp-open').onclick = function() { getLink('', 'Open the page from ' + el('wbp-project').value); };
+        el('wbp-zip').onclick = function() { getLink('&whole=1', 'Download ' + el('wbp-project').value + ' as a zip file'); };
+        el('wbp-project').onchange = function() { el('wbp-link').textContent = ''; loadProject(); };
         el('wbp-refresh').onclick = loadWorkbench;
         window.addEventListener('hashchange', function() { if (location.hash === '#workbench') loadWorkbench(); });
         window.loadWorkbench = loadWorkbench;
