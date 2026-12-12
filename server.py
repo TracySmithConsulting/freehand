@@ -127,6 +127,59 @@ CHAT_WEBHOOK_PATHS = frozenset({
 })
 
 
+class KeepTheWorkbenchOut:
+    """FreeHand shares a private network with the workbench so it can send
+    it requests, but nothing in the workbench may call FreeHand back: not
+    its pages, its API or its websockets (docs/design/coding.md, stage 4).
+    Any request from the workbench's own address, or its internet gate's,
+    is turned away. The workbench has no Linux powers to fake its address."""
+
+    REFRESH_SECONDS = 60
+
+    def __init__(self, app):
+        self.app = app
+        self._addresses: frozenset = frozenset()
+        self._checked = 0.0
+
+    async def _blocked(self) -> frozenset:
+        import time
+        if time.monotonic() - self._checked > self.REFRESH_SECONDS:
+            self._checked = time.monotonic()
+            self._addresses = await asyncio.get_running_loop().run_in_executor(None, self._look_up)
+        return self._addresses
+
+    @staticmethod
+    def _look_up() -> frozenset:
+        import os
+        import socket
+        from urllib.parse import urlsplit
+        found = set()
+        for name in ("FREEHAND_WORKBENCH_URL", "FREEHAND_WORKBENCH_GATE"):
+            host = urlsplit(os.environ.get(name, "")).hostname
+            if not host or host in ("localhost", "127.0.0.1", "::1"):
+                continue
+            try:
+                found |= {info[4][0] for info in socket.getaddrinfo(host, None)}
+            except OSError:
+                pass
+        return frozenset(found)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket") and scope.get("client"):
+            if scope["client"][0] in await self._blocked():
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                else:
+                    await send({"type": "http.response.start", "status": 403,
+                                "headers": [(b"content-type", b"text/plain")]})
+                    await send({"type": "http.response.body", "body": b"Not from the workbench.\n"})
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(KeepTheWorkbenchOut)
+
+
 @app.middleware("http")
 async def limit_request_body(request: Request, call_next):
     """Reject requests whose Content-Length exceeds the cap."""

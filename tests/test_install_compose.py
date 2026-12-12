@@ -40,7 +40,7 @@ def test_freehand_gets_everything_it_needs():
                 "COMPOSIO_BASE_URL",
                 # The workbench (docs/design/coding.md) comes to ready-made installs once its image is
                 # published; until then FreeHand says plainly that it isn't installed.
-                "FREEHAND_WORKBENCH_URL"}
+                "FREEHAND_WORKBENCH_URL", "FREEHAND_WORKBENCH_GATE"}
     assert want - optional <= have
 
 

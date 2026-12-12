@@ -169,6 +169,9 @@ def _workbench_step(name: str, args: dict) -> str:
         return f"Running {str(args.get('command') or '').strip()[:60]}{inside}"
     if name == "workbench_undo":
         return f"Going back a step{inside}" if args.get("action") == "go_back" else f"Looking at the snapshots{inside}"
+    if name == "workbench_install":
+        names = ", ".join(str(p) for p in (args.get("packages") or [])[:3]) or "packages"
+        return f"Installing {names}{inside}"
     if name == "workbench_show":
         return f"Getting a download ready{inside}" if args.get("download") else f"Getting the page ready to show{inside}"
     if name == "workbench_plan":

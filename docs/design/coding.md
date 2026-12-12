@@ -1,7 +1,8 @@
 # Coding with FreeHand: a safe box, with undo
 
 Status: Tracy's decisions are at the end (12 December 2026). Stages 1
-to 3 are built: `workbench/` (the box and its command service), the
+to 4 are built: `workbench/` (the box, its command service and its
+internet gate), the
 tools in `core/tools/workbench.py`, the switch in Settings, and the
 Workbench page.
 
@@ -251,6 +252,48 @@ never on Tracy's own FreeHand.
   pictures) cover the "make me a little page" case.
 - The Claude desktop app's own browser pane blocks a sandboxed page's
   stylesheet (`ERR_BLOCKED_BY_CLIENT`); Edge and other browsers don't.
+
+### What stage 4 does, and what it found
+
+- **`workbench_install`** puts Python packages into a project's `.venv`
+  (named, or from its `requirements.txt`). Node.js packages work the same
+  way once Node is in the workbench; it isn't yet, to keep the box small.
+- **The malware check**: each name is looked up in OSV
+  (`api.osv.dev`, from FreeHand, before asking). A `MAL-` entry means
+  refused, with a word about look-alike names. If OSV can't be reached,
+  nothing is installed. It's checked again just before installing.
+  Names must look like package names, so nothing else can ride along in
+  the command; a requirements line FreeHand can't check (a web address,
+  `-r`, a path) is refused.
+- **Asking**: installing, a command run with `internet: true`, and a
+  risky-looking command each make an approval, at every permission level
+  (`core/agent.py`, `workbench.ask_first`). An approved step runs exactly
+  as it was shown. Malware is refused before anyone is asked. A command
+  with the internet that installs packages itself is refused: packages go
+  through `workbench_install`.
+- **The gate** (`workbench/gate.py`, service `workbench-gate`): a small
+  web proxy on the workbench network and the ordinary one. FreeHand opens
+  it for one person, with a one-time password handed only to that run
+  (as `HTTPS_PROXY`), and shuts it when the run ends; the result says
+  which sites were used. Even open it connects only to addresses on the
+  internet (each name looked up once, every address checked, and that
+  exact address used), on ports 80 and 443. It runs as nobody, with no
+  Linux powers and a read-only disk.
+- **Risky commands**: wiping a top folder, a download piped into a shell,
+  hidden encoded commands, writing over a disk, a fork bomb, opening every
+  file to everyone, stopping everything, a hidden way in, a miner.
+- **Found in the trial, and fixed**: programs in the box could reach
+  FreeHand's own web address, because FreeHand shares the workbench
+  network to send it requests (they'd still have needed FreeHand's key).
+  FreeHand now turns away every request, websockets included, from the
+  workbench's and the gate's addresses (`KeepTheWorkbenchOut` in
+  `server.py`). The box has no Linux powers to fake its address.
+- **Tried in a throwaway setup**: without a yes the box reached nothing;
+  with one it reached example.com and PyPI only, and still not FreeHand,
+  the cloud metadata address or the gate's own controls. `six` installed
+  and imported. `requessts` (a real malware entry) was refused, before
+  asking and on the approved path. `curl` isn't in the workbench; Python
+  is used for web requests.
 
 ## Decisions
 

@@ -25,7 +25,8 @@ URL = os.environ.get("FREEHAND_WORKBENCH_URL", "http://workbench:8080")
 KEY_FILE = Path(os.environ.get("FREEHAND_WORKBENCH_KEY", "/run/workbench/token"))
 
 TOOLS = ("workbench_project", "workbench_read", "workbench_search", "workbench_write",
-         "workbench_edit", "workbench_run", "workbench_undo", "workbench_plan", "workbench_show")
+         "workbench_edit", "workbench_run", "workbench_undo", "workbench_plan", "workbench_show",
+         "workbench_install")
 
 NOT_INSTALLED = ("This FreeHand doesn't have the workbench yet. It comes with FreeHand's newest version: "
                  "update FreeHand, then try again.")
@@ -121,7 +122,6 @@ async def use(tool: str, args: dict) -> dict:
         "workbench_search": ("search", ("project", "text", "path")),
         "workbench_write": ("write", ("project", "path", "content")),
         "workbench_edit": ("edit", ("project", "path", "old", "new", "replace_all")),
-        "workbench_run": ("run", ("project", "command", "timeout_seconds")),
     }
     if tool == "workbench_project":
         if (a.get("action") or "list") == "create":
@@ -136,6 +136,12 @@ async def use(tool: str, args: dict) -> dict:
             result = await call("undo", {"project": a.get("project", ""), "to": a.get("snapshot", "")})
         else:
             result = await call("snapshots", {"project": a.get("project", "")})
+    elif tool == "workbench_run":
+        keys = ("project", "command", "timeout_seconds")
+        result = await run({k: a.get(k) for k in keys}, internet=bool(a.get("internet")))
+    elif tool == "workbench_install":
+        result = await install(a.get("project", ""), a.get("packages"), a.get("kind") or "python",
+                               bool(a.get("from_requirements")))
     elif tool == "workbench_show":
         result = await show(a.get("project", ""), a.get("path", "") or "", bool(a.get("download")))
     elif tool == "workbench_plan":
@@ -145,6 +151,223 @@ async def use(tool: str, args: dict) -> dict:
     else:
         return {"error": f"There's no workbench tool called {tool}."}
     return with_words(tool, a, result)
+
+
+# ── Packages and the internet (stage 4) ──────────────────────────────
+# The workbench has no internet. The gate (workbench/gate.py) is its only
+# way out, shut until FreeHand opens it for one run, after the person said
+# yes (core/agent.py asks, at every permission level). Packages are
+# checked against the public list of harmful packages (OSV) first: one
+# with a malware warning is refused, and so is one that couldn't be
+# checked. Risky-looking commands are asked about even though they can't
+# harm the computer: they usually mean the AI has gone wrong.
+
+GATE = os.environ.get("FREEHAND_WORKBENCH_GATE", "http://workbench-gate").rstrip("/")
+GATE_CONTROL_PORT, GATE_PROXY_PORT = 3129, 3128
+OSV_URL = "https://api.osv.dev/v1/querybatch"
+EDGE_TOOLS = ("workbench_run", "workbench_install")
+
+_PY_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[A-Za-z0-9,._-]+\])?"
+                      r"(?:(?:==|>=|<=|~=|!=|<|>)[A-Za-z0-9.*+!_-]+)?$")
+_NODE_NAME = re.compile(r"^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*(?:@[A-Za-z0-9.^~*<>=|_-]+)?$")
+INSTALLS_IN_COMMAND = re.compile(
+    r"\b(?:pip3?|python3?\s+-m\s+pip|uv\s+pip|poetry|pipx)\s+(?:install|add)\b"
+    r"|\b(?:npm|pnpm|yarn|bun)\s+(?:install|i|add|ci)\b|\bnpx\b")
+
+# Risky commands (the idea from Hermes's approval.py, written FreeHand's way).
+RISKY = [
+    (r"\brm\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*[rR][A-Za-z]*\s+(?:-[A-Za-z]*\s+)*(?:/|~|\$HOME|/\*|\.\.)(?:\s|/?$|/\*)",
+     "it deletes everything in a top folder"),
+    (r"\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b",
+     "it downloads a program and runs it straight away, unseen"),
+    (r"base64\s+(?:-d|--decode)\b[^|]*\|\s*(?:ba)?sh\b", "it runs hidden (encoded) commands"),
+    (r"\bmkfs(?:\.\w+)?\b|\bdd\b[^\n]*\bof=/dev/|>\s*/dev/(?:sd|nvme|hd|vd)", "it writes over a disk"),
+    (r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:", "it's a fork bomb, which jams the computer"),
+    (r"\bchmod\s+(?:-R\s+)?0?777\s+/(?:\s|$)", "it opens up every file to everyone"),
+    (r"\bkill\s+-9\s+-1\b|\b(?:shutdown|reboot|poweroff|halt)\b", "it stops everything that's running"),
+    (r"/dev/tcp/|\b(?:nc|ncat|netcat)\b[^\n]*\s-[ec]\s", "it opens a hidden way in from outside"),
+    (r"\b(?:xmrig|minerd|cpuminer|ethminer)\b", "it's a cryptocurrency miner"),
+]
+
+
+def risky(command: str) -> Optional[str]:
+    """Why a command looks risky, in plain words, or None."""
+    for pattern, why in RISKY:
+        if re.search(pattern, command or ""):
+            return why
+    return None
+
+
+def _package_name(spec: str, kind: str) -> str:
+    """The name OSV knows a package by: no version, no extras."""
+    if kind == "node":
+        at = spec.rfind("@")
+        return spec[:at] if at > 0 else spec
+    name = re.split(r"[\[=<>~!]", spec, 1)[0]
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+async def _osv(queries: list) -> dict:
+    """Ask the public list of harmful packages. Tests replace this."""
+    import aiohttp
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+        async with session.post(OSV_URL, json={"queries": queries}) as r:
+            r.raise_for_status()
+            return await r.json(content_type=None)
+
+
+async def malware_check(names: list, kind: str) -> Optional[str]:
+    """None when no package has a malware warning; otherwise why not."""
+    ecosystem = "npm" if kind == "node" else "PyPI"
+    try:
+        found = await _osv([{"package": {"name": n, "ecosystem": ecosystem}} for n in names])
+        results = found["results"]
+    except Exception:
+        return ("I couldn't check those packages against the list of harmful packages just now, so I "
+                "didn't install them. Try again in a little while.")
+    bad = [n for n, r in zip(names, results)
+           if any(str(v.get("id", "")).startswith("MAL-") for v in (r or {}).get("vulns") or [])]
+    if bad:
+        return (f"I didn't install {', '.join(bad)}: the public list of harmful packages (OSV) says "
+                f"{'it is' if len(bad) == 1 else 'they are'} malware. Check the name is spelled right; "
+                "harmful packages often copy a well-known name with a small change.")
+    return None
+
+
+async def _requirements(project: str) -> tuple[list, Optional[str]]:
+    """The packages a project's requirements.txt names."""
+    got = await call("read", {"project": project, "path": "requirements.txt", "lines": 400})
+    if got.get("error"):
+        return [], f"{project} has no requirements.txt to install from."
+    specs = []
+    for line in str(got.get("text") or "").splitlines():
+        line = re.sub(r"^\s*\d+\|\s?", "", line)
+        line = line.split("#", 1)[0].strip().split(";", 1)[0].strip().replace(" ", "")
+        if not line:
+            continue
+        if line.startswith("-") or "://" in line or line.startswith((".", "/")):
+            return [], (f"requirements.txt in {project} has a line FreeHand can't check ({line[:60]}). "
+                        "Name the packages instead.")
+        specs.append(line)
+    return specs, None
+
+
+async def _packages(project: str, packages, kind: str, from_requirements: bool) -> tuple[list, Optional[str]]:
+    if kind not in ("python", "node"):
+        return [], "Say python or node for the kind of package."
+    if from_requirements and kind == "python":
+        specs, problem = await _requirements(project)
+        if problem:
+            return [], problem
+    else:
+        specs = [str(p).strip() for p in (packages if isinstance(packages, list) else [packages] if packages else [])]
+    specs = [p for p in specs if p]
+    if not specs:
+        return [], "Say which packages to install."
+    if len(specs) > 50:
+        return [], "That's a lot of packages at once. Install up to 50 at a time."
+    pattern = _NODE_NAME if kind == "node" else _PY_NAME
+    odd = [p for p in specs if not pattern.match(p)]
+    if odd:
+        return [], f"That doesn't look like a package name: {odd[0][:60]}."
+    return specs, None
+
+
+async def ask_first(tool: str, args: dict) -> Optional[dict]:
+    """For core/agent.py: None when the step can just happen; {"refuse":
+    words} when it mustn't; {"ask": words} when the person says yes first."""
+    if tool not in EDGE_TOOLS or _refusal():
+        return None   # switched off or a child: the tool itself says so
+    a = dict(args or {})
+    project = str(a.get("project") or "")
+    if tool == "workbench_install":
+        kind = str(a.get("kind") or "python")
+        specs, problem = await _packages(project, a.get("packages"), kind, bool(a.get("from_requirements")))
+        if problem:
+            return {"refuse": problem}
+        bad = await malware_check([_package_name(p, kind) for p in specs], kind)
+        if bad:
+            return {"refuse": bad}
+        what = "Python" if kind == "python" else "Node.js"
+        return {"ask": (f"Install {what} packages into the workbench project {project}: {', '.join(specs)}.\n"
+                        "Each was checked against the public list of harmful packages (OSV): none is on it.\n"
+                        "The workbench uses the internet only for this, and it's switched off again afterwards.")}
+    command = str(a.get("command") or "")
+    why = risky(command)
+    if a.get("internet") and INSTALLS_IN_COMMAND.search(command):
+        return {"refuse": "Packages are installed with workbench_install, so they're checked for malware first."}
+    parts = []
+    if a.get("internet"):
+        parts.append(f"Let the workbench use the internet for one command in {project}:\n{command[:600]}\n"
+                     "It's switched off again when the command ends.")
+    if why:
+        parts.append(f"{'This' if parts else 'A'} command in the workbench project {project} looks risky: {why}."
+                     + ("" if parts else f"\n{command[:600]}")
+                     + "\nIt can't harm your computer, as the workbench is sealed off, but it usually means "
+                     "the AI has gone wrong.")
+    return {"ask": "\n\n".join(parts)} if parts else None
+
+
+async def _gate(path: str, body: dict) -> dict:
+    """Open or shut the gate. Tests replace this."""
+    import aiohttp
+    key = _key()
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+            async with session.post(f"{GATE}:{GATE_CONTROL_PORT}{path}", json=body,
+                                    headers={"Authorization": f"Bearer {key}"}) as r:
+                if r.status != 200:
+                    return {"error": "The workbench's internet gate didn't accept FreeHand's key."}
+                return await r.json(content_type=None)
+    except Exception:
+        return {"error": ("The workbench's internet gate isn't running, so it can't use the internet. "
+                          "It comes with FreeHand's newest version.")}
+
+
+async def run(args: dict, internet: bool = False) -> dict:
+    """A command in the box; with the internet only when internet is True
+    (core/agent.py has asked the person by then)."""
+    from core import people
+    if not internet:
+        return await call("run", args)
+    person = people.current()
+    minutes = min(int(args.get("timeout_seconds") or 60), 300) / 60 + 2
+    opened = await _gate("/open", {"person": person, "minutes": minutes})
+    if opened.get("error"):
+        return opened
+    host = GATE.split("://", 1)[-1]
+    proxy = f"http://{opened['user']}:{opened['password']}@{host}:{GATE_PROXY_PORT}"
+    try:
+        result = await call("run", {**args, "proxy": proxy})
+    finally:
+        closed = await _gate("/close", {"person": person})
+    if isinstance(result, dict) and not result.get("error"):
+        result["internet_used"] = sorted((closed.get("sites") or {}).keys())
+    return result
+
+
+async def install(project: str, packages, kind: str = "python", from_requirements: bool = False) -> dict:
+    """Install packages into a project, after the malware check (again,
+    here, so it holds however this is reached)."""
+    specs, problem = await _packages(project, packages, kind, from_requirements)
+    if problem:
+        return {"error": problem}
+    bad = await malware_check([_package_name(p, kind) for p in specs], kind)
+    if bad:
+        return {"error": bad}
+    import shlex
+    names = " ".join(shlex.quote(p) for p in specs)
+    if kind == "python":
+        command = ("{ [ -x .venv/bin/pip ] || python3 -m venv .venv; } && "
+                   f".venv/bin/pip install --disable-pip-version-check --no-input -q -- {names}")
+    else:
+        command = ("command -v npm >/dev/null || { echo 'Node.js is not in the workbench yet.'; exit 3; } && "
+                   f"npm install --no-fund --no-audit --no-progress -- {names}")
+    result = await run({"project": project, "command": command, "timeout_seconds": 300}, internet=True)
+    if isinstance(result, dict):
+        result["packages"] = specs
+        result["kind"] = kind
+    return result
 
 
 # ── Showing results (stage 3): signed links to a page or a download ──
@@ -302,6 +525,13 @@ def said(tool: str, args: dict, r: dict) -> str:
         error = first_error(r.get("output", ""))
         return (f"Ran {r.get('command')}: it didn't work" + (f". The error was: {error}" if error else "")
                 + f".{files}")
+    if tool == "workbench_install":
+        names = ", ".join(r.get("packages") or [])
+        if r.get("worked"):
+            return f"Installed {names} into {project}." + (
+                " Run Python programs with .venv/bin/python." if r.get("kind") == "python" else "")
+        error = first_error(r.get("output", ""))
+        return f"Couldn't install {names}" + (f". The error was: {error}" if error else "") + "."
     if tool == "workbench_undo":
         if "went_back_to" in r:
             label = str(r["went_back_to"])
@@ -326,6 +556,8 @@ def said(tool: str, args: dict, r: dict) -> str:
 
 def with_words(tool: str, args: dict, result: dict) -> dict:
     words = said(tool, args, result)
+    if words and isinstance(result, dict) and result.get("internet_used") and tool == "workbench_run":
+        words += " It used the internet: " + ", ".join(result["internet_used"][:5]) + "."
     if words and isinstance(result, dict):
         result = {"said": words, **result}
     return result
@@ -344,8 +576,8 @@ async def status() -> dict:
 SCHEMAS = {
     "workbench_project": {
         "description": ("The workbench: a sealed box where you write and run programs for the person (web pages, "
-                        "scripts, apps). It has Linux, Python 3 and git, but no internet yet, and nothing of theirs "
-                        "except their projects. List their projects, or start a new one."),
+                        "scripts, apps). It has Linux, Python 3 and git, and nothing of theirs except their projects. "
+                        "It has no internet unless the person says yes (workbench_install for packages). List their projects, or start a new one."),
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["list", "create"]},
             "name": {"type": "string", "description": "The new project's name"}},
@@ -384,11 +616,26 @@ SCHEMAS = {
         "description": ("Run a command (bash) in a workbench project's folder: a program, the tests, a build. "
                         "Says whether it worked, the output (long output keeps its start and end) and which files "
                         "changed. Tell the person in plain words what happened (the 'said' line), not the raw "
-                        "output."),
+                        "output. The workbench has no internet unless internet is true, which asks the person "
+                        "first. Install packages with workbench_install instead."),
         "parameters": {"type": "object", "properties": {
             "project": {"type": "string"}, "command": {"type": "string"},
-            "timeout_seconds": {"type": "integer", "description": "Up to 300; 60 if not given"}},
+            "timeout_seconds": {"type": "integer", "description": "Up to 300; 60 if not given"},
+            "internet": {"type": "boolean", "description": "Only if the command needs the internet; asks first"}},
             "required": ["project", "command"]},
+    },
+    "workbench_install": {
+        "description": ("Install packages into a workbench project: Python (into the project's .venv; run "
+                        "programs with .venv/bin/python) or Node.js. Each package is checked against the public "
+                        "list of harmful packages first, and the person is asked before the workbench uses the "
+                        "internet. Use exact, well-known package names."),
+        "parameters": {"type": "object", "properties": {
+            "project": {"type": "string"},
+            "packages": {"type": "array", "items": {"type": "string"},
+                         "description": "Names, optionally with a version, e.g. flask or requests==2.32.3"},
+            "kind": {"type": "string", "enum": ["python", "node"], "description": "python if not given"},
+            "from_requirements": {"type": "boolean", "description": "Install what the project's requirements.txt lists"}},
+            "required": ["project"]},
     },
     "workbench_undo": {
         "description": ("Undo in a workbench project. 'list' shows the snapshots (kept before every change). "

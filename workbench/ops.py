@@ -632,7 +632,10 @@ def _stop_leftovers() -> None:
         time.sleep(0.1)
 
 
-def run(home: Path, name: str, command: str, timeout_seconds: int = 60, room_bytes: int = 0) -> dict:
+def run(home: Path, name: str, command: str, timeout_seconds: int = 60, room_bytes: int = 0,
+        proxy: str = "") -> dict:
+    """proxy: the internet gate's address with a one-time password, only
+    when the person said yes to the internet for this run (stage 4)."""
     project = _project(home, name)
     command = (command or "").strip()
     if not command:
@@ -648,6 +651,10 @@ def run(home: Path, name: str, command: str, timeout_seconds: int = 60, room_byt
            "NO_COLOR": "1", "PYTHONUNBUFFERED": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
     if os.name == "nt":
         env = {**os.environ, "HOME": str(home), "NO_COLOR": "1"}
+    if proxy:
+        for name_ in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+            env[name_] = proxy
+        env["PIP_NO_CACHE_DIR"] = "1"   # the person's disk is for their projects
     started = time.monotonic()
     timed_out = False
     with open(out_path, "wb") as out:
@@ -705,7 +712,7 @@ OPS = {
     "edit": lambda home, a: edit(home, a.get("project", ""), a.get("path", ""), a.get("old", ""),
                                  a.get("new", ""), bool(a.get("replace_all"))),
     "run": lambda home, a: run(home, a.get("project", ""), a.get("command", ""),
-                               a.get("timeout_seconds") or 60, a.get("room_bytes") or 0),
+                               a.get("timeout_seconds") or 60, a.get("room_bytes") or 0, a.get("proxy") or ""),
     "snapshots": lambda home, a: snapshots(home, a.get("project", "")),
     "undo": lambda home, a: undo(home, a.get("project", ""), a.get("to", "") or ""),
     "changes": lambda home, a: changes(home, a.get("project", ""), a.get("snapshot", "") or ""),
