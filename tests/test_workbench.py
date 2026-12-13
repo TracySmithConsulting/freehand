@@ -379,7 +379,7 @@ def test_the_plan(home):
     ("workbench_undo", {"project": "b"}, {"went_back_to": "Before writing a.html"},
      "Put b back as it was: before writing a.html."),
     ("workbench_plan", {}, {"plan": [{"step": "A", "status": "done"}, {"step": "B", "status": "doing"}], "done": 1},
-     "The plan: 1 of 2 done. Now: B."),
+     "The plan: 1 of 2 features done. Now: B."),
     ("workbench_read", {}, {"error": "There's no x in b."}, "It didn't work: There's no x in b."),
 ])
 def test_results_in_plain_words(tool, args, result, words):
@@ -1046,9 +1046,10 @@ def test_copying_in_opens_the_gate_for_github_only(github, sent, monkeypatch):
     monkeypatch.setattr(workbench, "_gate", fake_gate)
     run_tool("workbench_github_copy", {"repo": "https://github.com/tracy/shop.git"})
     assert gated[0][1]["hosts"] == ["github.com"] and [p for p, _ in gated] == ["/open", "/close"]
-    assert sent[-1]["op"] == "clone"
-    assert sent[-1]["args"]["url"] == "https://github.com/tracy/shop" and sent[-1]["args"]["project"] == "shop"
-    assert sent[-1]["args"]["key"] == ""  # no key saved: public projects only
+    clone = next(c for c in sent if c["op"] == "clone")
+    assert sent[-1]["op"] == "map"  # then a map of what came in, to look at before changing it
+    assert clone["args"]["url"] == "https://github.com/tracy/shop" and clone["args"]["project"] == "shop"
+    assert clone["args"]["key"] == ""  # no key saved: public projects only
 
 
 def test_saving_asks_first_saying_what_goes_where(github, monkeypatch):
@@ -1079,6 +1080,9 @@ def test_saving_pushes_with_the_key_then_opens_a_pull_request(github, monkeypatc
     posted, gated = [], []
 
     async def fake_post(body):
+        if body["op"] == "plan":
+            return {"plan": [{"step": "Late hours", "status": "done", "issue": 4},
+                             {"step": "Map", "status": "to do", "issue": 5}]}
         posted.append(body)
         return {"project": "shop", "repo": "tracy/shop", "branch": body["args"]["branch"], "commit": "abc",
                 "files": ["index.html"], "files_count": 1}
@@ -1096,6 +1100,7 @@ def test_saving_pushes_with_the_key_then_opens_a_pull_request(github, monkeypatc
     pr = calls[-1]
     assert pr[:2] == ("POST", "/repos/tracy/shop/pulls")
     assert pr[3]["head"] == "freehand/say-we-open-late" and pr[3]["base"] == "main"
+    assert "Closes #4" in pr[3]["body"] and "#5" not in pr[3]["body"]  # done features' issues close on merge
     answers["POST /repos/tracy/shop/pulls"] = (403, {})
     assert "couldn't be opened" in run_tool("workbench_github_save",
                                             {"project": "shop", "message": "x"})["pull_request_note"]
@@ -1155,3 +1160,180 @@ def test_the_page_saves_the_key_but_never_gets_it_back(github):
 def test_a_person_leaving_takes_their_github_key_with_them():
     text = (ROOT / "core" / "leaving.py").read_text(encoding="utf-8")
     assert "forget_github_key(person_id)" in text
+
+
+# ── Stage 6: working well, whatever the model ────────────────────────
+
+@pytest.fixture
+def fresh(monkeypatch):
+    """Empty read, change and proof records for each test."""
+    for name in ("_seen", "_changed", "_proof", "_told_model"):
+        monkeypatch.setattr(workbench, name, {})
+    monkeypatch.setattr(workbench, "_changes", [0])
+
+
+@pytest.fixture
+def box(home, settings, fresh, monkeypatch):
+    """The FreeHand tools talking to a real box folder (ops), as 'owner'."""
+    workbench.save(on=True)
+
+    async def fake_post(body):
+        return ops.do(home, body["op"], body["args"])
+    monkeypatch.setattr(workbench, "_post", fake_post)
+    return home
+
+
+def test_a_plan_has_a_goal_and_features_with_checks(home):
+    out = do(home, "plan", project="bakery", goal={"what": "Show opening hours", "who": "Customers",
+                                                    "check": "The hours show on the page"},
+             steps=[{"step": "Hours on the page", "status": "doing", "check": "Open the page"}])
+    assert out["goal"]["who"] == "Customers" and out["plan"][0]["check"] == "Open the page"
+    sneaky = do(home, "plan", project="bakery",
+                steps=[{"step": "Hours on the page", "status": "done", "proof": "trust me"}])
+    assert "proof" not in sneaky["plan"][0]  # only FreeHand writes the proof
+    assert sneaky["plan"][0]["check"] == "Open the page" and sneaky["goal"]["what"] == "Show opening hours"
+    kept = do(home, "plan", project="bakery", proofs={"Hours on the page": "python3 check.py"}, issues={"Hours on the page": 3})
+    assert kept["plan"][0]["proof"] == "python3 check.py" and kept["plan"][0]["issue"] == 3
+    reopened = do(home, "plan", project="bakery", steps=[{"step": "Hours on the page", "status": "doing"}])
+    assert "proof" not in reopened["plan"][0] and reopened["plan"][0]["issue"] == 3
+
+
+def test_an_old_plan_still_reads(home):
+    (home / ".plans").mkdir(exist_ok=True)
+    (home / ".plans" / "bakery.json").write_text(json.dumps([{"step": "A", "status": "done"}]), encoding="utf-8")
+    assert do(home, "plan", project="bakery")["plan"] == [{"step": "A", "status": "done"}]
+
+
+def test_the_map_says_whats_there(home):
+    for path, text in (("README.md", "# Bakery\nBread for all.\n"), ("app.py", "print(1)\n"),
+                       ("tests/test_app.py", "def test_x(): pass\n"), ("static/site.css", "a{}\n")):
+        do(home, "write", project="bakery", path=path, content=text)
+    found = do(home, "map", project="bakery")
+    assert found["files_count"] == 4 and found["tests_count"] == 1
+    assert "README.md" in found["notable"] and "app.py" in found["notable"]
+    assert found["readme_start"].startswith("# Bakery") and found["kinds"][".py"] == 2
+
+
+def test_writing_over_an_unread_file_is_refused(home):
+    do(home, "write", project="bakery", path="index.html", content="<h1>Hi</h1>\n")
+    out = do(home, "write", project="bakery", path="index.html", content="new", only_new=True)
+    assert "Read it first" in out["error"]
+    assert do(home, "write", project="bakery", path="other.html", content="x", only_new=True)["new"]
+
+
+def test_files_are_read_before_they_are_changed(box):
+    do(box, "write", project="bakery", path="index.html", content="<h1>Hi</h1>\n")  # made outside this job
+    edit = {"project": "bakery", "path": "index.html", "old": "Hi", "new": "Hello"}
+    assert "Read index.html first" in run_tool("workbench_edit", edit)["error"]
+    assert "Read it first" in run_tool("workbench_write", {"project": "bakery", "path": "./index.html",
+                                                           "content": "x"})["error"]
+    run_tool("workbench_read", {"project": "bakery", "path": "index.html"})
+    assert run_tool("workbench_edit", edit).get("replaced") == 1
+    run_tool("workbench_write", {"project": "bakery", "path": "new.html", "content": "a"})
+    assert run_tool("workbench_write", {"project": "bakery", "path": "new.html", "content": "b"}).get("path")  # its own
+
+
+def test_a_feature_is_done_only_after_a_working_run(box):
+    run_tool("workbench_write", {"project": "bakery", "path": "check.py", "content": "print('ok')\n"})
+    steps = [{"step": "Say ok", "status": "done", "check": "check.py prints ok"}]
+    refused = run_tool("workbench_plan", {"project": "bakery", "steps": steps})
+    assert "run something that shows it works" in refused["error"] and "check.py prints ok" in refused["error"]
+    failed = run_tool("workbench_run", {"project": "bakery", "command": "python3 -c 'import sys; sys.exit(1)'"})
+    assert not failed["worked"]
+    assert "error" in run_tool("workbench_plan", {"project": "bakery", "steps": steps})
+    assert run_tool("workbench_run", {"project": "bakery", "command": "python3 check.py"})["worked"]
+    done = run_tool("workbench_plan", {"project": "bakery", "steps": steps})
+    assert done["plan"][0]["proof"] == "python3 check.py"
+    # A later change means the next feature needs its own run.
+    run_tool("workbench_read", {"project": "bakery", "path": "check.py"})
+    run_tool("workbench_edit", {"project": "bakery", "path": "check.py", "old": "ok", "new": "fine"})
+    more = steps + [{"step": "Say fine", "status": "done"}]
+    assert "error" in run_tool("workbench_plan", {"project": "bakery", "steps": more})
+
+
+def test_changes_without_proof_are_noticed(box):
+    mark = workbench.change_mark()
+    run_tool("workbench_write", {"project": "bakery", "path": "a.py", "content": "print(1)\n"})
+    assert workbench.unproven_since("owner", mark) == ["bakery"]
+    assert workbench.unproven_since("sam", mark) == []
+    run_tool("workbench_run", {"project": "bakery", "command": "python3 a.py"})
+    assert workbench.unproven_since("owner", mark) == []
+
+
+def test_the_way_of_working_and_a_word_about_smaller_models(fresh):
+    strong = workbench.way_of_working("owner", "claude-opus-5-5")
+    assert "Prove it" in strong and "Look before changing" in strong and "smaller AI model" not in strong
+    for small in ("gpt-4o-mini", "claude-haiku-5-5", "llama3:8b", "gemini-flash-lite", "qwen2.5:7b"):
+        assert workbench.weaker_model(small), small
+    for big in ("gpt-5", "claude-sonnet-5-5", "llama3:70b", "qwen2.5:72b"):
+        assert not workbench.weaker_model(big), big
+    assert "gpt-4o-mini" in workbench.way_of_working("owner", "gpt-4o-mini")
+    assert "smaller AI model" not in workbench.way_of_working("owner", "gpt-4o-mini")  # once a day
+
+
+def test_the_ai_is_sent_back_once_to_prove_its_change(llm, monkeypatch):
+    replies, ran = llm
+    seen_prompts = []
+
+    async def fake_run_tool(name, args):
+        ran.append(name)
+        result = await workbench.use(name, args)
+        return {"content": json.dumps(result)}
+    monkeypatch.setattr(agent, "_run_tool", fake_run_tool)
+
+    async def fake_post(body):
+        if body["op"] == "write":
+            return {"project": "bakery", "path": "a.py", "new": True, "lines": 1}
+        return {"ok": True}
+    monkeypatch.setattr(workbench, "_post", fake_post)
+    real_llm = agent.call_llm
+
+    async def watching_llm(messages, tools=None, config=None):
+        seen_prompts.append([m["content"] for m in messages])
+        return await real_llm(messages, tools, config)
+    monkeypatch.setattr(agent, "call_llm", watching_llm)
+    replies.append(_call("workbench_write", {"project": "bakery", "path": "a.py", "content": "print(1)"}))
+    replies.append({"content": "All done, it works!"})
+    replies.append({"content": "I couldn't run it, so it isn't checked yet."})
+    out = asyncio.run(agent.run_agent("make a script that prints 1"))
+    assert "Look before changing" in seen_prompts[0][0]
+    assert any("nothing has run and worked since" in m for m in seen_prompts[-1])
+    assert out["text"] == "I couldn't run it, so it isn't checked yet."
+    assert sum("nothing has run and worked" in m for m in seen_prompts[-1]) == 1  # only once
+
+
+def test_features_go_to_github_as_issues_after_asking(github, monkeypatch, fresh):
+    calls, answers = github
+    asyncio.run(workbench.save_github_key("owner", "github_pat_SECRET"))
+    answers["POST /repos/tracy/shop/issues"] = (201, {"number": 9})
+    plans = {"plan": [], "goal": {"what": "A shop"}}
+
+    async def fake_post(body):
+        op, args = body["op"], body["args"]
+        if op == "git_status":
+            return {"repo": "tracy/shop", "changed": [], "branch": "main"}
+        if op == "plan":
+            if args.get("steps") is not None:
+                plans["plan"] = [{"step": s["step"], "status": s["status"], **({"check": s["check"]} if s.get("check") else {})}
+                                 for s in args["steps"]]
+            for step in plans["plan"]:
+                if step["step"] in (args.get("issues") or {}):
+                    step["issue"] = args["issues"][step["step"]]
+            return {"project": "shop", **plans}
+        return {}
+    monkeypatch.setattr(workbench, "_post", fake_post)
+    steps = [{"step": "Opening hours", "status": "to do", "check": "They show"}, {"step": "Map", "status": "to do"}]
+    wanted = asyncio.run(workbench.ask_first("workbench_plan", {"project": "shop", "steps": steps, "to_github": True}))
+    assert "Open 2 issues on GitHub, in tracy/shop" in wanted["ask"] and "- Map" in wanted["ask"]
+    assert asyncio.run(workbench.ask_first("workbench_plan", {"project": "shop", "steps": steps})) is None
+    out = run_tool("workbench_plan", {"project": "shop", "steps": steps, "to_github": True})
+    assert out["issues_opened"] == 2 and all(s["issue"] == 9 for s in out["plan"])
+    made = [c for c in calls if c[1] == "/repos/tracy/shop/issues"]
+    assert "How we'll know it works: They show" in made[0][3]["body"] and "Part of: A shop" in made[0][3]["body"]
+    again = asyncio.run(workbench.ask_first("workbench_plan", {"project": "shop", "to_github": True}))
+    assert "already" in again["refuse"]
+
+
+def test_workbench_jobs_get_room_to_check_their_work():
+    text = (ROOT / "core" / "agent.py").read_text(encoding="utf-8")
+    assert 'tool_name.startswith("workbench_")' in text and "max_turns = max(max_turns, 25)" in text

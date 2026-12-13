@@ -48,6 +48,16 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **The workbench works the same good way, whatever the AI model**
+  (stage 6 of `docs/design/coding.md`). Before a bigger job it asks what
+  it should do, who it's for and how you'll know it works. It breaks the
+  job into features, each with its check, and can put them on GitHub as
+  issues (after asking). It must read a file before changing it, and a
+  feature counts as done only after something ran and worked, which is
+  shown on the Workbench page as its proof. If it's about to answer with
+  its changes unchecked, it's sent back once to check. Workbench jobs can
+  now take up to 25 steps (they stopped after 5). With a smaller model,
+  it says once that a stronger one codes better.
 - **GitHub in the workbench, for people who code** (stage 5 of
   `docs/design/coding.md`). FreeHand can copy a project in from GitHub,
   and save changes back as one save on a new branch with a pull request.
