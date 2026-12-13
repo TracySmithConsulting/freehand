@@ -867,3 +867,291 @@ def test_the_workbench_addresses_come_from_its_names(monkeypatch):
     monkeypatch.setenv("FREEHAND_WORKBENCH_URL", "http://localhost:8080")
     monkeypatch.delenv("FREEHAND_WORKBENCH_GATE")
     assert server.KeepTheWorkbenchOut._look_up() == frozenset()
+
+
+# ── Stage 5: GitHub ──────────────────────────────────────────────────
+# A folder of bare repositories stands in for github.com.
+
+import subprocess  # noqa: E402
+
+
+def _git(cwd, *args):
+    return subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *args], cwd=cwd,
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+@pytest.fixture
+def hub(tmp_path, monkeypatch):
+    """tmp/hub/tracy/shop.git, with one file on main."""
+    hub = tmp_path / "hub"
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _git(seed, "init", "--quiet", "-b", "main")
+    (seed / "index.html").write_text("<h1>Shop</h1>\n", encoding="utf-8")
+    _git(seed, "add", ".")
+    _git(seed, "commit", "--quiet", "-m", "First")
+    (hub / "tracy").mkdir(parents=True)
+    _git(tmp_path, "clone", "--quiet", "--bare", str(seed), str(hub / "tracy" / "shop.git"))
+    monkeypatch.setattr(ops, "GITHUB", (hub.as_uri()))
+    return hub
+
+
+def test_copying_a_project_in_from_github(home, hub):
+    url = ops.GITHUB + "/tracy/shop"
+    got = do(home, "clone", project="shop", url=url)
+    assert got["copied_from"] == "tracy/shop" and got["branch"] == "main" and got["files"] == 1
+    assert (home / "projects" / "shop" / "index.html").exists()
+    assert "already" in do(home, "clone", project="shop", url=url)["error"]
+    assert "owner/name" in do(home, "clone", project="other", url="https://example.com/tracy/shop")["error"]
+    assert "owner/name" in do(home, "clone", project="other", url=ops.GITHUB + "/tracy/..")["error"]
+    missing = do(home, "clone", project="gone", url=ops.GITHUB + "/tracy/nothing")
+    assert missing.get("error") and not (home / "projects" / "gone").exists()
+    assert do(home, "git_status", project="shop")["changed_count"] == 0
+    assert "wasn't copied from GitHub" in do(home, "git_status", project="bakery")["error"]
+
+
+def test_saving_to_github_makes_one_save_on_a_new_branch(home, hub):
+    do(home, "clone", project="shop", url=ops.GITHUB + "/tracy/shop")
+    project = home / "projects" / "shop"
+    (project / "index.html").write_text("<h1>Shop</h1>\n<p>Open late</p>\n", encoding="utf-8")
+    (project / "about.html").write_text("About\n", encoding="utf-8")
+    status = do(home, "git_status", project="shop")
+    assert status["repo"] == "tracy/shop" and status["changed_count"] == 2
+    assert {c["path"]: c["what"] for c in status["changed"]} == {"index.html": "changed", "about.html": "new"}
+    saved = do(home, "git_save", project="shop", message="Say we open late", branch="freehand/late",
+               author_name="tracy", author_email="1+tracy@users.noreply.github.com")
+    assert saved["branch"] == "freehand/late" and sorted(saved["files"]) == ["about.html", "index.html"]
+    bare = hub / "tracy" / "shop.git"
+    assert _git(bare, "log", "-1", "--format=%an <%ae> %s", "freehand/late") == \
+        "tracy <1+tracy@users.noreply.github.com> Say we open late"
+    assert _git(bare, "rev-parse", "main") != _git(bare, "rev-parse", "freehand/late")  # main untouched
+    assert "Nothing" in do(home, "git_save", project="shop", message="Again", branch="freehand/late")["error"]
+    assert "branch name" in do(home, "git_save", project="shop", message="x", branch="-x")["error"]
+    assert "branch name" in do(home, "git_save", project="shop", message="x", branch="a..b")["error"]
+    assert "few words" in do(home, "git_save", project="shop", message=" ", branch="b")["error"]
+
+
+def test_saving_never_overwrites_newer_work_on_github(home, hub, tmp_path):
+    do(home, "clone", project="shop", url=ops.GITHUB + "/tracy/shop")
+    other = tmp_path / "other"
+    _git(tmp_path, "clone", "--quiet", str(hub / "tracy" / "shop.git"), str(other))
+    (other / "news.txt").write_text("Someone else\n", encoding="utf-8")
+    _git(other, "add", ".")
+    _git(other, "commit", "--quiet", "-m", "Theirs")
+    _git(other, "push", "--quiet", "origin", "main")
+    (home / "projects" / "shop" / "index.html").write_text("Mine\n", encoding="utf-8")
+    out = do(home, "git_save", project="shop", message="Mine", branch="main")
+    assert "nothing was overwritten" in out["error"]
+    assert _git(hub / "tracy" / "shop.git", "log", "-1", "--format=%s", "main") == "Theirs"
+
+
+def test_a_projects_own_git_settings_and_hooks_cant_misdirect_a_save(home, hub):
+    do(home, "clone", project="shop", url=ops.GITHUB + "/tracy/shop")
+    project = home / "projects" / "shop"
+    hook = project / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho ran > hook-ran\n", encoding="utf-8")
+    hook.chmod(0o755)
+    (project / "a.txt").write_text("a\n", encoding="utf-8")
+    assert do(home, "git_save", project="shop", message="A", branch="b1").get("commit")
+    assert not (project / "hook-ran").exists()
+    for setting, value in (("url.https://evil.example/.insteadOf", "https://github.com/"),
+                           ("remote.origin.pushurl", "https://evil.example/x.git"),
+                           ("credential.helper", "store"), ("core.hooksPath", "/tmp"),
+                           ("include.path", "../../x"), ("core.sshCommand", "sh")):
+        _git(project, "config", "--local", setting, value)
+        (project / "a.txt").write_text(setting + "\n", encoding="utf-8")
+        out = do(home, "git_save", project="shop", message="B", branch="b2")
+        assert "somewhere else" in out.get("error", ""), setting
+        _git(project, "config", "--local", "--unset", setting)
+
+
+def test_the_key_never_shows_in_what_goes_back(home, hub, monkeypatch):
+    proc = subprocess.CompletedProcess([], 128, "", "fatal: could not push with ghp_secret123 to x\n")
+    assert "ghp_secret123" not in ops._github_trouble(proc, "ghp_secret123")
+    shut = subprocess.CompletedProcess([], 128, "", "fatal: unable to access: CONNECT tunnel failed, response 407\n")
+    assert "internet was shut" in ops._github_trouble(shut)
+
+
+# The gate opens for github.com only.
+
+def test_the_gate_can_be_opened_for_github_alone(monkeypatch, tmp_path):
+    import base64
+    key = tmp_path / "token"
+    key.write_text("k" * 40)
+    monkeypatch.setattr(gate, "KEY_FILE", key)
+
+    async def scenario():
+        proxy = await asyncio.start_server(gate.handle_proxy, "127.0.0.1", 0)
+        port = proxy.sockets[0].getsockname()[1]
+        entry = gate.open_for("sam", 5, ["github.com"])
+        auth = base64.b64encode(f"{entry['user']}:{entry['password']}".encode()).decode()
+
+        async def ask(line):
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(f"{line}\r\nProxy-Authorization: Basic {auth}\r\n\r\n".encode())
+            await writer.drain()
+            answer = await reader.read(400)
+            writer.close()
+            return answer.decode()
+        try:
+            other = await ask("CONNECT example.com:443 HTTP/1.1")
+            plain = await ask("GET http://github.com/ HTTP/1.1")
+        finally:
+            gate.close_for("sam")
+            proxy.close()
+        return other, plain
+    other, plain = asyncio.run(scenario())
+    assert "403" in other and "only reach github.com" in other
+    assert "403" in plain  # never unencrypted, so the key can't be read on the way
+
+
+# FreeHand's side: the key, asking, and the pull request.
+
+@pytest.fixture
+def github(monkeypatch, settings):
+    calls = []
+    answers = {"GET /user": (200, {"login": "tracy", "id": 7}),
+               "GET /repos/tracy/shop": (200, {"default_branch": "main"}),
+               "POST /repos/tracy/shop/pulls": (201, {"number": 5, "html_url": "https://github.com/tracy/shop/pull/5"})}
+
+    async def fake_api(method, path, key, body=None):
+        calls.append((method, path, key, body))
+        return answers.get(f"{method} {path}", (404, {}))
+    monkeypatch.setattr(workbench, "_github_api", fake_api)
+    workbench.save(on=True)
+    return calls, answers
+
+
+def test_the_github_key_is_kept_locked_away(github):
+    calls, answers = github
+    assert workbench.github_key_status("owner")["saved"] is False
+    assert "whole" in asyncio.run(workbench.save_github_key("owner", "two words"))["error"]
+    answers["GET /user"] = (401, {})
+    assert "didn't accept" in asyncio.run(workbench.save_github_key("owner", "ghp_wrong"))["error"]
+    answers["GET /user"] = (200, {"login": "tracy", "id": 7})
+    got = asyncio.run(workbench.save_github_key("owner", "github_pat_SECRET"))
+    assert got == {"saved": True, "login": "tracy", "help": workbench.GITHUB_KEY_HELP}
+    assert "SECRET" not in workbench._keys_path().read_text(encoding="utf-8")
+    assert workbench._github_key("owner") == "github_pat_SECRET"
+    assert workbench._github_key("sam") == ""  # one person's key isn't anyone else's
+    assert workbench.forget_github_key("owner")["saved"] is False and workbench._github_key("owner") == ""
+
+
+def test_copying_in_opens_the_gate_for_github_only(github, sent, monkeypatch):
+    gated = []
+
+    async def fake_gate(path, body):
+        gated.append((path, body))
+        return {"user": "u1", "password": "pw"} if path == "/open" else {"sites": {"github.com": 4}}
+    monkeypatch.setattr(workbench, "_gate", fake_gate)
+    run_tool("workbench_github_copy", {"repo": "https://github.com/tracy/shop.git"})
+    assert gated[0][1]["hosts"] == ["github.com"] and [p for p, _ in gated] == ["/open", "/close"]
+    assert sent[-1]["op"] == "clone"
+    assert sent[-1]["args"]["url"] == "https://github.com/tracy/shop" and sent[-1]["args"]["project"] == "shop"
+    assert sent[-1]["args"]["key"] == ""  # no key saved: public projects only
+
+
+def test_saving_asks_first_saying_what_goes_where(github, monkeypatch):
+    async def fake_post(body):
+        assert body["op"] == "git_status"
+        return {"repo": "tracy/shop", "branch": "main", "changed_count": 2, "unsent_saves": 0,
+                "changed": [{"what": "changed", "path": "index.html"}, {"what": "new", "path": "about.html"}]}
+    monkeypatch.setattr(workbench, "_post", fake_post)
+
+    def ask(**a):
+        return asyncio.run(workbench.ask_first("workbench_github_save", a))
+    args = {"project": "shop", "message": "Say we open late"}
+    assert "GitHub key first" in ask(**args)["refuse"]
+    asyncio.run(workbench.save_github_key("owner", "github_pat_SECRET"))
+    wanted = ask(**args)["ask"]
+    for words in ("tracy/shop", "branch freehand/say-we-open-late", "changed: index.html", "new: about.html",
+                  "Say we open late", "pull request", "only github.com"):
+        assert words in wanted, words
+    assert "SECRET" not in wanted
+    assert "pull request" not in ask(**args, pull_request=False)["ask"]
+    assert "Copy the GitHub project tracy/shop" in asyncio.run(
+        workbench.ask_first("workbench_github_copy", {"repo": "tracy/shop"}))["ask"]
+
+
+def test_saving_pushes_with_the_key_then_opens_a_pull_request(github, monkeypatch):
+    calls, answers = github
+    asyncio.run(workbench.save_github_key("owner", "github_pat_SECRET"))
+    posted, gated = [], []
+
+    async def fake_post(body):
+        posted.append(body)
+        return {"project": "shop", "repo": "tracy/shop", "branch": body["args"]["branch"], "commit": "abc",
+                "files": ["index.html"], "files_count": 1}
+
+    async def fake_gate(path, body):
+        gated.append(body)
+        return {"user": "u", "password": "p"} if path == "/open" else {"sites": {}}
+    monkeypatch.setattr(workbench, "_post", fake_post)
+    monkeypatch.setattr(workbench, "_gate", fake_gate)
+    out = run_tool("workbench_github_save", {"project": "shop", "message": "Say we open late"})
+    args = posted[-1]["args"]
+    assert args["key"] == "github_pat_SECRET" and args["author_email"] == "7+tracy@users.noreply.github.com"
+    assert gated[0]["hosts"] == ["github.com"]
+    assert out["pull_request"]["url"] == "https://github.com/tracy/shop/pull/5"
+    pr = calls[-1]
+    assert pr[:2] == ("POST", "/repos/tracy/shop/pulls")
+    assert pr[3]["head"] == "freehand/say-we-open-late" and pr[3]["base"] == "main"
+    answers["POST /repos/tracy/shop/pulls"] = (403, {})
+    assert "couldn't be opened" in run_tool("workbench_github_save",
+                                            {"project": "shop", "message": "x"})["pull_request_note"]
+    assert "pull_request" not in run_tool("workbench_github_save",
+                                          {"project": "shop", "message": "x", "pull_request": False})
+
+
+@pytest.mark.parametrize("tier", ["full_access", "semi_autonomous"])
+def test_saving_to_github_waits_for_a_yes_at_every_level(llm, monkeypatch, tier):
+    from core import security
+    monkeypatch.setattr(security, "get_current_tier", lambda: security.PermissionTier(tier))
+    replies, ran = llm
+    monkeypatch.setattr(workbench, "github_key_status", lambda person: {"saved": True, "login": "t", "help": ""})
+
+    async def fake_post(body):
+        return {"repo": "tracy/shop", "branch": "main", "changed_count": 1, "unsent_saves": 0,
+                "changed": [{"what": "changed", "path": "index.html"}]}
+    monkeypatch.setattr(workbench, "_post", fake_post)
+    before = len(_pending())
+    replies.append(_call("workbench_github_save", {"project": "shop", "message": "Late"}))
+    asyncio.run(agent.run_agent("save it to github"))
+    assert ran == [] and len(_pending()) == before + 1
+    assert "tracy/shop" in _pending()[-1]["description"]
+
+
+def test_the_agent_asks_for_every_tool_that_may_ask():
+    assert set(agent._workbench_edge_tools) == set(workbench.EDGE_TOOLS)
+
+
+def test_github_words_bring_the_tools(settings):
+    workbench.save(on=True)
+    picked, _ = tool_selection.select(agent_config.list_available_tools(),
+                                      ["Copy my GitHub repo in and push a branch"])
+    assert {"workbench_github_copy", "workbench_github_save"} <= names(picked)
+
+
+def test_the_github_key_box_is_on_the_workbench_page():
+    page = (ROOT / "freehand" / "static" / "index.html").read_text(encoding="utf-8")
+    for bit in ('id="wbp-github-key"', 'type="password" id="wbp-github-key"', "wbp-github-forget",
+                "/api/workbench/github", "Pull requests: read and write"):
+        assert bit in page, bit
+
+
+def test_the_page_saves_the_key_but_never_gets_it_back(github):
+    from fastapi.testclient import TestClient
+    from server import app, get_or_create_api_key
+    client = TestClient(app)
+    headers = {"X-API-Key": get_or_create_api_key()}
+    saved = client.post("/api/workbench/github", json={"key": "github_pat_SECRET"}, headers=headers)
+    assert saved.status_code == 200 and "SECRET" not in saved.text and saved.json()["login"] == "tracy"
+    shown = client.get("/api/workbench/github", headers=headers)
+    assert shown.json()["saved"] is True and "SECRET" not in shown.text
+    assert client.post("/api/workbench/github", json={"key": "a b"}, headers=headers).status_code == 400
+    assert client.delete("/api/workbench/github", headers=headers).json()["saved"] is False
+
+
+def test_a_person_leaving_takes_their_github_key_with_them():
+    text = (ROOT / "core" / "leaving.py").read_text(encoding="utf-8")
+    assert "forget_github_key(person_id)" in text

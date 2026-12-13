@@ -26,7 +26,7 @@ KEY_FILE = Path(os.environ.get("FREEHAND_WORKBENCH_KEY", "/run/workbench/token")
 
 TOOLS = ("workbench_project", "workbench_read", "workbench_search", "workbench_write",
          "workbench_edit", "workbench_run", "workbench_undo", "workbench_plan", "workbench_show",
-         "workbench_install")
+         "workbench_install", "workbench_github_copy", "workbench_github_save")
 
 NOT_INSTALLED = ("This FreeHand doesn't have the workbench yet. It comes with FreeHand's newest version: "
                  "update FreeHand, then try again.")
@@ -142,6 +142,10 @@ async def use(tool: str, args: dict) -> dict:
     elif tool == "workbench_install":
         result = await install(a.get("project", ""), a.get("packages"), a.get("kind") or "python",
                                bool(a.get("from_requirements")))
+    elif tool == "workbench_github_copy":
+        result = await github_copy(a.get("repo", ""), a.get("project", "") or "")
+    elif tool == "workbench_github_save":
+        result = await github_save(a)
     elif tool == "workbench_show":
         result = await show(a.get("project", ""), a.get("path", "") or "", bool(a.get("download")))
     elif tool == "workbench_plan":
@@ -165,7 +169,7 @@ async def use(tool: str, args: dict) -> dict:
 GATE = os.environ.get("FREEHAND_WORKBENCH_GATE", "http://workbench-gate").rstrip("/")
 GATE_CONTROL_PORT, GATE_PROXY_PORT = 3129, 3128
 OSV_URL = "https://api.osv.dev/v1/querybatch"
-EDGE_TOOLS = ("workbench_run", "workbench_install")
+EDGE_TOOLS = ("workbench_run", "workbench_install", "workbench_github_copy", "workbench_github_save")
 
 _PY_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[A-Za-z0-9,._-]+\])?"
                       r"(?:(?:==|>=|<=|~=|!=|<|>)[A-Za-z0-9.*+!_-]+)?$")
@@ -292,6 +296,33 @@ async def ask_first(tool: str, args: dict) -> Optional[dict]:
         return {"ask": (f"Install {what} packages into the workbench project {project}: {', '.join(specs)}.\n"
                         "Each was checked against the public list of harmful packages (OSV): none is on it.\n"
                         "The workbench uses the internet only for this, and it's switched off again afterwards.")}
+    if tool == "workbench_github_copy":
+        repo = _repo_name(a.get("repo"))
+        if not repo:
+            return {"refuse": "Name the GitHub project as owner/name, or its github.com address."}
+        name = a.get("project") or repo.split("/")[1]
+        uses_key = " with your GitHub key" if github_key_status(people_current())["saved"] else ""
+        return {"ask": (f"Copy the GitHub project {repo} into the workbench as {name}{uses_key}.\n"
+                        "The workbench uses the internet only for this, and only to reach github.com.")}
+    if tool == "workbench_github_save":
+        if not github_key_status(people_current())["saved"]:
+            return {"refuse": ("To save to GitHub, FreeHand needs the person's GitHub key first: on the "
+                               "Workbench page, under GitHub.")}
+        found = await call("git_status", {"project": project})
+        if found.get("error"):
+            return {"refuse": found["error"]}
+        files = found.get("changed") or []
+        if not files and not found.get("unsent_saves"):
+            return {"refuse": f"Nothing in {project} has changed since it was copied or last saved to GitHub."}
+        branch = _branch(a)
+        listed = "\n".join(f"- {f['what']}: {f['path']}" for f in files[:15]) + (
+            f"\n- and {len(files) - 15} more" if len(files) > 15 else "")
+        pr = (f"\nThen open a pull request: {str(a.get('title') or a.get('message'))[:120]}"
+              if a.get("pull_request", True) else "")
+        return {"ask": (f"Save {len(files)} changed file{'s' if len(files) != 1 else ''} from the workbench "
+                        f"project {project} to GitHub: {found['repo']}, branch {branch}.\n"
+                        f"Description: {str(a.get('message') or '')[:200]}\n{listed}{pr}\n"
+                        "Your GitHub key is used for this push only, and the workbench may reach only github.com.")}
     command = str(a.get("command") or "")
     why = risky(command)
     if a.get("internet") and INSTALLS_IN_COMMAND.search(command):
@@ -330,15 +361,22 @@ async def run(args: dict, internet: bool = False) -> dict:
     from core import people
     if not internet:
         return await call("run", args)
-    person = people.current()
     minutes = min(int(args.get("timeout_seconds") or 60), 300) / 60 + 2
-    opened = await _gate("/open", {"person": person, "minutes": minutes})
+    return await _through_gate("run", args, minutes)
+
+
+async def _through_gate(op: str, args: dict, minutes: float, hosts: Optional[list] = None) -> dict:
+    """One request to the box with the gate open for this person only (and
+    only to hosts, when given), shut again straight after."""
+    from core import people
+    person = people.current()
+    opened = await _gate("/open", {"person": person, "minutes": minutes, **({"hosts": hosts} if hosts else {})})
     if opened.get("error"):
         return opened
     host = GATE.split("://", 1)[-1]
     proxy = f"http://{opened['user']}:{opened['password']}@{host}:{GATE_PROXY_PORT}"
     try:
-        result = await call("run", {**args, "proxy": proxy})
+        result = await call(op, {**args, "proxy": proxy})
     finally:
         closed = await _gate("/close", {"person": person})
     if isinstance(result, dict) and not result.get("error"):
@@ -368,6 +406,155 @@ async def install(project: str, packages, kind: str = "python", from_requirement
         result["packages"] = specs
         result["kind"] = kind
     return result
+
+
+# ── GitHub (stage 5) ─────────────────────────────────────────────────
+# The person's own GitHub key (a fine-grained token), kept encrypted in the
+# vault, never sent to the page or the AI. It's lent to one copy or push at
+# a time, with the gate open only to github.com, and the box never keeps it
+# (workbench/ops.py). Pull requests are opened from FreeHand itself.
+
+GITHUB_API = "https://api.github.com"
+KEY_FILE_NAME = "workbench-github.json"
+GITHUB_KEY_HELP = "https://github.com/settings/personal-access-tokens/new"
+
+
+def people_current() -> str:
+    from core import people
+    return people.current()
+
+
+def _keys_path() -> Path:
+    from core import agent_config
+    return agent_config.VAULT_DIR / KEY_FILE_NAME
+
+
+def _read_keys() -> dict:
+    import json
+    try:
+        data = json.loads(_keys_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_keys(data: dict) -> None:
+    import json
+    path = _keys_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _github_key(person: str) -> str:
+    from core.oauth.credential_store import _decrypt_secret
+    entry = _read_keys().get(person) or {}
+    return (_decrypt_secret(entry["key"]) or "") if entry.get("key") else ""
+
+
+def github_key_status(person: str) -> dict:
+    entry = _read_keys().get(person) or {}
+    return {"saved": bool(entry.get("key")), "login": entry.get("login", ""), "help": GITHUB_KEY_HELP}
+
+
+async def _github_api(method: str, path: str, key: str, body: Optional[dict] = None) -> tuple:
+    """(status, json) from GitHub's API. Tests replace this."""
+    import aiohttp
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "FreeHand", "Authorization": f"Bearer {key}",
+               "X-GitHub-Api-Version": "2022-11-28"}
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+            async with session.request(method, GITHUB_API + path, headers=headers, json=body) as r:
+                return r.status, await r.json(content_type=None)
+    except Exception:
+        return None, None
+
+
+async def save_github_key(person: str, key: str) -> dict:
+    import time
+    from core.oauth.credential_store import _encrypt_secret
+    key = (key or "").strip()
+    if not key or len(key) > 300 or any(c.isspace() for c in key):
+        return {"error": "Paste the whole GitHub key, with nothing else."}
+    status_code, me = await _github_api("GET", "/user", key)
+    if status_code == 401:
+        return {"error": "GitHub didn't accept that key. Check it's copied in full and hasn't run out."}
+    if status_code != 200 or not isinstance(me, dict) or not me.get("login"):
+        return {"error": "GitHub couldn't be reached to check the key. Try again in a minute."}
+    data = _read_keys()
+    data[person] = {"key": _encrypt_secret(key), "login": me["login"], "id": me.get("id"),
+                    "saved": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    _write_keys(data)
+    return github_key_status(person)
+
+
+def forget_github_key(person: str) -> dict:
+    data = _read_keys()
+    if data.pop(person, None) is not None:
+        _write_keys(data)
+    return github_key_status(person)
+
+
+def _repo_name(value) -> str:
+    m = re.search(r"(?:github\.com[/:])?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", str(value or "").strip())
+    return f"{m.group(1)}/{m.group(2)}" if m and m.group(2) not in (".", "..") else ""
+
+
+def _branch(a: dict) -> str:
+    """The branch to save to: the one asked for, or one named after the
+    change (the same every time for the same request, so what's approved
+    is what's done)."""
+    given = str(a.get("branch") or "").strip()
+    if given:
+        return given
+    words = re.sub(r"[^a-z0-9]+", "-", str(a.get("message") or "changes").lower()).strip("-")[:40].strip("-")
+    return "freehand/" + (words or "changes")
+
+
+async def github_copy(repo: str, project: str = "") -> dict:
+    name = _repo_name(repo)
+    if not name:
+        return {"error": "Name the GitHub project as owner/name, or its github.com address."}
+    project = project or name.split("/")[1]
+    key = _github_key(people_current())
+    return await _through_gate("clone", {"project": project, "url": f"https://github.com/{name}", "key": key},
+                               6, hosts=["github.com"])
+
+
+async def github_save(a: dict) -> dict:
+    person = people_current()
+    key = _github_key(person)
+    if not key:
+        return {"error": "Add a GitHub key first: on the Workbench page, under GitHub."}
+    entry = _read_keys().get(person) or {}
+    login, uid = entry.get("login") or "FreeHand", entry.get("id")
+    email = f"{uid}+{login}@users.noreply.github.com" if uid else f"{login}@users.noreply.github.com"
+    branch = _branch(a)
+    project = str(a.get("project") or "")
+    saved = await _through_gate("git_save", {"project": project, "message": a.get("message", ""), "branch": branch,
+                                             "author_name": login, "author_email": email, "key": key},
+                                6, hosts=["github.com"])
+    if saved.get("error") or not a.get("pull_request", True):
+        return saved
+    status_code, info = await _github_api("GET", f"/repos/{saved['repo']}", key)
+    base = (info or {}).get("default_branch") if status_code == 200 else None
+    if not base or base == branch:
+        return saved
+    status_code, made = await _github_api("POST", f"/repos/{saved['repo']}/pulls", key, {
+        "title": str(a.get("title") or a.get("message") or "Changes from FreeHand")[:200],
+        "head": branch, "base": base,
+        "body": str(a.get("description") or a.get("message") or "")[:5000] + "\n\nMade with FreeHand's workbench."})
+    if status_code == 201 and isinstance(made, dict):
+        saved["pull_request"] = {"number": made.get("number"), "url": made.get("html_url")}
+    elif status_code == 422:
+        saved["pull_request_note"] = "A pull request for this branch is already open, so the save went into it."
+    else:
+        saved["pull_request_note"] = ("The changes are on GitHub, but the pull request couldn't be opened. Check "
+                                      "the key may open pull requests (Pull requests: read and write).")
+    return saved
 
 
 # ── Showing results (stage 3): signed links to a page or a download ──
@@ -525,6 +712,17 @@ def said(tool: str, args: dict, r: dict) -> str:
         error = first_error(r.get("output", ""))
         return (f"Ran {r.get('command')}: it didn't work" + (f". The error was: {error}" if error else "")
                 + f".{files}")
+    if tool == "workbench_github_copy":
+        return (f"Copied {r.get('copied_from')} into the workbench as {r.get('project')}: "
+                f"{r.get('files')} files, on the {r.get('branch')} branch.")
+    if tool == "workbench_github_save":
+        out = (f"Saved {r.get('files_count')} file{'s' if r.get('files_count') != 1 else ''} to GitHub: "
+               f"{r.get('repo')}, branch {r.get('branch')}.")
+        if r.get("pull_request"):
+            out += f" Pull request: {r['pull_request'].get('url')}"
+        elif r.get("pull_request_note"):
+            out += " " + r["pull_request_note"]
+        return out
     if tool == "workbench_install":
         names = ", ".join(r.get("packages") or [])
         if r.get("worked"):
@@ -623,6 +821,28 @@ SCHEMAS = {
             "timeout_seconds": {"type": "integer", "description": "Up to 300; 60 if not given"},
             "internet": {"type": "boolean", "description": "Only if the command needs the internet; asks first"}},
             "required": ["project", "command"]},
+    },
+    "workbench_github_copy": {
+        "description": ("Copy a GitHub project into the workbench, to work on it. Public projects need no key; "
+                        "private ones use the person's GitHub key. Asks the person first."),
+        "parameters": {"type": "object", "properties": {
+            "repo": {"type": "string", "description": "owner/name, or its github.com address"},
+            "project": {"type": "string", "description": "The workbench project's name; the GitHub name if not given"}},
+            "required": ["repo"]},
+    },
+    "workbench_github_save": {
+        "description": ("Save a copied project's changes to GitHub: one save (commit) with a description, pushed "
+                        "to a branch (a new freehand/... branch if not given; never overwriting anything), and a "
+                        "pull request unless pull_request is false. Asks the person first, listing the files. "
+                        "Needs the person's GitHub key."),
+        "parameters": {"type": "object", "properties": {
+            "project": {"type": "string"},
+            "message": {"type": "string", "description": "What changed, in a short sentence"},
+            "branch": {"type": "string"},
+            "pull_request": {"type": "boolean", "description": "true if not given"},
+            "title": {"type": "string", "description": "The pull request's title; the message if not given"},
+            "description": {"type": "string", "description": "The pull request's description"}},
+            "required": ["project", "message"]},
     },
     "workbench_install": {
         "description": ("Install packages into a workbench project: Python (into the project's .venv; run "

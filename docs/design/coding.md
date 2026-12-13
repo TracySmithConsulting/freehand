@@ -1,7 +1,7 @@
 # Coding with FreeHand: a safe box, with undo
 
-Status: Tracy's decisions are at the end (12 December 2026). Stages 1
-to 4 are built: `workbench/` (the box, its command service and its
+Status: Tracy's decisions are at the end (12 December 2026). All five
+stages are built: `workbench/` (the box, its command service and its
 internet gate), the
 tools in `core/tools/workbench.py`, the switch in Settings, and the
 Workbench page.
@@ -181,7 +181,7 @@ added later if people ask.
 4. **Packages and the internet, safely.** The internet gate, the malware
    check, and the risky-command patterns.
 5. **GitHub, for people who code.** Copy a project in, and push or open a
-   pull request after asking, using the person's GitHub connection. The key
+   pull request after asking, using the person's own GitHub key. The key
    is handed to one push at a time, never stored in the box.
 
 Each stage has tests, and stage 1 is tried in a throwaway setup first,
@@ -294,6 +294,43 @@ never on Tracy's own FreeHand.
   and imported. `requessts` (a real malware entry) was refused, before
   asking and on the approved path. `curl` isn't in the workbench; Python
   is used for web requests.
+
+### What stage 5 does
+
+- **A GitHub key of the person's own.** FreeHand's GitHub connection
+  (through the Open Connector) can't lend its key to `git`, so on 13
+  December 2026 Tracy chose a key the person makes on GitHub (a
+  fine-grained one, limited to the projects they choose, with Contents
+  and Pull requests: read and write). They paste it on the Workbench
+  page, under GitHub. FreeHand checks it with GitHub, keeps it encrypted
+  in the vault (`vault/workbench-github.json`, one key per person), and
+  never sends it to the page or the AI. It goes when the person leaves
+  FreeHand, or with Remove the key.
+- **`workbench_github_copy`** copies a project in (`git clone`). Public
+  projects need no key. It asks first, at every level.
+- **`workbench_github_save`** makes one save (commit) with the
+  description given, pushes it to a branch (a new `freehand/...` one,
+  named after the change, unless a branch is given), and opens a pull
+  request unless asked not to. It never overwrites: if GitHub has newer
+  work on that branch, nothing is pushed. It asks first, at every level,
+  saying what goes where: the GitHub project, the branch, the
+  description and the files.
+- **The key, for one push only.** It goes to the box in that one
+  request, and git asks for it through a helper that reads it from that
+  run's environment: it's never on a command line or in a file. The
+  project's own git hooks are switched off, and a project whose git
+  settings could send its changes or the key elsewhere (`url.*`,
+  `credential.*`, `http.*`, `include*`, a push address, `core.sshCommand`
+  and the like) is refused. The gate opens for github.com alone, and
+  only for encrypted connections. Pull requests are opened by FreeHand
+  itself, through GitHub's API.
+- **Tried in a throwaway setup** (Linux, the workbench image): a copy and
+  a save to a stand-in GitHub, where the project's own hook didn't run
+  and the key was nowhere in the project afterwards; then a real public
+  project (octocat/Hello-World) copied in through the gate. While the
+  gate was open for GitHub, example.com was refused, and once shut,
+  nothing got through. Pushing to the real GitHub wasn't tried, because
+  that needs someone's key: the first real save is worth watching.
 
 ## Decisions
 

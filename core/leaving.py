@@ -276,6 +276,8 @@ async def remove(person_id: str, keep_files: bool = True, keep_jobs: bool = True
     from core import ai_use, children
     ai_use.forget(person_id)
     children.forget(person_id)
+    from core.tools import workbench as _workbench
+    _workbench.forget_github_key(person_id)  # their GitHub key goes with them
     from core import brush_strokes
     brush_strokes.forget(person_id)
 

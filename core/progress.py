@@ -169,6 +169,10 @@ def _workbench_step(name: str, args: dict) -> str:
         return f"Running {str(args.get('command') or '').strip()[:60]}{inside}"
     if name == "workbench_undo":
         return f"Going back a step{inside}" if args.get("action") == "go_back" else f"Looking at the snapshots{inside}"
+    if name == "workbench_github_copy":
+        return f"Copying {str(args.get('repo') or 'the project')[:60]} from GitHub"
+    if name == "workbench_github_save":
+        return f"Saving {project or 'the project'} to GitHub"
     if name == "workbench_install":
         names = ", ".join(str(p) for p in (args.get("packages") or [])[:3]) or "packages"
         return f"Installing {names}{inside}"

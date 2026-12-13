@@ -39,8 +39,8 @@ PORT = int(os.environ.get("WORKBENCH_PORT", "8080"))
 FREEHAND_GID = int(os.environ.get("FREEHAND_GID", "1000"))
 FIRST_UID = 20000
 DEFAULT_LIMIT = 5 * 1024**3
-CHANGING_OPS = {"create", "write", "edit", "run", "undo"}
-GROWING_OPS = {"create", "write", "edit", "run"}  # refused when full; going back is not
+CHANGING_OPS = {"create", "write", "edit", "run", "undo", "clone", "git_save"}
+GROWING_OPS = {"create", "write", "edit", "run", "clone"}  # refused when full; going back is not
 MAX_BODY = 8_000_000
 
 _people_lock = threading.Lock()
@@ -136,9 +136,9 @@ def handle(person: str, op: str, args: dict, limit: int) -> dict:
                           "Tidy up old projects, or the owner can give it more space in Settings."),
                 "disk": disk(limit)}
     args = dict(args or {})
-    if op == "run":
+    if op in ("run", "clone", "git_save"):
         args["room_bytes"] = max(0, limit - used_bytes())
-    timeout = min(int(args.get("timeout_seconds") or 60), 300) + 60 if op == "run" else 120
+    timeout = min(int(args.get("timeout_seconds") or 60), 300) + 60 if op == "run" else 360 if op in ("clone", "git_save") else 120
     lock = _person_locks.setdefault(person, threading.Lock())
     with lock:
         request = json.dumps({"home": str(home), "op": op, "args": args})

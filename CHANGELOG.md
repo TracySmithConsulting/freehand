@@ -37,6 +37,16 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **GitHub in the workbench, for people who code** (stage 5 of
+  `docs/design/coding.md`). FreeHand can copy a project in from GitHub,
+  and save changes back as one save on a new branch with a pull request.
+  Both ask first, at every permission level, and saving says what goes
+  where, file by file. Saving uses the person's own GitHub key, pasted on
+  the Workbench page: FreeHand keeps it encrypted, lends it to one copy
+  or save at a time, and never keeps it in the workbench. The internet
+  gate opens for github.com alone meanwhile. Nothing on GitHub is ever
+  overwritten, and a project's own git hooks and settings can't redirect
+  a save.
 - **Replies show their formatting.** Bold, italics, headings, numbered
   steps, bullet lists and paragraphs show as they should, instead of
   plain text with stars, and web addresses are links that open in a new

@@ -66,10 +66,13 @@ def checked_address(host: str, port: int) -> str | None:
     return sorted(found)[0]
 
 
-def open_for(person: str, minutes: float) -> dict:
+def open_for(person: str, minutes: float, hosts=None) -> dict:
+    """hosts: only these sites (a GitHub copy or push opens it for
+    github.com alone, so the key can't be sent anywhere else)."""
     minutes = max(1.0, min(float(minutes or 10), MAX_MINUTES))
+    only = sorted({str(h).strip().lower() for h in hosts if str(h).strip()}) if isinstance(hosts, list) else []
     entry = {"user": "p" + secrets.token_hex(6), "password": secrets.token_urlsafe(18),
-             "until": time.time() + minutes * 60, "sites": {}}
+             "until": time.time() + minutes * 60, "sites": {}, "only": only}
     _open[person] = entry
     return {"user": entry["user"], "password": entry["password"], "minutes": minutes}
 
@@ -153,6 +156,9 @@ async def handle_proxy(reader: asyncio.StreamReader, writer: asyncio.StreamWrite
         return await _refuse(writer, "400 Bad Request", "That isn't a web address.")
     if port not in PORTS:
         return await _refuse(writer, "403 Forbidden", "Only web addresses (ports 80 and 443).")
+    if entry.get("only") and (method.upper() != "CONNECT" or host.lower().rstrip(".") not in entry["only"]):
+        return await _refuse(writer, "403 Forbidden", "This time the workbench may only reach " +
+                             ", ".join(entry["only"]) + ".")
     address = await asyncio.get_running_loop().run_in_executor(None, checked_address, host, port)
     if not address:
         return await _refuse(writer, "403 Forbidden",
@@ -192,7 +198,7 @@ async def handle_control(reader: asyncio.StreamReader, writer: asyncio.StreamWri
         elif method == "GET" and path == "/health":
             status, answer = "200 OK", {"ok": True}
         elif method == "POST" and path == "/open" and body.get("person"):
-            status, answer = "200 OK", open_for(str(body["person"]), body.get("minutes") or 10)
+            status, answer = "200 OK", open_for(str(body["person"]), body.get("minutes") or 10, body.get("hosts"))
         elif method == "POST" and path == "/close" and body.get("person"):
             status, answer = "200 OK", close_for(str(body["person"]))
         else:
