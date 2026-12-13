@@ -37,6 +37,13 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **Replies show their formatting.** Bold, italics, headings, numbered
+  steps, bullet lists and paragraphs show as they should, instead of
+  plain text with stars, and web addresses are links that open in a new
+  tab (such as the workbench's link to a page it made). Headings sit
+  under "FreeHand's reply", so a screen reader can jump between them.
+  The reply is built piece by piece, never as raw HTML, so nothing in a
+  reply can add code of its own.
 - **Packages and the internet in the workbench, after asking** (stage 4 of
   `docs/design/coding.md`). FreeHand can install Python packages into a
   project. Each one is first checked against the public list of harmful
