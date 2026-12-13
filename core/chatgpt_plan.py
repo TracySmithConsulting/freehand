@@ -47,6 +47,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -81,6 +82,15 @@ _keys_cache: dict = {"at": 0.0, "discovery": None, "jwks": None}
 
 class SignInError(Exception):
     """A sign-in that didn't finish, in words to show the person."""
+
+
+def send_host_id() -> bool:
+    """OpenAI's own kit (openai/sign-in-with-chatgpt-devkit) leaves the host
+    ID out unless an app turns it on: "Enable only when the authorization
+    provider supports ext_agent_host_id". With it, Tracy's real sign-in
+    (19 Nov 2026) was registered but the code exchange was refused with
+    invalid_grant, twice. So it's off unless FREEHAND_CHATGPT_HOST_ID=1."""
+    return os.environ.get("FREEHAND_CHATGPT_HOST_ID", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def available() -> bool:
@@ -229,7 +239,6 @@ def start(person: str, callback: str) -> str:
     issued = acc.get("client_id", "")
     params = {
         "client_id": issued or "dynamic_agent_client",
-        "ext_agent_host_id": host_id(),
         "response_type": "code",
         "redirect_uri": callback,
         "scope": SCOPES,
@@ -239,10 +248,12 @@ def start(person: str, callback: str) -> str:
         "code_challenge_method": "S256",
         "code_challenge": _b64url(hashlib.sha256(verifier.encode()).digest()),
     }
+    if send_host_id():
+        params["ext_agent_host_id"] = host_id()
     if issued:
-        # Signing in again: the same registration, and its account.
-        if acc.get("id_token"):
-            params["id_token_hint"] = acc["id_token"]
+        # Signing in again: the same registration, and its account. (No
+        # id_token_hint, as in OpenAI's kit: a saved token doesn't belong in
+        # a browser address.)
         if acc.get("email"):
             params["login_hint"] = acc["email"]
         if acc.get("refresh_token") and PLAN_SCOPE not in (acc.get("scopes") or []):
@@ -278,8 +289,14 @@ async def finish(code: str, state: str, client_id: str = "", error: str = "", er
     if issued and client_id and client_id != issued:
         raise SignInError("That sign-in was for a different registration. Start again from FreeHand.")
     issued = issued or client_id
-    if not issued or issued == "dynamic_agent_client":
+    if not issued or issued == "dynamic_agent_client" or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", issued):
         raise SignInError("ChatGPT didn't finish registering FreeHand. Try again.")
+    if not (_account(person) or {}).get("client_id"):
+        # Keep the registration before the one-time code is used, as
+        # OpenAI's kit does: if this exchange fails, the next try reuses it
+        # instead of registering FreeHand again (Tracy's ChatGPT listed
+        # FreeHand twice after two tries).
+        _save_account(person, {"client_id": issued})
 
     status_code, tokens = await _post_form_status(TOKEN_URL, {
         "grant_type": "authorization_code", "client_id": issued, "code": code,
@@ -287,8 +304,10 @@ async def finish(code: str, state: str, client_id: str = "", error: str = "", er
     })
     if status_code != 200 or not isinstance(tokens, dict) or not tokens.get("access_token"):
         why = {k: tokens.get(k) for k in ("error", "error_description", "detail")} if isinstance(tokens, dict) else tokens
-        log.warning("ChatGPT refused the sign-in code (%s): %s", status_code, str(why)[:300])
-        raise SignInError("FreeHand couldn't finish signing in with ChatGPT. Try again.")
+        log.warning("ChatGPT refused the sign-in code (%s): %s (host ID sent: %s)", status_code, str(why)[:300],
+                    send_host_id())
+        raise SignInError("FreeHand couldn't finish signing in with ChatGPT. Choose Continue with ChatGPT to try "
+                          "again: it uses the same registration, so ChatGPT won't list FreeHand twice.")
     claims = await verify_id_token(tokens.get("id_token", ""), issued, pending["nonce"])
     old = _account(person) or {}
     if old.get("subject") and old.get("client_id") == issued and old["subject"] != claims.get("sub"):

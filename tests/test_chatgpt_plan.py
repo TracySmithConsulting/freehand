@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import html
+import html
 import json
 import time
 import urllib.parse
@@ -48,6 +49,7 @@ class FakeOpenAI:
         self.scope = chatgpt_plan.SCOPES
         self.refresh = (200, None)
         self.nonce = None
+        self.refuse_code = False
 
     async def get_json(self, url, headers=None):
         if url == chatgpt_plan.DISCOVERY_URL:
@@ -62,6 +64,8 @@ class FakeOpenAI:
     async def post_form(self, url, form):
         self.forms.append((url, dict(form)))
         if url == chatgpt_plan.TOKEN_URL and form["grant_type"] == "authorization_code":
+            if self.refuse_code:
+                return 400, {"error": "invalid_grant"}
             return 200, {"access_token": "access-1", "refresh_token": "refresh-1", "expires_in": 3600,
                          "scope": self.scope, "id_token": id_token(aud=form["client_id"], nonce=self.nonce)}
         if url == chatgpt_plan.TOKEN_URL and form["grant_type"] == "refresh_token":
@@ -120,7 +124,7 @@ def test_signing_in_registers_freehand_and_keeps_it_safely(openai):
     assert q["redirect_uri"] == ["http://127.0.0.1:8000/auth/callback"]
     assert q["code_challenge_method"] == ["S256"] and q["resource"] == ["https://api.openai.com/v1"]
     assert set(q["scope"][0].split()) >= {"openid", "offline_access", "chatgpt.tokens.use.direct"}
-    assert q["ext_agent_host_id"][0].startswith("urn:uuid:")
+    assert "ext_agent_host_id" not in q  # as OpenAI's kit: only when turned on
     assert back.status_code == 200 and "Signed in with ChatGPT" in back.text
     status = client.get("/api/chatgpt").json()
     assert status["signed_in"] and status["email"] == "thandi@example.com"
@@ -141,11 +145,41 @@ def test_its_hers_alone(openai):
 def test_signing_in_again_reuses_the_registration(openai):
     client = thandi()
     sign_in(client, openai)
-    host = chatgpt_plan.host_id()
     q, back = sign_in(client, openai)
     assert q["client_id"] == ["oaiapp_thandi"] and "agent_name_hint" not in q
-    assert q["ext_agent_host_id"] == [host] and q["id_token_hint"] and q["login_hint"] == ["thandi@example.com"]
+    assert "id_token_hint" not in q and q["login_hint"] == ["thandi@example.com"]  # no token in the address
     assert back.status_code == 200
+
+
+def test_the_host_id_can_be_turned_on(openai, monkeypatch):
+    monkeypatch.setenv("FREEHAND_CHATGPT_HOST_ID", "1")
+    q, _ = sign_in(thandi(), openai)
+    assert q["ext_agent_host_id"] == [chatgpt_plan.host_id()] and q["ext_agent_host_id"][0].startswith("urn:uuid:")
+
+
+def test_a_refused_code_keeps_the_registration_for_the_next_try(openai):
+    """Tracy's ChatGPT listed FreeHand twice after two refused tries: each
+    one registered FreeHand again. Now the next try reuses it."""
+    client = thandi()
+    openai.refuse_code = True
+    q, back = sign_in(client, openai)
+    assert q["client_id"] == ["dynamic_agent_client"]
+    page = html.unescape(back.text)
+    assert "didn't finish" in page and "won't list FreeHand twice" in page
+    assert not chatgpt_plan.signed_in("thandi") and not client.get("/api/chatgpt").json()["signed_in"]
+    openai.refuse_code = False
+    q, back = sign_in(client, openai)
+    assert q["client_id"] == ["oaiapp_thandi"] and "agent_name_hint" not in q  # not registered again
+    assert back.status_code == 200 and chatgpt_plan.signed_in("thandi")
+
+
+def test_a_callback_from_a_different_registration_is_refused(openai):
+    client = thandi()
+    openai.refuse_code = True
+    sign_in(client, openai)
+    openai.refuse_code = False
+    _, back = sign_in(client, openai, client_id="oaiapp_someone_else")
+    assert "different registration" in html.unescape(back.text) and not chatgpt_plan.signed_in("thandi")
 
 
 def test_declining_the_plan_is_explained(openai):
