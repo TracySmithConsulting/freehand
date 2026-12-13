@@ -1317,6 +1317,8 @@ async def _connections_auth(request: Request) -> None:
     path = request.url.path
     if request.method == "GET" and path.endswith("/callback"):
         return
+    if request.method == "POST" and path.endswith("/key"):
+        return  # a key form's answer: its own one-time pass is checked (core/oauth/router.py)
     if request.method == "GET" and path.endswith("/authorize"):
         who = _use_connect_ticket(request.query_params.get("ticket", ""))
         if who is None:

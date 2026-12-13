@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import urllib.error
+import urllib.parse
 import urllib.request
 
 log = logging.getLogger("freehand.open_connector")
@@ -435,6 +436,59 @@ def _admin_request(method: str, path: str, body: Optional[dict] = None, timeout:
     except (urllib.error.URLError, json.JSONDecodeError, OSError) as e:
         log.debug("open-connector %s %s failed: %s", method, path, e)
         return None, None
+
+
+def key_form(service: str) -> Optional[dict]:
+    """The fields an app that signs in with a key asks for (WordPress: an
+    application password, the site's address and a username), read from
+    OC with its admin token. None when the app has no key sign-in or OC
+    can't say.
+
+    Before, FreeHand sent such apps to OC's own page, which first asks for
+    OC's admin token: a token FreeHand keeps from people on purpose, so
+    nobody could get past it (Tracy, 13 December 2026, with WordPress).
+    """
+    status, data = _admin_request("GET", f"/api/providers/{urllib.parse.quote(service, safe='')}")
+    if status != 200 or not isinstance(data, dict):
+        return None
+    for auth in data.get("auth") or []:
+        if not isinstance(auth, dict):
+            continue
+        if auth.get("type") == "api_key":
+            fields = [{"key": "apiKey", "label": auth.get("label") or "API key", "secret": True, "required": True,
+                       "placeholder": auth.get("placeholder") or "", "description": auth.get("description") or ""}]
+            extra = auth.get("extraFields") or []
+            kind = "api_key"
+        elif auth.get("type") == "custom_credential":
+            fields, extra, kind = [], auth.get("fields") or [], "custom_credential"
+        else:
+            continue
+        for f in extra:
+            if isinstance(f, dict) and isinstance(f.get("key"), str):
+                fields.append({"key": f["key"], "label": f.get("label") or f["key"],
+                               "secret": bool(f.get("secret")), "required": bool(f.get("required", True)),
+                               "placeholder": f.get("placeholder") or "", "description": f.get("description") or ""})
+        return {"service": service, "name": data.get("displayName") or service, "auth_type": kind,
+                "fields": fields}
+    return None
+
+
+def connect_with_key(service: str, connection_name: str, auth_type: str, values: dict) -> tuple[bool, str]:
+    """Save a key sign-in in OC (which checks it with the app). Returns
+    (worked, OC's message when it didn't)."""
+    import re
+    if not re.match(CONNECTION_NAME_RE, connection_name or ""):
+        return False, "Account names can use letters, numbers, - and _ only."
+    status, data = _admin_request("PUT", f"/api/connections/{urllib.parse.quote(service, safe='')}",
+                                  {"authType": auth_type, "connectionName": connection_name, "values": values},
+                                  timeout=30.0)
+    if status is not None and 200 <= status < 300:
+        with _cache_lock:  # the accounts list is cached; show the new one now
+            _cache.clear()
+        return True, ""
+    error = (data or {}).get("error") if isinstance(data, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    return False, str(message or ("OpenConnector couldn't be reached." if status is None else f"error {status}"))[:300]
 
 
 def list_accounts() -> list:
