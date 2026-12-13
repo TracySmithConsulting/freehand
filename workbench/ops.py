@@ -700,6 +700,155 @@ def run(home: Path, name: str, command: str, timeout_seconds: int = 60, room_byt
     return result
 
 
+# ── GitHub (stage 5) ──────────────────────────────────────────────────
+# Real git, in the project's own .git (separate from the snapshot store).
+# The person's GitHub key comes in this request only (never on a command
+# line, never in a file): git asks for it through a helper that reads it
+# from this run's environment. The project's own hooks are switched off,
+# and a project whose git settings could send things elsewhere is refused.
+# The internet gate is open only to github.com meanwhile (FreeHand).
+
+GITHUB = "https://github.com"   # tests point this at a folder of their own
+REPO_RE = re.compile(r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?")
+BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")
+KEY_HELPER = '!f() { test "$1" = get && echo username=x-access-token && echo "password=$FREEHAND_GITHUB_KEY"; }; f'
+RISKY_GIT_SETTINGS = (r"^(url|credential|http|include|includeif)\.|^remote\..*\.(pushurl|proxy)$"
+                      r"|^core\.(sshcommand|fsmonitor|hookspath|askpass)$")
+
+
+def _github_git(home: Path, cwd: Path, args: list, proxy: str = "", key: str = "", room_bytes: int = 0,
+                timeout: int = 300) -> subprocess.CompletedProcess:
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8", "LC_ALL": "C",
+           "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+    if os.name == "nt":
+        env = {**os.environ, **{k: v for k, v in env.items() if k not in ("PATH",)}}
+    if proxy:
+        env.update(HTTPS_PROXY=proxy, https_proxy=proxy, HTTP_PROXY=proxy, http_proxy=proxy)
+    settings = ["-c", "core.hooksPath=" + os.devnull, "-c", "core.autocrlf=false", "-c", "safe.directory=*",
+                "-c", "credential.helper=", "-c", "gc.autoDetach=false",
+                "-c", "protocol.file.allow=" + ("always" if GITHUB.startswith("file:") else "never"),
+                "-c", "maintenance.auto=false", "-c", "commit.gpgsign=false", "-c", "core.quotepath=off"]
+    if key:
+        env["FREEHAND_GITHUB_KEY"] = key
+        settings += ["-c", "credential.helper=" + KEY_HELPER]
+    room = max(1_000_000, int(room_bytes or 0)) if room_bytes else 2**40
+    kwargs = {} if os.name == "nt" else {"preexec_fn": _limits(room), "start_new_session": True}
+    try:
+        return subprocess.run(["git", *settings, *args], cwd=cwd, env=env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout, stdin=subprocess.DEVNULL, **kwargs)
+    except subprocess.TimeoutExpired:
+        raise Refused("GitHub took too long to answer, so it was stopped. Try again in a while.")
+    finally:
+        _stop_leftovers()
+
+
+def _github_trouble(proc: subprocess.CompletedProcess, key: str = "") -> str:
+    text = (proc.stderr or proc.stdout or "").strip()
+    if key:
+        text = text.replace(key, "(key)")
+    low = text.lower()
+    if "connect tunnel failed" in low or "proxy" in low:
+        return "The workbench couldn't get through to GitHub: its internet was shut. Try again."
+    if "authentication failed" in low or "could not read username" in low or "403" in low:
+        return ("GitHub didn't accept the key for this. Check the key may use this project, with Contents: "
+                "read and write.")
+    if "not found" in low or "404" in low:
+        return "GitHub has no such project, or the key can't see it."
+    if "non-fast-forward" in low or "fetch first" in low or "rejected" in low:
+        return ("GitHub already has newer changes on that branch, so nothing was overwritten. "
+                "Save to a new branch instead.")
+    return "GitHub said: " + text.splitlines()[-1][:200] if text else "Git didn't say what went wrong."
+
+
+def _github_repo(url: str) -> str:
+    url, prefix = (url or "").strip(), GITHUB.rstrip("/") + "/"
+    m = REPO_RE.fullmatch(url[len(prefix):]) if url.startswith(prefix) else None
+    if not m or m.group(2) in (".", ".."):
+        raise Refused("Give a GitHub project as https://github.com/owner/name.")
+    return f"{m.group(1)}/{m.group(2)}"
+
+
+def clone(home: Path, name: str, url: str, proxy: str = "", key: str = "", room_bytes: int = 0) -> dict:
+    repo = _github_repo(url)
+    target = _project(home, name, must_exist=False)
+    if target.exists():
+        raise Refused(f"There's already a project called {name}. Choose another name.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    proc = _github_git(home, target.parent, ["clone", "--quiet", "--no-recurse-submodules",
+                                            f"{GITHUB}/{repo}.git", name], proxy, key, room_bytes)
+    if proc.returncode != 0:
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+        raise Refused(_github_trouble(proc, key))
+    snapshot(home, name, f"Copied from GitHub: {repo}")
+    _log(home, f"{name}: copied from GitHub {repo}")
+    files = sum(1 for _ in _walk_files(target))
+    branch = _github_git(home, target, ["branch", "--show-current"]).stdout.strip()
+    return {"project": name, "copied_from": repo, "branch": branch, "files": files}
+
+
+def _checked_repo(home: Path, name: str) -> tuple[Path, str]:
+    project = _project(home, name)
+    if not (project / ".git").is_dir():
+        raise Refused(f"{name} wasn't copied from GitHub, so it has nowhere to be saved to.")
+    odd = _github_git(home, project, ["config", "--local", "--name-only", "--get-regexp", RISKY_GIT_SETTINGS])
+    if odd.stdout.strip():
+        raise Refused(f"{name}'s git settings could send its changes, or the key, somewhere else "
+                      f"({odd.stdout.split()[0]}), so FreeHand won't save it to GitHub.")
+    origin = _github_git(home, project, ["remote", "get-url", "origin"]).stdout.strip()
+    return project, _github_repo(origin)
+
+
+def git_status(home: Path, name: str) -> dict:
+    """What would go to GitHub: no internet, nothing changed."""
+    project, repo = _checked_repo(home, name)
+    branch = _github_git(home, project, ["branch", "--show-current"]).stdout.strip()
+    lines = _github_git(home, project, ["status", "--porcelain", "--untracked-files=all"]).stdout.splitlines()
+    changed = [{"what": {"??": "new", "A": "new", "D": "deleted", "R": "renamed"}.get(l[:2].strip(), "changed"),
+                "path": l[3:]} for l in lines if l.strip()]
+    ahead = _github_git(home, project, ["rev-list", "--count", "@{upstream}..HEAD"])
+    return {"project": name, "repo": repo, "branch": branch, "changed": changed[:200],
+            "changed_count": len(changed), "unsent_saves": int(ahead.stdout.strip() or 0) if ahead.returncode == 0 else 0}
+
+
+def git_save(home: Path, name: str, message: str, branch: str, author_name: str, author_email: str,
+             proxy: str = "", key: str = "", room_bytes: int = 0) -> dict:
+    project, repo = _checked_repo(home, name)
+    message = (message or "").strip()
+    if not message:
+        raise Refused("Say in a few words what changed, for the save's description.")
+    branch = (branch or "").strip()
+    if not BRANCH_RE.fullmatch(branch) or ".." in branch or branch.endswith((".lock", "/", ".")) or "//" in branch:
+        raise Refused("A branch name uses letters, numbers, dashes, dots and slashes, like freehand/dark-mode.")
+    who = ["-c", f"user.name={author_name or 'FreeHand'}", "-c", f"user.email={author_email or 'freehand@users.noreply.github.com'}"]
+    current = _github_git(home, project, ["branch", "--show-current"]).stdout.strip()
+    if current != branch:
+        switched = _github_git(home, project, ["switch", "--quiet", "-c", branch])
+        if switched.returncode != 0:
+            switched = _github_git(home, project, ["switch", "--quiet", branch])
+        if switched.returncode != 0:
+            raise Refused(f"Couldn't move to the branch {branch}: " + _github_trouble(switched))
+    _github_git(home, project, ["add", "--all"])
+    staged = _github_git(home, project, ["diff", "--cached", "--name-only"]).stdout.split("\n")
+    staged = [f for f in staged if f.strip()]
+    if staged:
+        done = _github_git(home, project, [*who, "commit", "--quiet", "--no-verify", "-m", message])
+        if done.returncode != 0:
+            raise Refused("The save didn't work: " + _github_trouble(done))
+    pushed = _github_git(home, project, ["push", "--no-verify", "--porcelain", f"{GITHUB}/{repo}.git",
+                                         f"HEAD:refs/heads/{branch}"], proxy, key, room_bytes)
+    if pushed.returncode != 0:
+        raise Refused(_github_trouble(pushed, key))
+    if "[up to date]" in pushed.stdout and not staged:
+        raise Refused(f"Nothing in {name} has changed since it was last saved to GitHub.")
+    _github_git(home, project, ["config", "--local", f"branch.{branch}.remote", "origin"])
+    _github_git(home, project, ["config", "--local", f"branch.{branch}.merge", f"refs/heads/{branch}"])
+    commit = _github_git(home, project, ["rev-parse", "--short=8", "HEAD"]).stdout.strip()
+    _log(home, f"{name}: saved to GitHub {repo}, branch {branch} ({len(staged)} files)")
+    return {"project": name, "repo": repo, "branch": branch, "commit": commit, "files": staged[:200],
+            "files_count": len(staged)}
+
+
 # ── Entry ─────────────────────────────────────────────────────────────
 
 OPS = {
@@ -719,6 +868,12 @@ OPS = {
     "plan": lambda home, a: plan(home, a.get("project", ""), a.get("steps")),
     "fetch": lambda home, a: fetch(home, a.get("project", ""), a.get("path", "") or ""),
     "zip": lambda home, a: zip_project(home, a.get("project", "")),
+    "clone": lambda home, a: clone(home, a.get("project", ""), a.get("url", ""), a.get("proxy") or "",
+                                   a.get("key") or "", a.get("room_bytes") or 0),
+    "git_status": lambda home, a: git_status(home, a.get("project", "")),
+    "git_save": lambda home, a: git_save(home, a.get("project", ""), a.get("message", ""), a.get("branch", ""),
+                                         a.get("author_name", ""), a.get("author_email", ""), a.get("proxy") or "",
+                                         a.get("key") or "", a.get("room_bytes") or 0),
 }
 
 

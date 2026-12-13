@@ -275,6 +275,7 @@ MEMBER_ROUTES = frozenset({
     ("GET", "/api/workbench/projects"), ("GET", "/api/workbench/project"),
     ("GET", "/api/workbench/changes"), ("POST", "/api/workbench/go-back"),
     ("GET", "/api/workbench/link"),
+    ("GET", "/api/workbench/github"), ("POST", "/api/workbench/github"), ("DELETE", "/api/workbench/github"),
     ("GET", "/api/tasks"), ("POST", "/api/tasks"), ("GET", "/api/tasks/limits"),
     ("POST", "/api/tasks/{task_id}/pause"), ("DELETE", "/api/tasks/{task_id}"),
     ("GET", "/api/approvals"), ("POST", "/api/approvals/clear"),
@@ -1921,6 +1922,27 @@ async def workbench_view(token: str, path: str, request: Request):
     if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
         ctype += "; charset=utf-8"
     return Response(base64.b64decode(result.get("data") or ""), media_type=ctype, headers=headers)
+
+
+@app.get("/api/workbench/github", dependencies=[Depends(require_api_key)])
+async def workbench_github_status(request: Request):
+    """Whether this person has given FreeHand a GitHub key (never the key)."""
+    from core.tools import workbench
+    return workbench.github_key_status(_workbench_person(request))
+
+
+@app.post("/api/workbench/github", dependencies=[Depends(require_api_key)])
+async def workbench_github_save_key(request: Request):
+    from core.tools import workbench
+    person = _workbench_person(request)
+    body = await request.json() or {}
+    return _workbench_answer(await workbench.save_github_key(person, str(body.get("key") or "")))
+
+
+@app.delete("/api/workbench/github", dependencies=[Depends(require_api_key)])
+async def workbench_github_forget_key(request: Request):
+    from core.tools import workbench
+    return workbench.forget_github_key(_workbench_person(request))
 
 
 @app.get("/api/workbench/link", dependencies=[Depends(require_api_key)])

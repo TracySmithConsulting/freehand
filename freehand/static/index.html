@@ -1794,6 +1794,21 @@
           <div id="wbp-changes-list"></div>
         </div>
       </div>
+      <h3 id="wbp-github-heading">GitHub</h3>
+      <p class="hint">For people who code: FreeHand can copy a project in from GitHub and save changes back,
+        asking you each time. Public projects copy without a key. To save to GitHub, give FreeHand a key:
+        on GitHub, make a
+        <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">fine-grained
+        key (opens GitHub in a new tab)</a>, choose the projects it may use, and allow
+        Contents: read and write, and Pull requests: read and write. FreeHand keeps it locked away and lends
+        it to one copy or save at a time. Only you can use your key.</p>
+      <p id="wbp-github-state" role="status" aria-live="polite"></p>
+      <div class="form-group">
+        <label for="wbp-github-key">GitHub key</label>
+        <input type="password" id="wbp-github-key" autocomplete="off" spellcheck="false">
+      </div>
+      <button type="button" id="wbp-github-save">Save the key</button>
+      <button type="button" class="secondary" id="wbp-github-forget" hidden>Remove the key</button>
     </section>
 
     <section id="people" data-page data-advanced data-owner-only aria-labelledby="people-heading">
@@ -7420,6 +7435,7 @@
               if (keep && d.projects.some(function(p) { return p.name === keep; })) select.value = keep;
               status(d.projects.length ? '' : 'No projects yet. Ask FreeHand to make something, for example a little web page.');
               loadProject();
+              loadGithub();
               if (wanted && window.revealSection) window.revealSection('workbench', true);
               wanted = false;
             });
@@ -7443,6 +7459,34 @@
         el('wbp-open').onclick = function() { getLink('', 'Open the page from ' + el('wbp-project').value); };
         el('wbp-zip').onclick = function() { getLink('&whole=1', 'Download ' + el('wbp-project').value + ' as a zip file'); };
         el('wbp-project').onchange = function() { el('wbp-link').textContent = ''; loadProject(); };
+        function showGithub(d) {
+          el('wbp-github-state').textContent = d.saved
+            ? 'A GitHub key is saved' + (d.login ? ', for ' + d.login : '') + '. To change it, paste a new one.'
+            : 'No GitHub key yet.';
+          el('wbp-github-forget').hidden = !d.saved;
+        }
+        function loadGithub() {
+          if (!el('wbp-github-state')) return;
+          apiFetch('/api/workbench/github').then(json).then(showGithub).catch(function() {});
+        }
+        if (el('wbp-github-save')) {
+          el('wbp-github-save').onclick = function() {
+            var input = el('wbp-github-key');
+            if (!input.value.trim()) { el('wbp-github-state').textContent = 'Paste the key first.'; input.focus(); return; }
+            el('wbp-github-state').textContent = 'Checking the key with GitHub...';
+            apiFetch('/api/workbench/github', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                               body: JSON.stringify({key: input.value.trim()})})
+              .then(json).then(function(d) { input.value = ''; showGithub(d); })
+              .catch(function(e) { el('wbp-github-state').textContent = e.message || 'The key could not be saved.'; });
+          };
+          el('wbp-github-forget').onclick = function() {
+            apiFetch('/api/workbench/github', {method: 'DELETE'}).then(json).then(function(d) {
+              showGithub(d);
+              el('wbp-github-state').textContent = 'The GitHub key is removed. FreeHand can still copy public projects.';
+              el('wbp-github-key').focus();
+            }).catch(function(e) { el('wbp-github-state').textContent = e.message || 'The key could not be removed.'; });
+          };
+        }
         el('wbp-refresh').onclick = loadWorkbench;
         window.addEventListener('hashchange', function() { if (location.hash === '#workbench') loadWorkbench(); });
         window.loadWorkbench = loadWorkbench;
