@@ -304,3 +304,115 @@ class TestSignInAsksWhichAccount:
         ms = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?prompt=consent"
         zoom = "https://zoom.us/oauth/authorize?state=s"
         assert ask_which_account(ms) == ms and ask_which_account(zoom) == zoom
+
+
+class TestKeyForm:
+    """Dec 2026: apps that sign in with a key (WordPress's application
+    password) get FreeHand's own form in the sign-in window. OC's page asked
+    for OC's admin token, which people never have."""
+
+    FORM = {"service": "wordpress", "name": "WordPress", "auth_type": "api_key", "fields": [
+        {"key": "apiKey", "label": "Application Password", "secret": True, "required": True,
+         "placeholder": "xxxx", "description": "From Users > Profile."},
+        {"key": "siteUrl", "label": "Site URL", "secret": False, "required": True,
+         "placeholder": "https://example.com", "description": "<b>Your</b> site"},
+        {"key": "username", "label": "Username", "secret": False, "required": True,
+         "placeholder": "editor", "description": ""}]}
+
+    def _open(self, client, saved, answer=(True, "")):
+        def connect(service, name, kind, values):
+            saved.append((service, name, kind, values))
+            return answer
+        return (
+            patch.object(broker_mod, "is_known_to_open_connector", lambda svc: True),
+            patch.object(broker_mod, "get_client_credentials", lambda svc: (None, None, "none")),
+            patch.object(oc_mod, "start_oauth_connection", lambda svc, name: (None, "oauth_client_config_required")),
+            patch.object(oc_mod, "key_form", lambda svc: dict(self.FORM) if svc == "wordpress" else None),
+            patch.object(oc_mod, "connect_with_key", connect),
+        )
+
+    @staticmethod
+    def _pass(page):
+        import re
+        return re.search(r"name='form_pass' value='([^']+)'", page).group(1)
+
+    def test_the_form_asks_for_the_apps_own_fields(self, client):
+        a, b, c, d, e = self._open(client, [])
+        with a, b, c, d, e:
+            r = client.get("/api/integrations/wordpress/authorize?label=Blog", headers={"Accept": "text/html"})
+        page = r.text
+        assert r.status_code == 200 and "<h1>Connect WordPress</h1>" in page
+        assert "<label for='f0'>Application Password</label>" in page and "type='password'" in page
+        assert "Site URL" in page and "Username" in page and "admin token" not in page.lower()
+        assert "&lt;b&gt;Your&lt;/b&gt;" in page  # the app's words are shown as text
+        assert "form-action 'self'" in r.headers["content-security-policy"]
+
+    def test_the_answer_is_saved_in_openconnector_once(self, client):
+        saved = []
+        a, b, c, d, e = self._open(client, saved)
+        with a, b, c, d, e:
+            page = client.get("/api/integrations/wordpress/authorize?label=Blog", headers={"Accept": "text/html"}).text
+            form = {"form_pass": self._pass(page), "apiKey": "abcd efgh", "siteUrl": " https://blog.example ",
+                    "username": "tracy"}
+            done = client.post("/api/integrations/wordpress/key", data=form)
+            again = client.post("/api/integrations/wordpress/key", data=form)
+        assert done.status_code == 200 and "WordPress is connected" in done.text
+        assert saved == [("wordpress", "Blog", "api_key",
+                          {"apiKey": "abcd efgh", "siteUrl": "https://blog.example", "username": "tracy"})]
+        assert again.status_code == 403 and len(saved) == 1  # the pass works once
+
+    def test_a_refusal_shows_the_form_again_without_the_password(self, client):
+        saved = []
+        a, b, c, d, e = self._open(client, saved, answer=(False, "WordPress said the password is wrong."))
+        with a, b, c, d, e:
+            page = client.get("/api/integrations/wordpress/authorize", headers={"Accept": "text/html"}).text
+            r = client.post("/api/integrations/wordpress/key", data={
+                "form_pass": self._pass(page), "apiKey": "SECRETPW", "siteUrl": "https://blog.example",
+                "username": "tracy"})
+            missing = client.post("/api/integrations/wordpress/key", data={
+                "form_pass": self._pass(r.text), "apiKey": "", "siteUrl": "x", "username": "y"})
+        assert r.status_code == 400 and "password is wrong" in r.text and "role='alert'" in r.text
+        assert "SECRETPW" not in r.text and "value='https://blog.example'" in r.text
+        assert "Application Password is needed" in missing.text and len(saved) == 1
+
+    def test_a_made_up_pass_or_another_app_is_refused(self, client):
+        saved = []
+        a, b, c, d, e = self._open(client, saved)
+        with a, b, c, d, e:
+            page = client.get("/api/integrations/wordpress/authorize", headers={"Accept": "text/html"}).text
+            other = client.post("/api/integrations/github/key", data={"form_pass": self._pass(page), "apiKey": "x"})
+            made_up = client.post("/api/integrations/wordpress/key", data={"form_pass": "guess", "apiKey": "x"})
+        assert other.status_code == 403 and made_up.status_code == 403 and saved == []
+
+    def test_apps_without_a_key_form_still_go_to_openconnector(self, client):
+        a, b, c, d, e = self._open(client, [])
+        with a, b, c, d, e:
+            r = client.get("/api/integrations/linear/authorize", headers={"Accept": "text/html"},
+                           follow_redirects=False)
+        assert r.status_code == 302
+
+
+def test_the_key_form_fields_come_from_openconnector(monkeypatch):
+    provider = {"displayName": "WordPress", "auth": [
+        {"type": "oauth2"},
+        {"type": "api_key", "label": "Application Password", "placeholder": "xxxx", "description": "d",
+         "extraFields": [{"key": "siteUrl", "label": "Site URL", "required": True, "secret": False}]}]}
+    monkeypatch.setattr(oc_mod, "_admin_request", lambda method, path, body=None, timeout=10.0: (200, provider))
+    form = oc_mod.key_form("wordpress")
+    assert form["auth_type"] == "api_key" and [f["key"] for f in form["fields"]] == ["apiKey", "siteUrl"]
+    assert form["fields"][0]["secret"] and not form["fields"][1]["secret"]
+    monkeypatch.setattr(oc_mod, "_admin_request", lambda *a, **k: (200, {"auth": [{"type": "oauth2"}]}))
+    assert oc_mod.key_form("zoom") is None
+    sent = []
+    monkeypatch.setattr(oc_mod, "_admin_request", lambda method, path, body=None, timeout=10.0: (
+        sent.append((method, path, body)) or (400, {"error": {"message": "Invalid credentials."}})))
+    assert oc_mod.connect_with_key("wordpress", "Blog", "api_key", {"apiKey": "k"}) == (False, "Invalid credentials.")
+    assert sent == [("PUT", "/api/connections/wordpress",
+                     {"authType": "api_key", "connectionName": "Blog", "values": {"apiKey": "k"}})]
+    assert oc_mod.connect_with_key("wordpress", "has space", "api_key", {})[0] is False
+
+
+def test_freehand_lets_the_key_forms_answer_through_to_its_own_check():
+    from server import app
+    r = TestClient(app).post("/api/integrations/wordpress/key", data={"form_pass": "guess", "apiKey": "x"})
+    assert r.status_code == 403 and "Start again" in r.text  # not 401: the form's pass is what's checked

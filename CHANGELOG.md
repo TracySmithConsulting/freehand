@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Apps that connect with a key could not be connected.** WordPress
+  (with an application password), and other apps that use a key instead
+  of a sign-in page, sent people to OpenConnector's own page, which first
+  asks for OpenConnector's admin token, something people never have.
+  Now FreeHand shows its own form in the sign-in window, with the app's
+  own fields (for WordPress: the application password, the site's
+  address and the username), and saves them through OpenConnector, which
+  checks them with the app. The form works once, for 15 minutes.
+
 ### Security
 
 The first two items below reach Windows in the FreeHand app 0.6.0

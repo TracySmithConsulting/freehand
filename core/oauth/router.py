@@ -4,6 +4,7 @@ import secrets
 import sys
 import urllib.parse
 from pathlib import Path
+from typing import Optional
 from datetime import datetime, timezone
 
 import aiohttp
@@ -518,6 +519,92 @@ def _simple_page(title: str, message: str, status_code: int) -> HTMLResponse:
     )
 
 
+# Apps that sign in with a key (WordPress's application password, and the
+# like): FreeHand's own form, in the sign-in window. OC's page would ask
+# for OC's admin token first, which people never have. The form carries a
+# one-time pass of its own (the window can't send FreeHand's key), good
+# for fifteen minutes.
+_key_forms: dict = {}
+KEY_FORM_SECONDS = 900
+_KEY_FORM_HEADERS = {"Content-Security-Policy": PAGE_HEADERS["Content-Security-Policy"].replace(
+    "form-action 'none'", "form-action 'self'"), "Cache-Control": "no-store"}
+
+
+def _key_form_page(form: dict, label: str, error: str = "", kept: Optional[dict] = None) -> HTMLResponse:
+    import time
+    now = time.monotonic()
+    for t, entry in list(_key_forms.items()):
+        if entry["expires"] < now:
+            _key_forms.pop(t, None)
+    token = secrets.token_urlsafe(24)
+    _key_forms[token] = {"expires": now + KEY_FORM_SECONDS, "service": form["service"], "label": label,
+                         "form": form}
+    name, kept = form["name"], kept or {}
+    rows = []
+    for i, f in enumerate(form["fields"]):
+        fid = f"f{i}"
+        help_id = f"{fid}-help"
+        value = "" if f["secret"] else kept.get(f["key"], "")
+        rows.append(
+            f"<p><label for='{fid}'>{_h(f['label'])}</label><br>"
+            f"<input id='{fid}' name='{_h(f['key'])}' type='{'password' if f['secret'] else 'text'}' "
+            f"value='{_h(value)}' placeholder='{_h(f['placeholder'])}' autocomplete='off' spellcheck='false' "
+            f"{'required ' if f['required'] else ''}aria-describedby='{help_id}' style='width:100%;font-size:1rem'>"
+            f"<br><small id='{help_id}'>{_h(f['description'])}</small></p>")
+    shown = "your main account" if label == "default" else f"the account named {label}"
+    problem = (f"<p role='alert' style='color:#a00'><strong>That didn't work:</strong> {_h(error)}</p>"
+               if error else "")
+    return HTMLResponse(
+        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+        f"<title>Connect {_h(name)}</title></head>"
+        "<body style='font-family:system-ui;padding:2rem;max-width:40rem'>"
+        f"<h1>Connect {_h(name)}</h1>{problem}"
+        f"<p>{_h(name)} connects with a key instead of a sign-in page. Fill in these details for {_h(shown)}. "
+        f"FreeHand checks them with {_h(name)} and keeps them locked away.</p>"
+        f"<form method='post' action='/api/integrations/{_h(urllib.parse.quote(form['service'], safe=''))}/key'>"
+        f"<input type='hidden' name='form_pass' value='{token}'>{''.join(rows)}"
+        "<p><button type='submit'>Connect</button></p></form>"
+        "<p><button type='button' id='close'>Close this window</button></p>"
+        f"<script>{_CLOSE_BUTTON}</script></body></html>",
+        status_code=400 if error else 200, headers=_KEY_FORM_HEADERS)
+
+
+@router.post("/{service}/key")
+async def save_key_form(service: str, request: Request):
+    """The key form's answer (no FreeHand key: the form's one-time pass)."""
+    import time
+    from core.oauth import open_connector as _oc
+    body = await request.body()
+    if len(body) > 20_000:
+        return _simple_page("Too much", "That's more than a key form holds.", 413)
+    answers = {k: v[0] for k, v in urllib.parse.parse_qs(body.decode("utf-8", "replace"),
+                                                         keep_blank_values=True).items()}
+    entry = _key_forms.pop(answers.pop("form_pass", ""), None)
+    if not entry or entry["expires"] < time.monotonic() or entry["service"] != service.lower():
+        return _simple_page("Start again", "This form has run out or was already used. Close this window and "
+                            "choose Connect in FreeHand again.", 403)
+    form, label = entry["form"], entry["label"]
+    values = {}
+    for f in form["fields"]:
+        value = answers.get(f["key"], "").strip()
+        if f["required"] and not value:
+            return _key_form_page(form, label, f"{f['label']} is needed.", answers)
+        if value:
+            values[f["key"]] = value
+    worked, why = _oc.connect_with_key(form["service"], label, form["auth_type"], values)
+    if not worked:
+        return _key_form_page(form, label, why, answers)
+    return HTMLResponse(
+        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+        f"<title>{_h(form['name'])} is connected</title></head>"
+        "<body style='font-family:system-ui;padding:2rem;max-width:40rem'>"
+        f"<h1 role='status'>{_h(form['name'])} is connected</h1>"
+        "<p>You can close this window and go back to FreeHand. It closes by itself in a few seconds.</p>"
+        "<p><button type='button' id='close'>Close this window</button></p>"
+        f"<script>{_CLOSE_BUTTON}</script><script>{_CLOSE_SOON}</script></body></html>",
+        headers={"Cache-Control": "no-store"})
+
+
 def _open_connector_connect(service: str, label: str, request: Request):
     """Connect an OpenConnector app without OC's admin console.
 
@@ -546,6 +633,10 @@ def _open_connector_connect(service: str, label: str, request: Request):
     if url:
         return RedirectResponse(url, status_code=302)
 
+    if error in ("unsupported_auth_type", "oauth_client_config_required"):
+        form = _oc.key_form(service)
+        if form and _wants_html(request):
+            return _key_form_page(form, name)
     if error in ("no_admin_token", "unsupported_auth_type", "oauth_client_config_required"):
         # No way to start it from here: an API-key app, an OAuth app that
         # isn't set up in OC yet, or no admin token. OC's page handles these.
