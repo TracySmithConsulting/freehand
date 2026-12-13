@@ -1786,6 +1786,7 @@
         <button type="button" class="secondary" id="wbp-zip">Download the whole project</button>
         <p id="wbp-link" aria-live="polite"></p>
         <h3 id="wbp-plan-heading">Plan</h3>
+        <p id="wbp-goal"></p>
         <ol id="wbp-plan" aria-labelledby="wbp-plan-heading"></ol>
         <h3 id="wbp-snaps-heading">Changes, newest first</h3>
         <ul id="wbp-snaps" aria-labelledby="wbp-snaps-heading"></ul>
@@ -1800,7 +1801,8 @@
         on GitHub, make a
         <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">fine-grained
         key (opens GitHub in a new tab)</a>, choose the projects it may use, and allow
-        Contents: read and write, and Pull requests: read and write. FreeHand keeps it locked away and lends
+        Contents: read and write, and Pull requests: read and write (and Issues: read and write, if FreeHand should
+        put a plan's features on GitHub). FreeHand keeps it locked away and lends
         it to one copy or save at a time. Only you can use your key.</p>
       <p id="wbp-github-state" role="status" aria-live="polite"></p>
       <div class="form-group">
@@ -7390,10 +7392,14 @@
           apiFetch('/api/workbench/project?name=' + encodeURIComponent(name)).then(json).then(function(d) {
             el('wbp-detail').hidden = false;
             var plan = el('wbp-plan'); plan.innerHTML = '';
+            el('wbp-goal').textContent = d.goal && d.goal.what ? 'Goal: ' + d.goal.what +
+              (d.goal.who ? '. For: ' + d.goal.who : '') + (d.goal.check ? '. We\'ll know it works when: ' + d.goal.check : '') : '';
             if (!d.plan.length) { var e = document.createElement('li'); e.textContent = 'No plan: FreeHand makes one for bigger jobs.'; plan.appendChild(e); }
             d.plan.forEach(function(s) {
               var li = document.createElement('li');
-              li.textContent = s.step + ' (' + s.status + ')';
+              li.textContent = s.step + ' (' + s.status + ')' + (s.issue ? ', GitHub issue ' + s.issue : '') +
+                (s.check ? '. How we\'ll know it works: ' + s.check : '') +
+                (s.proof ? '. Checked by running: ' + s.proof : '');
               plan.appendChild(li);
             });
             var snaps = el('wbp-snaps'); snaps.innerHTML = '';

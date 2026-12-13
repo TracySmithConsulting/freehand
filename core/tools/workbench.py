@@ -123,14 +123,26 @@ async def use(tool: str, args: dict) -> dict:
         "workbench_write": ("write", ("project", "path", "content")),
         "workbench_edit": ("edit", ("project", "path", "old", "new", "replace_all")),
     }
+    person = people_current()
+    project = str(a.get("project") or "")
     if tool == "workbench_project":
-        if (a.get("action") or "list") == "create":
+        action = a.get("action") or "list"
+        if action == "create":
             result = await call("create", {"project": a.get("name", "")})
+        elif action == "map":
+            result = await call("map", {"project": a.get("name") or project})
         else:
             result = await call("projects")
+    elif tool == "workbench_edit" and not seen(person, project, a.get("path")):
+        return with_words(tool, a, {"error": (
+            f"Read {a.get('path')} first (workbench_read), so the change fits what's really there. "
+            "FreeHand only changes files it has read in this job.")})
     elif tool in simple:
         op, keys = simple[tool]
-        result = await call(op, {k: a.get(k) for k in keys})
+        args_out = {k: a.get(k) for k in keys}
+        if tool == "workbench_write" and not seen(person, project, a.get("path")):
+            args_out["only_new"] = True
+        result = await call(op, args_out)
     elif tool == "workbench_undo":
         if (a.get("action") or "list") == "go_back":
             result = await call("undo", {"project": a.get("project", ""), "to": a.get("snapshot", "")})
@@ -144,16 +156,19 @@ async def use(tool: str, args: dict) -> dict:
                                bool(a.get("from_requirements")))
     elif tool == "workbench_github_copy":
         result = await github_copy(a.get("repo", ""), a.get("project", "") or "")
+        if isinstance(result, dict) and not result.get("error"):
+            found = await call("map", {"project": result.get("project")})
+            if not found.get("error"):
+                result["map"] = found
     elif tool == "workbench_github_save":
         result = await github_save(a)
     elif tool == "workbench_show":
         result = await show(a.get("project", ""), a.get("path", "") or "", bool(a.get("download")))
     elif tool == "workbench_plan":
-        steps = a.get("steps")
-        result = await call("plan", {"project": a.get("project", ""),
-                                     **({"steps": steps} if isinstance(steps, list) else {})})
+        result = await update_plan(person, a)
     else:
         return {"error": f"There's no workbench tool called {tool}."}
+    note(person, tool, a, result)
     return with_words(tool, a, result)
 
 
@@ -169,7 +184,8 @@ async def use(tool: str, args: dict) -> dict:
 GATE = os.environ.get("FREEHAND_WORKBENCH_GATE", "http://workbench-gate").rstrip("/")
 GATE_CONTROL_PORT, GATE_PROXY_PORT = 3129, 3128
 OSV_URL = "https://api.osv.dev/v1/querybatch"
-EDGE_TOOLS = ("workbench_run", "workbench_install", "workbench_github_copy", "workbench_github_save")
+EDGE_TOOLS = ("workbench_run", "workbench_install", "workbench_github_copy", "workbench_github_save",
+              "workbench_plan")  # the plan only when it would open GitHub issues
 
 _PY_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[A-Za-z0-9,._-]+\])?"
                       r"(?:(?:==|>=|<=|~=|!=|<|>)[A-Za-z0-9.*+!_-]+)?$")
@@ -296,6 +312,24 @@ async def ask_first(tool: str, args: dict) -> Optional[dict]:
         return {"ask": (f"Install {what} packages into the workbench project {project}: {', '.join(specs)}.\n"
                         "Each was checked against the public list of harmful packages (OSV): none is on it.\n"
                         "The workbench uses the internet only for this, and it's switched off again afterwards.")}
+    if tool == "workbench_plan":
+        if not a.get("to_github"):
+            return None
+        if not github_key_status(people_current())["saved"]:
+            return {"refuse": "To put the features on GitHub, FreeHand needs the person's GitHub key first."}
+        found = await call("git_status", {"project": project})
+        if found.get("error"):
+            return {"refuse": found["error"]}
+        current = await call("plan", {"project": project})
+        steps = a.get("steps") if isinstance(a.get("steps"), list) else current.get("plan") or []
+        had = {s["step"] for s in current.get("plan") or [] if s.get("issue")}
+        new = [str(s.get("step") if isinstance(s, dict) else s)[:120] for s in steps]
+        new = [t for t in new if t and t not in had]
+        if not new:
+            return {"refuse": "Every feature in the plan is on GitHub already."}
+        listed = "\n".join(f"- {t}" for t in new[:20])
+        return {"ask": (f"Open {len(new)} issue{'s' if len(new) != 1 else ''} on GitHub, in {found['repo']}, one for "
+                        f"each feature of the plan:\n{listed}\nAnyone who can see the project can see them.")}
     if tool == "workbench_github_copy":
         repo = _repo_name(a.get("repo"))
         if not repo:
@@ -546,7 +580,8 @@ async def github_save(a: dict) -> dict:
     status_code, made = await _github_api("POST", f"/repos/{saved['repo']}/pulls", key, {
         "title": str(a.get("title") or a.get("message") or "Changes from FreeHand")[:200],
         "head": branch, "base": base,
-        "body": str(a.get("description") or a.get("message") or "")[:5000] + "\n\nMade with FreeHand's workbench."})
+        "body": str(a.get("description") or a.get("message") or "")[:5000] + await _closes(project)
+        + "\n\nMade with FreeHand's workbench."})
     if status_code == 201 and isinstance(made, dict):
         saved["pull_request"] = {"number": made.get("number"), "url": made.get("html_url")}
     elif status_code == 422:
@@ -555,6 +590,168 @@ async def github_save(a: dict) -> dict:
         saved["pull_request_note"] = ("The changes are on GitHub, but the pull request couldn't be opened. Check "
                                       "the key may open pull requests (Pull requests: read and write).")
     return saved
+
+
+# ── Working well (stage 6) ───────────────────────────────────────────
+# Good code needs a clear goal, small pieces, looking before changing, and
+# proof that it works. A strong model does much of that unasked; a weaker
+# one doesn't. So FreeHand gives every model the same way of working, and
+# the tools hold it to the parts that matter most: a file is read before
+# it's changed, and a feature is done only after something ran and worked
+# since the last change. The reply then says what was checked.
+
+WAY_OF_WORKING = """
+
+How to work in the workbench (this matters more than speed):
+1. Know the goal. Before a new job that's more than a small change, ask the person (ask_user) up to three short questions: what it should do, who will use it, and how they'll know it works. Save the answers as the plan's goal. Don't ask them technical questions they can't judge: choose sensibly and say what you chose.
+2. Break it into features. For a bigger job, the plan is a list of small features, each one something that can be tried on its own, with its check (how you'll know it works). Work on one feature at a time. If the project came from GitHub and the person has a GitHub key, you may offer to put the features on GitHub as issues (workbench_plan with to_github).
+3. Look before changing. In a project you didn't write in this job, look at its map first (workbench_project, action map) and read a file before changing it. Use only files, functions and packages you've seen in the project or know for certain exist; never guess a name.
+4. Prove it. After a change, run something that shows it works: the project's tests, the program, or a quick check that exercises the change. Mark a feature done only after that; FreeHand won't accept it otherwise. When something fails, read the error, fix the cause and run it again. After three tries at the same problem, stop and tell the person plainly what's wrong.
+5. Be honest in the reply. Say what you checked and how, and what you couldn't check. Never say it works if you didn't see it work."""
+
+WEAKER_MODEL = re.compile(r"(haiku|mini|nano|small|lite|tiny|flash-8b|gemma|phi-?\d|"
+                          r"(^|[^0-9.])(0?\.?[1-9]|1[0-4])b($|[^a-z]))", re.I)
+MODEL_NOTE = ("\n6. This FreeHand uses {model}, a smaller AI model. Once, in one short sentence, tell the person "
+              "that coding goes better with a stronger model, which the owner can choose in Settings.")
+PROVE_NUDGE = ("You changed {what} but nothing has run and worked since. Before you answer, run something that "
+               "shows the change works (workbench_run). If it truly can't be run, say plainly in your reply "
+               "what isn't checked yet.")
+
+_seen: dict = {}       # (person, project) -> paths read or written in this job
+_changed: dict = {}    # (person, project) -> the change count when it last changed, unproven
+_proof: dict = {}      # (person, project) -> the last command that ran and worked after a change
+_told_model: dict = {} # person -> the day they were told about their model
+_changes = [0]
+
+
+def _path(path) -> str:
+    text = str(path or "").strip().replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    return text
+
+
+def seen(person: str, project: str, path) -> bool:
+    return _path(path) in _seen.get((person, project), set())
+
+
+def weaker_model(model: str) -> bool:
+    return bool(WEAKER_MODEL.search(str(model or "")))
+
+
+def way_of_working(person: str, model: str) -> str:
+    """What's added to the AI's instructions whenever the workbench tools
+    are offered."""
+    import datetime
+    text = WAY_OF_WORKING
+    today = datetime.date.today().isoformat()
+    if weaker_model(model) and _told_model.get(person) != today:
+        _told_model[person] = today
+        text += MODEL_NOTE.format(model=model)
+    return text
+
+
+def change_mark() -> int:
+    """Where the changes count stands; unproven_since(person, mark) then
+    tells what changed after it without a working run."""
+    return _changes[0]
+
+
+def unproven_since(person: str, mark: int) -> list:
+    return sorted(p for (who, p), at in _changed.items() if who == person and at > mark)
+
+
+def note(person: str, tool: str, a: dict, r: dict) -> None:
+    """Keep track of what was read, changed and proved, per person and project."""
+    if not isinstance(r, dict) or r.get("error"):
+        return
+    project = str(r.get("project") or a.get("project") or "")
+    key = (person, project)
+    if len(_seen) > 500:
+        _seen.clear()
+    if tool in ("workbench_read", "workbench_write", "workbench_edit"):
+        _seen.setdefault(key, set()).add(_path(r.get("path") or a.get("path")))
+    changed = tool in ("workbench_write", "workbench_edit") or (
+        tool == "workbench_undo" and (a.get("action") or "list") == "go_back")
+    if tool == "workbench_undo" and changed:
+        _seen.pop(key, None)  # the files are as they were: read them again
+    if tool == "workbench_run":
+        if r.get("worked") and not r.get("files_changed"):
+            _proof[key] = str(r.get("command") or a.get("command") or "")[:200]
+            _changed.pop(key, None)
+        elif r.get("files_changed"):
+            changed = True
+    if changed:
+        _changes[0] += 1
+        _changed[key] = _changes[0]
+        _proof.pop(key, None)
+
+
+async def update_plan(person: str, a: dict) -> dict:
+    project = str(a.get("project") or "")
+    steps, goal = a.get("steps"), a.get("goal")
+    if not isinstance(steps, list) and not isinstance(goal, dict) and not a.get("to_github"):
+        return await call("plan", {"project": project})
+    current = await call("plan", {"project": project})
+    if current.get("error"):
+        return current
+    out = {"project": project}
+    if isinstance(steps, list):
+        was_done = {s["step"] for s in current.get("plan") or [] if s["status"] == "done"}
+        now_done = [str(s.get("step") or "").strip()[:200] for s in steps
+                    if isinstance(s, dict) and s.get("status") == "done"]
+        newly = [t for t in now_done if t and t not in was_done]
+        if newly:
+            key = (person, project)
+            if key in _changed or key not in _proof:
+                check = next((str(s.get("check")) for s in steps if isinstance(s, dict)
+                              and str(s.get("step") or "").strip()[:200] == newly[0] and s.get("check")), "")
+                return {"error": (f"Before marking \"{newly[0]}\" done, run something that shows it works"
+                                  + (f" (its check: {check})" if check else "") + ". Then mark it done.")}
+            out["proofs"] = {t: _proof[key] for t in newly}
+        out["steps"] = [{k: v for k, v in s.items() if k in ("step", "status", "check")} if isinstance(s, dict)
+                        else s for s in steps]
+    if isinstance(goal, dict):
+        out["goal"] = goal
+    result = await call("plan", out)
+    if a.get("to_github") and not result.get("error"):
+        result = await _plan_to_github(person, project, result)
+    return result
+
+
+async def _plan_to_github(person: str, project: str, plan: dict) -> dict:
+    key = _github_key(person)
+    found = await call("git_status", {"project": project})
+    if not key or found.get("error"):
+        return {**plan, "github_note": "The features couldn't be put on GitHub: " + (
+            found.get("error") or "there's no GitHub key.")}
+    repo, goal, made = found["repo"], plan.get("goal") or {}, {}
+    for step in plan.get("plan") or []:
+        if step.get("issue"):
+            continue
+        body = (f"Part of: {goal['what']}\n\n" if goal.get("what") else "") + (
+            f"How we'll know it works: {step['check']}\n\n" if step.get("check") else "") + "From FreeHand's workbench plan."
+        status_code, issue = await _github_api("POST", f"/repos/{repo}/issues", key,
+                                               {"title": step["step"][:200], "body": body})
+        if status_code != 201 or not isinstance(issue, dict):
+            plan["github_note"] = ("Some features couldn't be put on GitHub. Check the key may open issues "
+                                   "(Issues: read and write).")
+            break
+        made[step["step"]] = issue.get("number")
+    if made:
+        plan = {**(await call("plan", {"project": project, "issues": made})), **(
+            {"github_note": plan["github_note"]} if plan.get("github_note") else {})}
+        plan["issues_opened"] = len(made)
+        plan["repo"] = repo
+    return plan
+
+
+async def _closes(project: str) -> str:
+    """'Closes #n' for the plan's done features that are GitHub issues, so
+    merging the pull request closes them."""
+    found = await call("plan", {"project": project})
+    numbers = [s["issue"] for s in found.get("plan") or [] if s.get("issue") and s["status"] == "done"]
+    return ("\n\n" + "\n".join(f"Closes #{n}" for n in numbers)) if numbers else ""
 
 
 # ── Showing results (stage 3): signed links to a page or a download ──
@@ -688,6 +885,10 @@ def said(tool: str, args: dict, r: dict) -> str:
         return "It didn't work: " + str(r["error"])
     project = r.get("project") or args.get("project") or args.get("name") or ""
     if tool == "workbench_project":
+        if "files_count" in r:
+            kinds = ", ".join(list((r.get("kinds") or {}).keys())[:4])
+            return (f"{project} has {r['files_count']} files" + (f", mostly {kinds}" if kinds else "") +
+                    (f", and {r['tests_count']} test files." if r.get("tests_count") else ", and no tests."))
         if r.get("created"):
             return f"Started a new project called {project}."
         names = [p["name"] for p in r.get("projects", [])]
@@ -713,8 +914,10 @@ def said(tool: str, args: dict, r: dict) -> str:
         return (f"Ran {r.get('command')}: it didn't work" + (f". The error was: {error}" if error else "")
                 + f".{files}")
     if tool == "workbench_github_copy":
+        tests = (r.get("map") or {}).get("tests_count")
         return (f"Copied {r.get('copied_from')} into the workbench as {r.get('project')}: "
-                f"{r.get('files')} files, on the {r.get('branch')} branch.")
+                f"{r.get('files')} files, on the {r.get('branch')} branch"
+                + (f", with {tests} test files." if tests else "."))
     if tool == "workbench_github_save":
         out = (f"Saved {r.get('files_count')} file{'s' if r.get('files_count') != 1 else ''} to GitHub: "
                f"{r.get('repo')}, branch {r.get('branch')}.")
@@ -737,10 +940,16 @@ def said(tool: str, args: dict, r: dict) -> str:
         return f"{project} has {len(r.get('snapshots', []))} snapshots to go back to."
     if tool == "workbench_plan":
         steps = r.get("plan") or []
+        goal = (r.get("goal") or {}).get("what")
         if not steps:
-            return "There's no plan yet."
+            return f"The goal: {goal}. No features yet." if goal else "There's no plan yet."
         now = next((s["step"] for s in steps if s["status"] == "doing"), "")
-        return f"The plan: {r.get('done', 0)} of {len(steps)} done." + (f" Now: {now}." if now else "")
+        out = f"The plan: {r.get('done', 0)} of {len(steps)} features done." + (f" Now: {now}." if now else "")
+        if r.get("issues_opened"):
+            out += f" Opened {r['issues_opened']} GitHub issues in {r.get('repo')}."
+        if r.get("github_note"):
+            out += " " + r["github_note"]
+        return out
     if tool == "workbench_search":
         return f"Found it in {len(r.get('found') or [])} places." if r.get("found") else "It isn't in the project."
     if tool == "workbench_show":
@@ -775,10 +984,11 @@ SCHEMAS = {
     "workbench_project": {
         "description": ("The workbench: a sealed box where you write and run programs for the person (web pages, "
                         "scripts, apps). It has Linux, Python 3 and git, and nothing of theirs except their projects. "
-                        "It has no internet unless the person says yes (workbench_install for packages). List their projects, or start a new one."),
+                        "It has no internet unless the person says yes (workbench_install for packages). List their projects, start a new one, "
+                        "or map one (what's in it and how it runs: look at the map before changing a project you didn't write)."),
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["list", "create"]},
-            "name": {"type": "string", "description": "The new project's name"}},
+            "action": {"type": "string", "enum": ["list", "create", "map"]},
+            "name": {"type": "string", "description": "The project's name (to create or map)"}},
             "required": ["action"]},
     },
     "workbench_read": {
@@ -876,13 +1086,24 @@ SCHEMAS = {
             "required": ["project"]},
     },
     "workbench_plan": {
-        "description": ("For a job with several steps: write the plan as a short list the person can read, and "
-                        "update it as you go (give the whole list each time). Without steps, reads it."),
+        "description": ("The plan for a bigger job, for the person to read: its goal, and its features (small "
+                        "pieces that can each be tried on their own, each with its check: how you'll know it works). "
+                        "Update it as you go, giving the whole list each time. A feature can be marked done only "
+                        "after something ran and worked since the last change. to_github: true opens a GitHub issue "
+                        "for each feature (a project copied from GitHub; asks the person first). With nothing "
+                        "else, reads the plan."),
         "parameters": {"type": "object", "properties": {
             "project": {"type": "string"},
+            "goal": {"type": "object", "properties": {
+                "what": {"type": "string", "description": "What it should do, in the person's words"},
+                "who": {"type": "string", "description": "Who will use it"},
+                "check": {"type": "string", "description": "How the person will know it works"}}},
             "steps": {"type": "array", "items": {"type": "object", "properties": {
-                "step": {"type": "string"}, "status": {"type": "string", "enum": ["to do", "doing", "done"]}},
-                "required": ["step", "status"]}}},
+                "step": {"type": "string", "description": "The feature, in a short sentence"},
+                "status": {"type": "string", "enum": ["to do", "doing", "done"]},
+                "check": {"type": "string", "description": "How you'll know it works"}},
+                "required": ["step", "status"]}},
+            "to_github": {"type": "boolean"}},
             "required": ["project"]},
     },
 }

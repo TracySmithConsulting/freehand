@@ -266,7 +266,8 @@ def parse_tool_call(message: dict) -> Optional[dict]:
 
 
 # The workbench tools that may ask first (core/tools/workbench.py keeps the list).
-_workbench_edge_tools = ("workbench_run", "workbench_install", "workbench_github_copy", "workbench_github_save")
+_workbench_edge_tools = ("workbench_run", "workbench_install", "workbench_github_copy", "workbench_github_save",
+                         "workbench_plan")
 
 
 async def _workbench_ask_first(tool: str, args: dict):
@@ -859,6 +860,17 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
                                                   also=working)
     if not job and not delegated:
         tools = [*tools, ask_user.schema()]
+    # Coding in the workbench: the same good way of working for every model
+    # (core/tools/workbench.py, stage 6), and a mark to tell what this
+    # request changed without proving it.
+    workbench_mark = None
+    if any(t["function"]["name"].startswith("workbench_") for t in tools):
+        from core.tools import workbench as _workbench
+        from core import people as _wb_people
+        messages[0]["content"] += _workbench.way_of_working(
+            _wb_people.current(), (model_cfg or get_llm_config()).get("model", ""))
+        workbench_mark = _workbench.change_mark()
+    proof_asked = False
     # A child: telling their parents when FreeHand is worried (core/children.py).
     if not job and not member and _children.is_child():
         tools.append(_children.alert_schema())
@@ -967,6 +979,21 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
 
         tool_call = parse_tool_call(llm_resp)
         if not tool_call:
+            # Changed something in the workbench but nothing ran and worked
+            # since? Once, before the answer, ask for the proof (stage 6).
+            if workbench_mark is not None and not proof_asked and not progress.stop_asked():
+                from core.tools import workbench as _workbench
+                from core import people as _wb_people
+                unproven = _workbench.unproven_since(_wb_people.current(), workbench_mark)
+                if unproven:
+                    proof_asked = True
+                    work_turns += 1
+                    max_turns = max(max_turns, work_turns + 3)
+                    progress.say("Checking the changes work before answering")
+                    messages.append({"role": "assistant", "content": llm_resp.get("content", "") or ""})
+                    messages.append({"role": "user", "content": _workbench.PROVE_NUDGE.format(
+                        what=", ".join(unproven))})
+                    continue
             # No tool call — this is the final response
             final_response["text"] = strip_reasoning(llm_resp.get("content", "") or "")
             break
@@ -1079,6 +1106,11 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
             # A long document takes many steps (read a part, edit, check),
             # so allow up to 15 before stopping to report back.
             max_turns = max(max_turns, 15)
+        if tool_name.startswith("workbench_"):
+            # Coding well is look, change, run, fix, run again: five steps
+            # cut it off before the proof (stage 6). The cost shows while it
+            # works, and Stop is there.
+            max_turns = max(max_turns, 25)
 
         # ── Detect stuck loops: same tool + same args called repeatedly ──
         call_key = f"{tool_name}|{json.dumps(tool_args, sort_keys=True)}"

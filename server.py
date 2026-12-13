@@ -1974,7 +1974,7 @@ async def workbench_project(name: str, request: Request):
     person = _workbench_person(request)
     snaps = _workbench_answer(await workbench.call("snapshots", {"project": name}, person=person))
     plan = await workbench.call("plan", {"project": name}, person=person)
-    return {**snaps, "plan": plan.get("plan", []), "plan_done": plan.get("done", 0)}
+    return {**snaps, "plan": plan.get("plan", []), "plan_done": plan.get("done", 0), "goal": plan.get("goal") or {}}
 
 
 @app.get("/api/workbench/changes", dependencies=[Depends(require_api_key)])

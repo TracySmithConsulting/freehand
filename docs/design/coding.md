@@ -1,6 +1,6 @@
 # Coding with FreeHand: a safe box, with undo
 
-Status: Tracy's decisions are at the end (12 December 2026). All five
+Status: Tracy's decisions are at the end (12 December 2026). All six
 stages are built: `workbench/` (the box, its command service and its
 internet gate), the
 tools in `core/tools/workbench.py`, the switch in Settings, and the
@@ -183,6 +183,9 @@ added later if people ask.
 5. **GitHub, for people who code.** Copy a project in, and push or open a
    pull request after asking, using the person's own GitHub key. The key
    is handed to one push at a time, never stored in the box.
+6. **Working well, whatever the model.** A clear goal, the job broken
+   into features, looking before changing, and proof that it works,
+   built into the tools so a weaker model is held to them too.
 
 Each stage has tests, and stage 1 is tried in a throwaway setup first,
 never on Tracy's own FreeHand.
@@ -331,6 +334,47 @@ never on Tracy's own FreeHand.
   gate was open for GitHub, example.com was refused, and once shut,
   nothing got through. Pushing to the real GitHub wasn't tried, because
   that needs someone's key: the first real save is worth watching.
+
+### What stage 6 does
+
+Tracy's point (13 December 2026): good code depends on the model and on
+knowing what you want, and people who don't know that will just say
+FreeHand isn't good at coding. So the workbench now gives every model
+the same way of working, and the tools enforce the parts that matter
+most, because weaker models forget instructions.
+
+- **The way of working** goes into the AI's instructions whenever the
+  workbench tools are offered: know the goal, break the job into
+  features, look before changing, prove it, and say honestly what was
+  and wasn't checked.
+- **The goal.** Before a new job that's more than a small change, the AI
+  asks up to three plain questions: what it should do, who will use it,
+  and how they'll know it works. The answers are the plan's goal, shown
+  on the Workbench page. Technical choices are the AI's to make and
+  explain, not the person's to answer.
+- **Features.** A bigger job's plan is a list of small features, each
+  with its check (how we'll know it works), worked on one at a time.
+  For a project copied from GitHub, the features can become GitHub
+  issues, after asking (it says which issues go where). A pull request
+  says "Closes #n" for the features it finishes, so merging it closes
+  them.
+- **Looking before changing** (enforced). A file must be read in this
+  job before it's edited or written over; new files are fine. A copy
+  from GitHub comes with a map: folders, kinds of file, the files that
+  say how it runs, its tests, and the start of its README
+  (`workbench_project`, action `map`).
+- **Proof** (enforced). A feature can be marked done only after a
+  command ran and worked since the last change, and that command is
+  kept as the feature's proof (the AI can't write its own). If the AI
+  goes to answer after changing files with nothing run since, it's sent
+  back once to run a check, or to say plainly what isn't checked.
+- **Room to check.** A workbench job could take only 5 steps before
+  stopping to report back, which cut coding off before the proof. It's
+  now up to 25; the cost shows while it works, and Stop is there.
+- **About the model.** When the model looks like a smaller one (mini,
+  haiku, lite, 8B and the like), the AI says once a day, in one
+  sentence, that coding goes better with a stronger model, which the
+  owner can choose in Settings.
 
 ## Decisions
 

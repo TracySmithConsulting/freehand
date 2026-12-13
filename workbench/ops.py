@@ -344,31 +344,97 @@ def _plan_file(home: Path, name: str) -> Path:
     return home / ".plans" / f"{name}.json"
 
 
-def plan(home: Path, name: str, items=None) -> dict:
-    """The plan for a bigger job: a short to-do list the person can read.
-    With items, the plan is replaced by them; without, it's read."""
+def _read_plan(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"goal": {}, "steps": []}
+    if isinstance(data, list):  # before stage 6 a plan was just the steps
+        return {"goal": {}, "steps": data}
+    return {"goal": data.get("goal") or {}, "steps": data.get("steps") or []}
+
+
+def plan(home: Path, name: str, items=None, goal=None, proofs=None, issues=None) -> dict:
+    """The plan for a bigger job, for the person to read: its goal (what
+    it should do, who it's for, how we'll know it works) and its features,
+    small pieces each with its own check. With items, the features are
+    replaced; without, the plan is read.
+
+    proofs ({feature: what was run}) and issues ({feature: number}) come
+    from FreeHand only: the AI can't write its own proof (stage 6)."""
     _project(home, name)
     path = _plan_file(home, name)
-    if items is not None:
-        if not isinstance(items, list) or len(items) > 30:
-            raise Refused("A plan is a list of up to 30 steps.")
+    current = _read_plan(path)
+    if items is not None or goal is not None or proofs or issues:
+        if items is not None and (not isinstance(items, list) or len(items) > 30):
+            raise Refused("A plan is a list of up to 30 features. Make the features bigger, or plan one part first.")
+        old = {s["step"]: s for s in current["steps"]}
         clean = []
-        for item in items:
+        for item in (items if items is not None else current["steps"]):
             text = str((item or {}).get("step") or "").strip()[:200] if isinstance(item, dict) else str(item)[:200]
             if not text:
                 continue
             status = (item.get("status") if isinstance(item, dict) else "") or "to do"
             if status not in ("to do", "doing", "done"):
                 status = "to do"
-            clean.append({"step": text, "status": status})
+            step = {"step": text, "status": status}
+            check = str(item.get("check") or "").strip()[:200] if isinstance(item, dict) else ""
+            if check or old.get(text, {}).get("check"):
+                step["check"] = check or old[text]["check"]
+            for kept in ("proof", "issue"):  # FreeHand's, carried over
+                if old.get(text, {}).get(kept) is not None:
+                    step[kept] = old[text][kept]
+            if proofs and text in proofs:
+                step["proof"] = str(proofs[text])[:300]
+            if issues and text in issues:
+                step["issue"] = int(issues[text])
+            if status != "done":
+                step.pop("proof", None)
+            clean.append(step)
+        if isinstance(goal, dict):
+            current["goal"] = {k: str(goal.get(k) or "").strip()[:300] for k in ("what", "who", "check")
+                               if str(goal.get(k) or "").strip()}
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(clean), encoding="utf-8")
-    try:
-        steps = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        steps = []
+        path.write_text(json.dumps({"goal": current["goal"], "steps": clean}), encoding="utf-8")
+        current["steps"] = clean
+    steps = current["steps"]
     done = sum(1 for s in steps if s["status"] == "done")
-    return {"project": name, "plan": steps, "done": done, "total": len(steps)}
+    return {"project": name, "goal": current["goal"], "plan": steps, "done": done, "total": len(steps)}
+
+
+# Files that say what a project is and how it runs.
+NOTABLE = ("readme", "readme.md", "readme.txt", "package.json", "requirements.txt", "pyproject.toml", "setup.py",
+           "makefile", "dockerfile", "index.html", "main.py", "app.py", "manage.py", "cargo.toml", "go.mod",
+           "pytest.ini", "tox.ini", ".github/workflows")
+
+
+def project_map(home: Path, name: str) -> dict:
+    """What's in a project, before changing it: folders, kinds of file, the
+    files that say how it runs, and the start of its README."""
+    project = _project(home, name)
+    files, kinds, folders, notable, tests = [], {}, {}, [], []
+    for file in _walk_files(project):
+        rel = _rel(project, file)
+        if rel.startswith(".git/") or rel == ".git":
+            continue
+        files.append(rel)
+        kind = file.suffix.lower() or file.name.lower()
+        kinds[kind] = kinds.get(kind, 0) + 1
+        top = rel.split("/")[0] if "/" in rel else "."
+        folders[top] = folders.get(top, 0) + 1
+        low = rel.lower()
+        if low in NOTABLE or any(low.startswith(n + "/") for n in NOTABLE if "/" in n):
+            notable.append(rel)
+        if re.search(r"(^|/)(tests?|spec)(/|$)|(^|/)test_[^/]*\.py$|\.(test|spec)\.[jt]sx?$", low):
+            tests.append(rel)
+    readme = next((f for f in files if f.lower() in ("readme.md", "readme", "readme.txt")), None)
+    start = ""
+    if readme:
+        start = "\n".join((project / readme).read_text(encoding="utf-8", errors="replace").splitlines()[:15])
+    return {"project": name, "files_count": len(files), "files": files[:150],
+            "folders": dict(sorted(folders.items(), key=lambda kv: -kv[1])[:20]),
+            "kinds": dict(sorted(kinds.items(), key=lambda kv: -kv[1])[:12]),
+            "notable": notable[:20], "tests": tests[:20], "tests_count": len(tests), "readme_start": start[:1500]}
 
 
 # ── Projects ──────────────────────────────────────────────────────────
@@ -481,11 +547,16 @@ def _short_diff(before: str, after: str, rel: str, limit: int = 40) -> list[str]
     return diff[:limit] + ([f"... and {len(diff) - limit} more lines of changes"] if len(diff) > limit else [])
 
 
-def write(home: Path, name: str, path: str, content: str) -> dict:
+def write(home: Path, name: str, path: str, content: str, only_new: bool = False) -> dict:
+    """only_new: FreeHand hasn't seen this file read in this job, so it may
+    only make a new one, not write over what's there unseen (stage 6)."""
     project = _project(home, name)
     target = _inside(project, path)
     if target == project.resolve() or target.is_dir():
         raise Refused("Give a file name to write, not a folder.")
+    if only_new and target.exists():
+        raise Refused(f"{_rel(project, target)} is already there. Read it first (workbench_read), so the change "
+                      "fits what it has, then change it with workbench_edit.")
     if any(part in SKIP_DIRS for part in Path(_rel(project, target)).parts[:-1]):
         raise Refused("That folder is left out of snapshots, so FreeHand doesn't write there; it couldn't be undone.")
     is_new = not target.exists()
@@ -857,7 +928,8 @@ OPS = {
     "read": lambda home, a: read(home, a.get("project", ""), a.get("path", ""),
                                  a.get("start_line") or 1, a.get("lines") or MAX_READ_LINES),
     "search": lambda home, a: search(home, a.get("project", ""), a.get("text", ""), a.get("path", "")),
-    "write": lambda home, a: write(home, a.get("project", ""), a.get("path", ""), a.get("content", "")),
+    "write": lambda home, a: write(home, a.get("project", ""), a.get("path", ""), a.get("content", ""),
+                                   bool(a.get("only_new"))),
     "edit": lambda home, a: edit(home, a.get("project", ""), a.get("path", ""), a.get("old", ""),
                                  a.get("new", ""), bool(a.get("replace_all"))),
     "run": lambda home, a: run(home, a.get("project", ""), a.get("command", ""),
@@ -865,7 +937,9 @@ OPS = {
     "snapshots": lambda home, a: snapshots(home, a.get("project", "")),
     "undo": lambda home, a: undo(home, a.get("project", ""), a.get("to", "") or ""),
     "changes": lambda home, a: changes(home, a.get("project", ""), a.get("snapshot", "") or ""),
-    "plan": lambda home, a: plan(home, a.get("project", ""), a.get("steps")),
+    "plan": lambda home, a: plan(home, a.get("project", ""), a.get("steps"), a.get("goal"),
+                                 a.get("proofs"), a.get("issues")),
+    "map": lambda home, a: project_map(home, a.get("project", "")),
     "fetch": lambda home, a: fetch(home, a.get("project", ""), a.get("path", "") or ""),
     "zip": lambda home, a: zip_project(home, a.get("project", "")),
     "clone": lambda home, a: clone(home, a.get("project", ""), a.get("url", ""), a.get("proxy") or "",
