@@ -570,7 +570,8 @@ async def people_remove(person_id: str, body: Optional[dict] = None):
                                       keep_files=choice("keep_files", True),
                                       keep_jobs=choice("keep_jobs", True),
                                       keep_memories=choice("keep_memories", False),
-                                      disconnect_accounts=choice("disconnect_accounts", True))
+                                      disconnect_accounts=choice("disconnect_accounts", True),
+                                      keep_projects=choice("keep_projects", True))
     except people.PeopleError as e:
         raise HTTPException(status_code=404, detail=str(e))
     return {**result, **_people_page()}

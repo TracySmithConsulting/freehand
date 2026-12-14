@@ -616,6 +616,63 @@ def empty_bin(home: Path, which: str = "") -> dict:
     return {"emptied": [i["name"] for i in items], "freed_mb": round(freed / 1024 ** 2, 1)}
 
 
+# ── When someone leaves (workbench/service.py hand_over) ──────────────
+# The service makes their folder the receiver's, then these run as the
+# receiver: their projects move in as "bakery from Sam", with undo history
+# and plan, and what was in their bin goes into the receiver's bin.
+
+def _given_name(home: Path, project: str, label: str) -> str:
+    label = re.sub(r"[^A-Za-z0-9 ._-]", "", label).strip(" ._-") or "someone"
+    base = f"{project} from {label}"[:60].rstrip(" .")
+    name, n = base, 2
+    while (home / "projects" / name).exists() or (home / ".snapshots" / f"{name}.git").exists():
+        name, n = f"{base} {n}", n + 1
+    return name
+
+
+def adopt(home: Path, from_home: str, label: str) -> dict:
+    source = Path(from_home)
+    given = []
+    projects = sorted(p for p in (source / "projects").iterdir() if p.is_dir() and not p.name.startswith(".")) \
+        if (source / "projects").is_dir() else []
+    for p in projects:
+        name = _given_name(home, p.name, label)
+        (home / "projects").mkdir(parents=True, exist_ok=True)
+        p.rename(home / "projects" / name)
+        for kept, there in ((source / ".snapshots" / f"{p.name}.git", home / ".snapshots" / f"{name}.git"),
+                            (source / ".plans" / f"{p.name}.json", _plan_file(home, name))):
+            if kept.exists():
+                there.parent.mkdir(parents=True, exist_ok=True)
+                kept.rename(there)
+        given.append(name)
+    for item in sorted((source / ".bin").iterdir()) if (source / ".bin").is_dir() else []:
+        stamp, _, old = item.name.partition(" ")
+        if not old or not item.is_dir():
+            continue
+        first = _bin(home) / f"{stamp} {_given_name(home, old, label)}"
+        target, n = first, 2
+        while target.exists():
+            target, n = first.with_name(f"{first.name} {n}"), n + 1
+        target.parent.mkdir(parents=True, exist_ok=True)
+        item.rename(target)
+    if given:
+        _log(home, "taken over: " + ", ".join(given))
+    return {"given": given}
+
+
+def clear_home(home: Path) -> dict:
+    """Everything in this folder, for good (the folder itself is the service's)."""
+    removed = 0
+    if (home / "projects").is_dir():
+        removed = sum(1 for p in (home / "projects").iterdir() if p.is_dir() and not p.name.startswith("."))
+    for p in list(home.iterdir()) if home.is_dir() else []:
+        if p.is_dir() and not p.is_symlink():
+            _remove(p)
+        else:
+            p.unlink()
+    return {"removed": removed}
+
+
 # ── Files ─────────────────────────────────────────────────────────────
 
 def _is_binary(data: bytes) -> bool:
@@ -1228,6 +1285,8 @@ OPS = {
     "job_output": lambda home, a: job_output(home, a.get("job", "")),
     "forget_job": lambda home, a: forget_job(home, a.get("job", "")),
     "stop_listening": lambda home, a: stop_listening(home, a.get("inodes")),
+    "adopt": lambda home, a: adopt(home, a.get("from_home", ""), a.get("label", "")),
+    "clear_home": lambda home, a: clear_home(home),
     "delete_project": lambda home, a: delete_project(home, a.get("project", "")),
     "bin": lambda home, a: bin_list(home),
     "restore_project": lambda home, a: restore_project(home, a.get("project", "")),

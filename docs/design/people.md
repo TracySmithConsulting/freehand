@@ -383,6 +383,11 @@ In a sensible order:
      memories, and accounts that were theirs.
    - **Notes and files:** kept by default, in a folder "From <name>" in
      the owner's vault, or deleted.
+   - **Workbench projects** (December 2026): kept by default, in the
+     owner's workbench as "bakery from Sam", with their undo history and
+     plan (what was in their workbench bin goes into the owner's bin), or
+     deleted. Their workbench folder goes either way. If the workbench
+     isn't running, the owner is told, and nothing else waits for it.
    - **Scheduled jobs:** kept by default, as the owner's, paused, and
      never sent to the person's old chat. Or deleted.
    - **Memories:** deleted by default, or given to the owner. Each thing
