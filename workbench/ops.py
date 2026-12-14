@@ -340,6 +340,57 @@ def zip_project(home: Path, name: str) -> dict:
     return {"project": name, "bytes": len(data), "data": base64.b64encode(data).decode()}
 
 
+MAX_UNPACKED = 4 * MAX_ZIP     # a shared copy, unpacked
+MAX_UNPACKED_FILES = 20_000
+
+
+def unpack(home: Path, name: str, data: str, from_project: str, label: str = "") -> dict:
+    """A copy someone shared (a zip_project zip, through the team folder)
+    becomes this person's own new project. Runs as them, like everything
+    here, so it can only write in their folder; the zip's paths are checked
+    as well. A name that's taken gets a number: nothing is overwritten."""
+    import base64
+    import io
+    import stat
+    import zipfile
+    _project(home, name, must_exist=False)  # the name is checked
+    final, n = name, 2
+    while (home / "projects" / final).exists():
+        final = f"{name[:58]} {n}"
+        n += 1
+    project = _project(home, final, must_exist=False)
+    damaged = "The shared copy is damaged, so it wasn't taken."
+    try:
+        z = zipfile.ZipFile(io.BytesIO(base64.b64decode(data or "", validate=True)))
+        infos = z.infolist()
+    except (ValueError, zipfile.BadZipFile):
+        raise Refused(damaged)
+    files = [i for i in infos if not i.is_dir()]
+    if len(files) > MAX_UNPACKED_FILES or sum(i.file_size for i in files) > MAX_UNPACKED:
+        raise Refused("The shared copy is too big to take.")
+    prefix = f"{from_project}/"
+    project.mkdir(parents=True)
+    root = project.resolve()
+    try:
+        for info in files:
+            if not info.filename.startswith(prefix) or stat.S_ISLNK(info.external_attr >> 16):
+                raise Refused(damaged)
+            target = (project / info.filename[len(prefix):]).resolve()
+            if root not in target.parents:
+                raise Refused(damaged)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(info) as src, open(target, "xb") as dst:
+                shutil.copyfileobj(src, dst)
+            if (info.external_attr >> 16) & 0o100:
+                os.chmod(target, 0o700)  # a script stays runnable
+    except (Refused, OSError, zipfile.BadZipFile):
+        shutil.rmtree(project, ignore_errors=True)
+        raise Refused(damaged)
+    snapshot(home, final, (label or "Copied from a shared project")[:100], always=True)
+    _log(home, f"{final}: {label or 'copied from a shared project'}")
+    return {"project": final, "taken": True, "files": len(files)}
+
+
 def _plan_file(home: Path, name: str) -> Path:
     return home / ".plans" / f"{name}.json"
 
@@ -944,6 +995,8 @@ OPS = {
     "map": lambda home, a: project_map(home, a.get("project", "")),
     "fetch": lambda home, a: fetch(home, a.get("project", ""), a.get("path", "") or ""),
     "zip": lambda home, a: zip_project(home, a.get("project", "")),
+    "unpack": lambda home, a: unpack(home, a.get("project", ""), a.get("data", ""), a.get("from_project", ""),
+                                     a.get("label", "")),
     "clone": lambda home, a: clone(home, a.get("project", ""), a.get("url", ""), a.get("proxy") or "",
                                    a.get("key") or "", a.get("room_bytes") or 0),
     "git_status": lambda home, a: git_status(home, a.get("project", "")),

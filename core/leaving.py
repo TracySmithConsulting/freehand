@@ -279,6 +279,10 @@ async def remove(person_id: str, keep_files: bool = True, keep_jobs: bool = True
     children.forget(person_id)
     from core.tools import workbench as _workbench
     _workbench.forget_github_key(person_id)  # their GitHub key goes with them
+    try:  # and what they shared in the workbench, and what was shared with them alone
+        await _workbench.call("forget_shares", person=person_id)
+    except Exception:
+        pass
     from core import brush_strokes
     brush_strokes.forget(person_id)
 
