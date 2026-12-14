@@ -57,7 +57,7 @@ FREEHAND_GID = int(os.environ.get("FREEHAND_GID", "1000"))
 FIRST_UID = 20000
 DEFAULT_LIMIT = 5 * 1024**3
 CHANGING_OPS = {"create", "write", "edit", "run", "undo", "clone", "git_save", "share", "take", "unshare",
-                "bg_start"}
+                "bg_start", "restore_project", "empty_bin"}
 GROWING_OPS = {"create", "write", "edit", "run", "clone", "share", "take", "bg_start"}  # refused when full; going back is not
 EVERYONE = "*"
 PORT_BASE = 30000
@@ -276,9 +276,15 @@ def handle(person: str, op: str, args: dict, limit: int) -> dict:
     if op in GROWING_OPS and used_bytes(fresh=True) >= limit:
         size = f"{limit / 1024**3:g} GB" if limit >= 1024**3 else f"{round(limit / 1024**2, 1):g} MB"
         return {"error": (f"The workbench is full: it has used its {size}. "
-                          "Tidy up old projects, or the owner can give it more space in Settings."),
+                          "Delete old projects and empty the bin, or the owner can give it more space in Settings."),
                 "disk": disk(limit)}
     args = dict(args or {})
+    if op == "delete_project":   # its programs stop first, so nothing runs from the bin
+        for job in running(person):
+            if job.get("project") == (args.get("project") or "").strip():
+                _end(job)
+                _ops(person, home, uid, "forget_job", {"job": job["id"]}, limit)
+        running(person)
     if op in ("share", "shared", "take", "unshare"):
         result = SHARING[op](person, home, uid, args, limit)
     elif op in BACKGROUND:

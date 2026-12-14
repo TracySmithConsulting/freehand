@@ -20,7 +20,14 @@ or in folders inside it.
 **Your originals are never changed.** Every result is saved as a new file
 beside the original, for example `Report (edited).docx`, `Report
 (clean).docx` or `Report (accessible).docx`. If that name is taken,
-FreeHand adds (2), (3) and so on. It never deletes anything.
+FreeHand adds (2), (3) and so on.
+
+**Deleting goes into a bin.** FreeHand only deletes a file when you ask,
+and asks you first. The file moves into a folder called **Deleted by
+FreeHand** in your work folder, in the same place inside it, so you can
+open that folder and drag it back, or ask FreeHand to bring it back.
+Ask to empty the bin to remove what's in it for good: FreeHand asks
+again, because that can't be undone.
 
 ## What you can ask
 

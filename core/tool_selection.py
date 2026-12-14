@@ -42,7 +42,7 @@ BUILTIN_GROUPS: dict[str, tuple[str, ...]] = {
     "documents": ("read_docx", "write_docx", "read_xlsx", "read_pptx"),
     "files": ("read_text_file", "list_folder", "bring_in_new_memories"),
     "walkthroughs": ("walkthrough_report",),
-    "work": ("work_files", "document_outline", "document_check", "document_edit", "document_clean",
+    "work": ("work_files", "work_delete", "document_outline", "document_check", "document_edit", "document_clean",
              "document_combine", "document_create", "document_fix_accessibility", "document_look",
              "document_save_pdf", "document_make_book", "document_picture"),
     "sheets": ("read_sheets", "read_sheet_range"),

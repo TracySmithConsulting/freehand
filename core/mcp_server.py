@@ -115,6 +115,9 @@ def _ask_first_edge(name: str, arguments: Dict):
     if name == "app_do":
         from core.tools import apps
         return apps.ask_first(arguments)
+    if name == "work_delete":
+        from core.agent import work_delete_ask
+        return work_delete_ask(arguments)
     from core.tools import workbench
     if name in workbench.EDGE_TOOLS:
         return _run_async_in_thread(workbench.ask_first(name, arguments))

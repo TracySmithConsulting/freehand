@@ -24,7 +24,7 @@ GRANT_MINUTES = 30
 
 # Tools that read the person's own documents or email.
 PRIVATE_READS = frozenset({
-    "work_files", "document_outline", "document_check", "document_edit", "document_clean",
+    "work_files", "work_delete", "document_outline", "document_check", "document_edit", "document_clean",
     "document_combine", "document_create", "document_fix_accessibility", "document_look",
     "document_save_pdf", "document_make_book", "document_picture",
     "read_docx", "read_xlsx", "read_pptx", "read_text_file",

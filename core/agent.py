@@ -266,7 +266,7 @@ def parse_tool_call(message: dict) -> Optional[dict]:
 
 
 # The workbench tools that may ask first (core/tools/workbench.py keeps the list).
-_workbench_edge_tools = ("workbench_run", "workbench_install", "workbench_github_copy", "workbench_github_save",
+_workbench_edge_tools = ("workbench_project", "workbench_run", "workbench_install", "workbench_github_copy", "workbench_github_save",
                          "workbench_plan", "workbench_share",
                          "workbench_background")
 
@@ -360,10 +360,52 @@ PAGE_TOOLS = frozenset({
 
 # The work folder's tools (core/documents.py).
 WORK_TOOLS = frozenset({
-    "work_files", "document_outline", "document_check", "document_edit", "document_clean",
+    "work_files", "work_delete", "document_outline", "document_check", "document_edit", "document_clean",
     "document_combine", "document_create", "document_fix_accessibility", "document_look",
     "document_save_pdf", "document_make_book", "document_picture",
 })
+
+
+def _work_delete(args: dict) -> dict:
+    from core import documents
+    action, file = str(args.get("action") or "bin"), str(args.get("file") or "")
+    if action == "delete":
+        r = documents.delete(file)
+        return {**r, "tell_the_person": f"Deleted {r['file']}: it's in the \"{documents.BIN}\" folder, "
+                                        "and can be brought back until the bin is emptied."}
+    if action == "restore":
+        r = documents.restore(file)
+        return {**r, "tell_the_person": f"Brought back {r['file']}" + (
+            ", with a new name because the old one was taken." if r["renamed"] else ".")}
+    if action == "empty_bin":
+        r = documents.empty_bin(file)
+        return {**r, "tell_the_person": f"Removed for good: {', '.join(r['emptied'])}." if r["emptied"] else
+                "The bin was already empty."}
+    return documents.bin_list()
+
+
+def work_delete_ask(args: dict):
+    """Deleting a file, or emptying the bin, asks the person first, at every
+    permission level: {"ask": words}, {"refuse": words}, or None."""
+    from core import documents
+    action, file = str(args.get("action") or "bin"), str(args.get("file") or "")
+    try:
+        if action == "delete":
+            found = documents.resolve(file)
+            rel = found.relative_to(documents.folder().resolve()) if found.is_absolute() else found
+            return {"ask": (f"Delete {rel} from your work folder.\nIt goes into the \"{documents.BIN}\" folder "
+                            "there, and can be brought back until the bin is emptied.")}
+        if action == "empty_bin":
+            names = documents.bin_list()["bin"]
+            names = [documents._from_bin(file).relative_to(documents._bin()).as_posix()] if file else \
+                [i["name"] for i in names]
+            if not names:
+                return {"refuse": "The \"Deleted by FreeHand\" folder is already empty."}
+            shown = ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
+            return {"ask": f"Empty the \"{documents.BIN}\" folder for good: {shown}.\nThis can't be undone."}
+    except documents.Refused as e:
+        return {"refuse": str(e)}
+    return None
 
 
 async def execute_tool(name: str, args: dict) -> dict:
@@ -433,6 +475,8 @@ async def execute_tool(name: str, args: dict) -> dict:
             try:
                 if name == "work_files":
                     result = documents.list_files()
+                elif name == "work_delete":
+                    result = await asyncio.to_thread(_work_delete, args)
                 elif name == "document_outline":
                     result = await asyncio.to_thread(documents.outline, str(args.get("file") or ""),
                                                      args.get("from_paragraph") or 0, str(args.get("show") or "text"))
@@ -1240,6 +1284,25 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
             # A team member asked for a tool it wasn't given.
             tool_result = {"role": "tool", "tool_call_id": tool_call["id"], "content": json.dumps(
                 {"error": f"{tool_name} isn't one of {member['name']}'s tools."})}
+        elif tool_name == "work_delete" and (edge := await asyncio.to_thread(work_delete_ask, tool_args)):
+            # Deleting from the work folder (into its bin) or emptying the
+            # bin asks, at every permission level, saying what goes.
+            if edge.get("refuse"):
+                content = {"error": "not_allowed", "tell_the_person": edge["refuse"]}
+            else:
+                result = intercept_action(
+                    "oauth_access", edge["ask"],
+                    {"tool": tool_name, "args": tool_args, "source": source, "caller_id": caller_id},
+                    source, caller_id, force_confirm=True,
+                )
+                content = {
+                    "error": "Waiting for the person's approval.",
+                    "approval_id": result.get("approval_id"),
+                    "tell_the_person": _approval_hint(source, result.get("approval_id"))
+                    if result.get("approval_id") else
+                    "FreeHand's permission level doesn't allow deleting files.",
+                }
+            tool_result = {"role": "tool", "tool_call_id": tool_call["id"], "content": json.dumps(content)}
         elif tool_name == "app_do" and (edge := await asyncio.to_thread(_apps_ask_first, tool_args)):
             # A connected app (core/tools/apps.py): writing or deleting asks,
             # at every permission level, saying what goes where.

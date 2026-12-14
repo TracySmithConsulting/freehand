@@ -97,6 +97,12 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   with its own server, it can give you a link to try it, like the links to
   pages it makes. The link is yours for 12 hours, and the app is fenced
   off from FreeHand.
+- **Delete what you no longer want, with a bin.** Say "delete that
+  project" or "delete the old draft", and FreeHand asks first, then moves
+  it into a bin: workbench projects keep their undo history, and work
+  folder files go into a "Deleted by FreeHand" folder you can open
+  yourself. Ask for anything back until the bin is emptied. Emptying it
+  is for good, so FreeHand asks again.
 
 - **Share workbench projects with the people on your FreeHand.** Say
   "share my menu project with Sam" (or with everyone): FreeHand asks first,
