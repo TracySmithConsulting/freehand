@@ -42,6 +42,7 @@ PEOPLE = ROOT / "people"
 PEOPLE_FILE = ROOT / "people.json"
 TEAM = ROOT / "team"
 TEAM_FILE = ROOT / "team.json"
+JOBS_FILE = ROOT / "jobs.json"   # the programs left running on purpose (background)
 KEY_DIR = Path(os.environ.get("WORKBENCH_KEY_DIR", "/key"))
 KEY_FILE = KEY_DIR / "token"
 OPS = str(Path(__file__).with_name("ops.py"))
@@ -49,9 +50,12 @@ PORT = int(os.environ.get("WORKBENCH_PORT", "8080"))
 FREEHAND_GID = int(os.environ.get("FREEHAND_GID", "1000"))
 FIRST_UID = 20000
 DEFAULT_LIMIT = 5 * 1024**3
-CHANGING_OPS = {"create", "write", "edit", "run", "undo", "clone", "git_save", "share", "take", "unshare"}
-GROWING_OPS = {"create", "write", "edit", "run", "clone", "share", "take"}  # refused when full; going back is not
+CHANGING_OPS = {"create", "write", "edit", "run", "undo", "clone", "git_save", "share", "take", "unshare",
+                "bg_start"}
+GROWING_OPS = {"create", "write", "edit", "run", "clone", "share", "take", "bg_start"}  # refused when full; going back is not
 EVERYONE = "*"
+MAX_JOBS = 3          # background programs running at once, per person
+JOB_HOURS = 4         # then they're stopped, so nothing runs for ever
 MAX_SHARES = 100   # one person's shares kept at once
 MAX_BODY = 8_000_000
 
@@ -60,6 +64,7 @@ _person_locks: dict[str, threading.Lock] = {}
 _usage = {"bytes": 0, "at": 0.0}
 _usage_lock = threading.Lock()
 _team_lock = threading.Lock()
+_jobs_lock = threading.Lock()
 
 
 def make_key() -> str:
@@ -141,7 +146,11 @@ def disk(limit: int) -> dict:
 
 
 def handle(person: str, op: str, args: dict, limit: int) -> dict:
-    if op == "forget_shares":   # someone left this FreeHand: no folder is made for them
+    if op in ("forget_shares", "leave"):   # someone left this FreeHand: no folder is made for them
+        if op == "leave":   # their programs stop too
+            for job in running(person):
+                _end(job)
+            running(person)
         return forget_shares(person)
     home, uid = person_home(person)
     if op == "disk":
@@ -154,6 +163,8 @@ def handle(person: str, op: str, args: dict, limit: int) -> dict:
     args = dict(args or {})
     if op in ("share", "shared", "take", "unshare"):
         result = SHARING[op](person, home, uid, args, limit)
+    elif op in BACKGROUND:
+        result = BACKGROUND[op](person, home, uid, args, limit)
     else:
         result = _ops(person, home, uid, op, args, limit)
     if op in CHANGING_OPS:
@@ -182,6 +193,8 @@ def _ops(person: str, home: Path, uid, op: str, args: dict, limit: int) -> dict:
             env = {**os.environ, "HOME": str(home)}
         if uid is not None:
             env["WORKBENCH_SANDBOX"] = "1"  # ops.py may then stop the person's leftover programs
+        # ... but not the ones they started on purpose
+        env["WORKBENCH_KEEP_SESSIONS"] = ",".join(str(j["pid"]) for j in running(person))
         try:
             proc = subprocess.run([sys.executable, "-I", OPS], input=request, capture_output=True, text=True,
                                   encoding="utf-8", timeout=timeout, cwd=str(home), env=env, **kwargs)
@@ -345,6 +358,174 @@ def forget_shares(person: str) -> dict:
     return {"removed": removed}
 
 
+# ── Programs that keep running (background) ─────────────────────────
+
+def _load_jobs() -> dict:
+    try:
+        jobs = json.loads(JOBS_FILE.read_text())
+        return jobs if isinstance(jobs, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_jobs(jobs: dict) -> None:
+    JOBS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    JOBS_FILE.write_text(json.dumps(jobs, indent=1))
+    os.chmod(JOBS_FILE, 0o600)
+
+
+def _alive(job: dict) -> bool:
+    """Still running, and still the same program (not a new one that got its number)."""
+    pid = int(job["pid"])
+    if os.name == "nt":
+        try:
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+            return str(pid) in out
+        except OSError:
+            return False
+    try:
+        if os.getsid(pid) != pid:   # gone, or a different program that got its number
+            return False
+        if not os.path.isdir("/proc"):   # macOS, where the tests also run
+            return True
+        if job.get("uid") is not None and os.stat(f"/proc/{pid}").st_uid != job["uid"]:
+            return False
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError, ValueError):
+        return False
+
+
+def running(person: str) -> list:
+    """The person's background programs still running (finished ones are dropped)."""
+    with _jobs_lock:
+        jobs = _load_jobs()
+        mine = jobs.get(person) or []
+        alive = [j for j in mine if _alive(j)]
+        if len(alive) != len(mine):
+            if alive:
+                jobs[person] = alive
+            else:
+                jobs.pop(person, None)
+            _save_jobs(jobs)
+    return alive
+
+
+def _end(job: dict) -> None:
+    """Stop a background program and everything it started (its session)."""
+    if not _alive(job):
+        return
+    pid = int(job["pid"])
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+        return
+    import signal
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        for _ in range(20):
+            time.sleep(0.1)
+            if not _alive(job):
+                return
+
+
+def _shown_job(job: dict) -> dict:
+    left = max(0, int(job["until"] - time.time()))
+    return {"job": job["id"], "project": job["project"], "command": job["command"],
+            "started": job["started"], "stops_in_minutes": left // 60}
+
+
+def bg_start(person: str, home: Path, uid, args: dict, limit: int) -> dict:
+    if len(running(person)) >= MAX_JOBS:
+        return {"error": f"{MAX_JOBS} programs are running in the background already. Stop one first."}
+    job = secrets.token_hex(4)
+    args = {**args, "job": job, "room_bytes": max(0, limit - used_bytes())}
+    result = _ops(person, home, uid, "start", args, limit)
+    if result.get("job"):
+        entry = {"id": job, "pid": result.pop("pid"), "uid": uid, "project": result["project"],
+                 "command": result["command"][:200], "until": time.time() + JOB_HOURS * 3600,
+                 "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        with _jobs_lock:
+            jobs = _load_jobs()
+            jobs.setdefault(person, []).append(entry)
+            _save_jobs(jobs)
+        result["stops_in_hours"] = JOB_HOURS
+    return result
+
+
+def bg_list(person: str, home: Path, uid, args: dict, limit: int) -> dict:
+    return {"running": [_shown_job(j) for j in running(person)]}
+
+
+def _find_job(person: str, args: dict) -> dict:
+    mine = running(person)
+    if args.get("job"):
+        found = [j for j in mine if j["id"] == args["job"]]
+    elif args.get("project"):
+        found = [j for j in mine if j["project"].lower() == str(args["project"]).lower()]
+    else:
+        found = mine
+    if not found:
+        raise LookupError("Nothing like that is running in the background.")
+    if len(found) > 1:
+        raise LookupError("More than one program is running: " + "; ".join(
+            f"{j['id']}: {j['command'][:60]} in {j['project']}" for j in found) + ". Say which (its number).")
+    return found[0]
+
+
+def bg_output(person: str, home: Path, uid, args: dict, limit: int) -> dict:
+    """What a background program has printed, running or just finished."""
+    try:
+        job = _find_job(person, args)
+    except LookupError as e:
+        if not args.get("job"):
+            return {"error": str(e)}
+        out = _ops(person, home, uid, "job_output", {"job": args["job"]}, limit)
+        return {**out, "running": False} if not out.get("error") else {"error": str(e)}
+    out = _ops(person, home, uid, "job_output", {"job": job["id"]}, limit)
+    return {**out, **_shown_job(job), "running": True} if not out.get("error") else out
+
+
+def bg_stop(person: str, home: Path, uid, args: dict, limit: int) -> dict:
+    try:
+        job = _find_job(person, args)
+    except LookupError as e:
+        return {"error": str(e)}
+    _end(job)
+    out = _ops(person, home, uid, "job_output", {"job": job["id"]}, limit)
+    _ops(person, home, uid, "forget_job", {"job": job["id"]}, limit)
+    running(person)
+    return {"job": job["id"], "project": job["project"], "command": job["command"], "stopped": True,
+            "last_output": (out.get("output") or "")[-1500:]}
+
+
+def stop_overdue() -> int:
+    """Stop the background programs whose time is up (every minute)."""
+    with _jobs_lock:
+        jobs = _load_jobs()
+    stopped = 0
+    for person, mine in jobs.items():
+        for job in mine:
+            if job["until"] <= time.time() and _alive(job):
+                _end(job)
+                stopped += 1
+        running(person)
+    return stopped
+
+
+def _overdue_loop() -> None:  # pragma: no cover - runs in the service
+    while True:
+        time.sleep(60)
+        try:
+            stop_overdue()
+        except Exception:
+            pass
+
+
+BACKGROUND = {"bg_start": bg_start, "bg_list": bg_list, "bg_output": bg_output, "bg_stop": bg_stop}
+
 SHARING = {"share": share, "shared": shared, "take": take, "unshare": unshare}
 
 
@@ -391,6 +572,8 @@ def main() -> None:
     ROOT.mkdir(parents=True, exist_ok=True)
     os.chmod(ROOT, 0o711)
     Handler.key = make_key()
+    JOBS_FILE.unlink(missing_ok=True)   # a restart stopped every program
+    threading.Thread(target=_overdue_loop, daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"Workbench ready on port {PORT}", flush=True)
     server.serve_forever()

@@ -87,6 +87,11 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **Programs that keep running, in the workbench.** FreeHand can start a web
+  server, a watcher or a long build in the background, check what it
+  printed, and stop it. At most 3 at once; each stops by itself after 4
+  hours. Everything else a command leaves running is still stopped.
+
 - **Share workbench projects with the people on your FreeHand.** Say
   "share my menu project with Sam" (or with everyone): FreeHand asks first,
   puts a copy in the workbench's team folder, and Sam gets a notice. Sam

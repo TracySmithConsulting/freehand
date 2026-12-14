@@ -442,6 +442,35 @@ switches it on:
   out; the taker's copy was theirs and its script still ran; a third person
   saw nothing.
 
+### Programs that keep running (14 December 2026)
+
+- **`workbench_background`**: a web server, a watcher or a long build is
+  started in the background, its output checked, and stopped. A program
+  that ends at once is told like a run. At most 3 at once per person, and
+  each stops by itself after 4 hours, so nothing runs for ever (a restart
+  of the workbench stops them all). No internet for these.
+- **The clean-up still holds.** After every command, everything the person
+  left running is stopped, except the background programs started on
+  purpose. The service keeps that list (`jobs.json`, out of everyone's
+  reach) and tells the clean-up which sessions to spare; a program that
+  slips into a session of its own is stopped, even one started by a
+  background program.
+- Stopping is done by the service, after checking the program is still the
+  person's (its user and session), so a number reused by another program
+  is never stopped by mistake. When someone leaves, their programs stop.
+- Tried in a throwaway box with real separate users: a server kept running
+  through other commands and could be reached from the person's own
+  commands; three programs a command left behind (including with `setsid`
+  and `nohup`) were stopped; another person couldn't stop it, with `kill`
+  or through FreeHand; time running out and stopping left nothing behind.
+- **Not yet, and worth knowing:** while a server runs, another person's
+  program in the same workbench can visit it on its port (their folders
+  stay private, but a server shows what it's built to show). That matters
+  only on a FreeHand with several people. A fix would give each person
+  their own ports, enforced by the workbench's firewall.
+- **Next:** seeing a running web app in the browser, with a link, as pages
+  made of files are seen now.
+
 ## Decisions
 
 Tracy answered the five questions on 12 December 2026.

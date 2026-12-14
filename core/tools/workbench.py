@@ -26,7 +26,8 @@ KEY_FILE = Path(os.environ.get("FREEHAND_WORKBENCH_KEY", "/run/workbench/token")
 
 TOOLS = ("workbench_project", "workbench_read", "workbench_search", "workbench_write",
          "workbench_edit", "workbench_run", "workbench_undo", "workbench_plan", "workbench_show",
-         "workbench_install", "workbench_github_copy", "workbench_github_save", "workbench_share")
+         "workbench_install", "workbench_github_copy", "workbench_github_save", "workbench_share",
+         "workbench_background")
 
 NOT_INSTALLED = ("This FreeHand doesn't have the workbench yet. It comes with FreeHand's newest version: "
                  "update FreeHand, then try again.")
@@ -193,6 +194,14 @@ async def use(tool: str, args: dict) -> dict:
         result = await update_plan(person, a)
     elif tool == "workbench_share":
         result = await share_tool(person, a)
+    elif tool == "workbench_background":
+        action = a.get("action") or "list"
+        ops = {"start": "bg_start", "output": "bg_output", "stop": "bg_stop"}
+        keys = {"start": ("project", "command"), "output": ("job", "project"), "stop": ("job", "project")}
+        if action in ops:
+            result = await call(ops[action], {k: a.get(k) for k in keys[action] if a.get(k)})
+        else:
+            result = await call("bg_list")
     else:
         return {"error": f"There's no workbench tool called {tool}."}
     note(person, tool, a, result)
@@ -213,7 +222,8 @@ GATE_CONTROL_PORT, GATE_PROXY_PORT = 3129, 3128
 OSV_URL = "https://api.osv.dev/v1/querybatch"
 EDGE_TOOLS = ("workbench_run", "workbench_install", "workbench_github_copy", "workbench_github_save",
               "workbench_plan",   # the plan only when it would open GitHub issues
-              "workbench_share")  # only when sharing, not when looking or taking a copy
+              "workbench_share",  # only when sharing, not when looking or taking a copy
+              "workbench_background")  # only a risky-looking command, as with workbench_run
 
 _PY_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[A-Za-z0-9,._-]+\])?"
                       r"(?:(?:==|>=|<=|~=|!=|<|>)[A-Za-z0-9.*+!_-]+)?$")
@@ -418,6 +428,10 @@ async def ask_first(tool: str, args: dict) -> Optional[dict]:
                         f"project {project} to GitHub: {found['repo']}, branch {branch}.\n"
                         f"Description: {str(a.get('message') or '')[:200]}\n{listed}{pr}\n"
                         "Your GitHub key is used for this push only, and the workbench may reach only github.com.")}
+    if tool == "workbench_background":
+        if (a.get("action") or "list") != "start":
+            return None
+        a.pop("internet", None)  # background programs have no internet
     command = str(a.get("command") or "")
     why = risky(command)
     if a.get("internet") and INSTALLS_IN_COMMAND.search(command):
@@ -747,11 +761,12 @@ How to work in the workbench (this matters more than speed):
 3. Look before changing. In a project you didn't write in this job, look at its map first (workbench_project, action map) and read a file before changing it. Use only files, functions and packages you've seen in the project or know for certain exist; never guess a name.
 4. Prove it. After a change, run something that shows it works: the project's tests, the program, or a quick check that exercises the change. The check must run the project's own code (a web page's JavaScript with node, Python with python3), never a copy of its logic rewritten for the test. Mark a feature done only after that; FreeHand won't accept it otherwise. When something fails, read the error, fix the cause and run it again. After three tries at the same problem, stop and tell the person plainly what's wrong.
 5. Code only. The workbench isn't for reaching the person's own sites or accounts (posting to their blog, their email): their connected apps do that (app_do), with the key kept locked away. Never ask for a password or key to use in the workbench.
-6. Be honest in the reply. Say what you checked and how, and what you couldn't check. Never say it works if you didn't see it work."""
+6. Programs that keep running (a web server, a watcher) are started with workbench_background, not workbench_run: workbench_run waits for a command to end and stops what it left running. Check a background program's output to see it started properly, and stop it when it's no longer needed.
+7. Be honest in the reply. Say what you checked and how, and what you couldn't check. Never say it works if you didn't see it work."""
 
 WEAKER_MODEL = re.compile(r"(haiku|mini|nano|small|lite|tiny|flash-8b|gemma|phi-?\d|"
                           r"(^|[^0-9.])(0?\.?[1-9]|1[0-4])b($|[^a-z]))", re.I)
-MODEL_NOTE = ("\n7. This FreeHand uses {model}, a smaller AI model. Once, in one short sentence, tell the person "
+MODEL_NOTE = ("\n8. This FreeHand uses {model}, a smaller AI model. Once, in one short sentence, tell the person "
               "that coding goes better with a stronger model, which the owner can choose in Settings.")
 PROVE_NUDGE = ("You changed {what} but nothing has run and worked since. Before you answer, run something that "
                "shows the change works (workbench_run). If it truly can't be run, say plainly in your reply "
@@ -1127,6 +1142,28 @@ def said(tool: str, args: dict, r: dict) -> str:
         if r.get("github_note"):
             out += " " + r["github_note"]
         return out
+    if tool == "workbench_background":
+        if r.get("ended"):
+            error = first_error(r.get("output", ""))
+            return (f"Started {r.get('command')}, but it ended straight away"
+                    + (" (it worked, but didn't keep running)." if r.get("worked") else
+                       (f". The error was: {error}." if error else ", so it didn't work.")))
+        if r.get("job") and "stops_in_hours" in r:
+            return (f"Started {r.get('command')} in the background (number {r['job']}). It keeps running until "
+                    f"you say stop, or for {r['stops_in_hours']} hours at most.")
+        if r.get("stopped"):
+            return f"Stopped {r.get('command')} in {r.get('project')}."
+        if "output" in r:
+            state = "It's still running." if r.get("running") else "It has stopped."
+            error = first_error(r.get("output", ""))
+            real = error and ERROR_LINE.search(error)  # not just the last line printed
+            return state + (f" The last error was: {error}." if real else "")
+        items = r.get("running") or []
+        if not items:
+            return "Nothing is running in the background."
+        return "Running in the background: " + "; ".join(
+            f"{i['command']} in {i['project']} (number {i['job']}, stops in {i['stops_in_minutes']} minutes)"
+            for i in items) + "."
     if tool == "workbench_share":
         if r.get("shared"):
             return (f"Shared a copy of {r['shared']['project']} with {r.get('with_name')}. They've been told, and "
@@ -1275,6 +1312,18 @@ SCHEMAS = {
             "path": {"type": "string", "description": "A file; leave out for the project's index.html"},
             "download": {"type": "boolean", "description": "Download instead of opening"}},
             "required": ["project"]},
+    },
+    "workbench_background": {
+        "description": ("Programs that keep running in a workbench project: a web server, a watcher, a long "
+                        "build. 'start' runs a command in the background (if it ends at once you're told, like "
+                        "a run); 'output' shows what it has printed; 'stop' stops it; 'list' shows what's "
+                        "running. At most 3 at once; each stops by itself after 4 hours. No internet."),
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["list", "start", "output", "stop"]},
+            "project": {"type": "string"},
+            "command": {"type": "string", "description": "To start: the command"},
+            "job": {"type": "string", "description": "A running program's number, from start or list"}},
+            "required": ["action"]},
     },
     "workbench_share": {
         "description": ("Share workbench projects between the people on this FreeHand. 'share' sends a copy of "

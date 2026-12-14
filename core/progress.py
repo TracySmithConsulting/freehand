@@ -178,6 +178,13 @@ def _workbench_step(name: str, args: dict) -> str:
         return f"Installing {names}{inside}"
     if name == "workbench_show":
         return f"Getting a download ready{inside}" if args.get("download") else f"Getting the page ready to show{inside}"
+    if name == "workbench_background":
+        action = args.get("action") or "list"
+        if action == "start":
+            return f"Starting {str(args.get('command') or '').strip()[:60]}{inside} in the background"
+        if action == "output":
+            return "Checking the background program"
+        return "Stopping the background program" if action == "stop" else "Looking at what's running"
     if name == "workbench_share":
         action = args.get("action") or "list"
         if action == "share":
