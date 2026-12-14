@@ -272,6 +272,7 @@ async def remove(person_id: str, keep_files: bool = True, keep_jobs: bool = True
 
     _delete_rows("approvals", person_id)
     _delete_rows("conversation_turns", person_id)
+    _delete_rows("conversation_fresh", person_id)
     _delete_rows("notices", person_id)
     from core import ai_use, children
     ai_use.forget(person_id)

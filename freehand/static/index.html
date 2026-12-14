@@ -1284,6 +1284,9 @@
           <p class="error" id="command-error" role="alert"></p>
         </div>
         <button type="submit">Send</button>
+        <!-- Starts afresh: FreeHand stops sending the earlier messages. Nothing
+             is deleted. Typing or saying "new chat" does the same. -->
+        <button type="button" id="new-chat" class="secondary" aria-keyshortcuts="Alt+N">New chat</button>
       </form>
       <!-- The reply comes straight after the box, under its own heading, so
            it's one keystroke away (H, or Alt+R from anywhere) instead of
@@ -1345,7 +1348,7 @@
         </details>
         <p id="voice-status" role="status" aria-live="polite"></p>
         <p class="hint">
-          Shortcuts, from anywhere on the page: Alt+V starts and stops listening, like pressing Speak.
+          Shortcuts, from anywhere on the page: Alt+V starts and stops listening, like pressing Speak. Alt+N starts a new chat.
           Alt+Shift+V turns voice conversation on (it starts listening straight away) or off.
           Press Speak and wait for the high beep, then talk. Press Speak again when you've finished: a low beep
           means FreeHand has stopped listening. Your voice is turned into text on this computer, not sent anywhere.
@@ -2978,6 +2981,10 @@
             e.preventDefault();
             revealSection('command');
             document.getElementById('command-input').focus();
+          } else if (key === 'n') {
+            // A new chat, as if "New chat" was typed and sent.
+            e.preventDefault();
+            startNewChat();
           } else if (key === 'r') {
             // Back to the last reply, to read it again.
             e.preventDefault();
@@ -3008,6 +3015,22 @@
 
       // ---- Command Form ----
       var commandForm = document.getElementById('command-form');
+      // New chat: sent as the words "New chat", so the button, typing it and
+      // saying it all go the same way (core/conversation.py).
+      function startNewChat() {
+        revealSection('command');
+        var input = document.getElementById('command-input');
+        if (work.busy) {
+          showError('command-error', 'FreeHand is still working on your last message. Start a new chat when it has finished.');
+          return;
+        }
+        input.value = 'New chat';
+        commandForm.requestSubmit();
+        input.focus();
+      }
+      var newChatButton = document.getElementById('new-chat');
+      if (newChatButton) newChatButton.addEventListener('click', startNewChat);
+
       commandForm.addEventListener('submit', function(e) {
         e.preventDefault();
         clearError('command-error');
