@@ -125,7 +125,7 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
     "apps": ("blog", "blogs", "publish", "post", "posts", "connected", "connection", "connections",
              "wordpress", "slack", "notion", "trello", "asana", "hubspot", "shopify", "woocommerce", "dropbox"),
     "workbench": ("code", "coding", "coder", "program", "programs", "programming", "script", "scripts",
-                  "python", "javascript", "js", "html", "css", "webpage", "app", "apps", "bug", "bugs",
+                  "python", "javascript", "js", "html", "css", "webpage", "app", "bug", "bugs",
                   "crash", "crashes", "debug", "error", "errors", "compile", "build", "workbench",
                   "project", "projects", "undo", "function", "terminal", "command", "test", "tests",
                   "preview", "download", "zip", "install", "package", "packages", "library", "pip", "npm",
@@ -153,6 +153,21 @@ def _words(texts: Iterable[str]) -> set[str]:
         if "://" in low or "www." in low:
             out.add("url")
     return out
+
+
+# A message this short is a follow-up ("Go ahead", "and post it there"), so
+# the last few messages choose its tools too. A longer one says what it
+# wants itself: Dec 2026, a 19-word "publish my blog post" request carried
+# the night before's search, browser, email and Facebook tools into every
+# step, 62 tools instead of 39.
+FOLLOW_UP_WORDS = 12
+
+
+def about(command: str, earlier: Iterable[str]) -> list[str]:
+    """The words that choose the tools for this message."""
+    if len(str(command or "").split()) <= FOLLOW_UP_WORDS:
+        return [command, *earlier]
+    return [command]
 
 
 def wanted_groups(texts: Iterable[str]) -> set[str]:

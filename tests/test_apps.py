@@ -212,3 +212,18 @@ def test_after_approving_freehand_says_what_happened():
     assert security.outcome_words({"re_executed": False, "reason": "x"}) == ""
     assert progress.describe_tool("app_actions", {"app": "wordpress"}) == "Looking at what WordPress can do"
     assert progress.describe_tool("app_do", {"app": "wordpress", "action": "create_post"}) == "In WordPress: create post"
+
+
+def test_a_narrow_search_says_what_each_action_needs(oc):
+    found = apps.app_actions("wordpress", find="create")["actions"]
+    assert [a["action"] for a in found] == ["create_post"] and found[0]["inputs"]["title"]["required"]
+    assert "inputs" not in apps.app_actions("wordpress")["actions"][0]
+
+
+def test_a_full_request_doesnt_borrow_tools_from_earlier_messages():
+    blog = 'Please publish my blog post "AI-assisted apps - blog post (with links).docx" from my work folder to my WordPress blog.'
+    night_before = ["Search the web for that video and open the page", "Check my email for the link"]
+    assert tool_selection.about(blog, night_before) == [blog]
+    assert tool_selection.about("and post it there", night_before) == ["and post it there", *night_before]
+    assert "workbench" not in tool_selection.wanted_groups([blog])
+    assert "workbench" in tool_selection.wanted_groups(["Build me an app that plays music bingo"])

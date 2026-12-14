@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Cheaper jobs.** A full request now chooses its own tools; only a
+  short follow-up ("Go ahead", "and post it there") borrows them from the
+  last few messages. The word "apps" no longer brings in the coding
+  workbench. And searching a connected app's actions says what a close
+  match needs straight away, saving a step. For the blog post job, the
+  tools sent with every step fell from about 11,400 tokens to 6,100.
 - **After you approve something, FreeHand says how it went.** It used to
   say only "Approval approved.", so a failure went unnoticed. Now it
   says, for example, "Done in WordPress. It's at" and the post's address,
@@ -20,7 +26,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spelled properly (WordPress, not Wordpress).
 - **App steps are in plain words,** such as "Looking at what WordPress
   can do" instead of "Using app actions".
-
 - **Other AI apps using FreeHand's tools are asked about the same steps.**
   Through FreeHand's MCP server, the workbench's internet, package
   installs, GitHub saves and issues (stages 4 to 6) ran without the

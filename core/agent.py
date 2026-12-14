@@ -850,6 +850,8 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
     # messages count too, so "and post it there" still finds Facebook, and
     # "Go ahead" two messages after asking for pictures still has them.
     earlier = [m["content"] for m in history if m.get("role") == "user"][-3:]
+    # Only a short follow-up borrows them (core/tool_selection.py).
+    earlier = tool_selection.about(command, earlier)[1:]
     from core import ask_user, helper_hub, schedule_job
     from core.scheduler import DUE_PREFIX
     if member:

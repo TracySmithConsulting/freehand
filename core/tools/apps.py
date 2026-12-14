@@ -153,6 +153,12 @@ def app_actions(app: str, action: str = "", find: str = "") -> dict:
     listed = [{"action": a["name"], "kind": a.get("operationType", "read"), "description": str(a.get("description", ""))[:160]}
               for a in acts if not words or any(w in (a["name"] + " " + str(a.get("description", ""))).lower()
                                                  for w in words)]
+    if words and 0 < len(listed) <= 3:
+        # A narrow search: what each needs too, saving a step (and the
+        # whole conversation sent again with it).
+        by_name = {a["name"]: a for a in acts}
+        for entry in listed:
+            entry["inputs"] = _short_schema(by_name[entry["action"]].get("inputSchema"))
     out = {"app": app, "actions": listed[:80], "total": len(acts)}
     if app in OWN_TOOLS:
         out["note"] = f"FreeHand's own {OWN_TOOLS[app]} tools do this in plainer words; use them when they fit."
