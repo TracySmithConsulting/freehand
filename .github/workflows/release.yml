@@ -63,7 +63,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           : > image-digests
-          for name in freehand freehand-whatsapp-bridge; do
+          for name in freehand freehand-whatsapp-bridge freehand-workbench; do
             image="ghcr.io/tracysmithconsulting/$name"
             digest=""
             for _ in $(seq 1 120); do  # up to an hour: the ARM build is slow
@@ -89,7 +89,7 @@ jobs:
           cp scripts/install.sh scripts/install.ps1 install/compose.yml install-files/
           # Name the images by fingerprint in the release's compose.yml.
           python3 scripts/pin_release_images.py install-files/compose.yml "${GITHUB_REF_NAME#v}" $(cat image-digests)
-          [ "$(grep -c '@sha256:' install-files/compose.yml)" -ge 2 ]
+          [ "$(grep -c '@sha256:' install-files/compose.yml)" -ge 4 ]
           # install.sh checks the compose.yml it downloads against this.
           hash=$(sha256sum install-files/compose.yml | cut -d' ' -f1)
           sed -i -e "s/@@COMPOSE_SHA256@@/$hash/" -e "s/@@RELEASE_TAG@@/${GITHUB_REF_NAME}/" install-files/install.sh

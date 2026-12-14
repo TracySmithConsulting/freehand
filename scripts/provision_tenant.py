@@ -109,6 +109,8 @@ HINDSIGHT_IMAGE = (
 # release. --from-source builds them from this checkout instead.
 FREEHAND_IMAGE = "ghcr.io/tracysmithconsulting/freehand:${FREEHAND_VERSION:-latest}"
 BRIDGE_IMAGE = "ghcr.io/tracysmithconsulting/freehand-whatsapp-bridge:${FREEHAND_VERSION:-latest}"
+# The workbench and its internet gate (docs/design/coding.md): one image.
+WORKBENCH_IMAGE = "ghcr.io/tracysmithconsulting/freehand-workbench:${FREEHAND_VERSION:-latest}"
 # The FreeHand app for Windows (help on the client's own computer).
 APP_DOWNLOAD = "https://github.com/TracySmithConsulting/freehand/releases/download/helper-latest/FreeHand.exe"
 CADDY_CONTAINER = "freehand-caddy"
@@ -389,6 +391,7 @@ def build_compose(
     context = repo_root.as_posix()
     if from_source:
         bridge_source = f'build:\n      context: "{context}/freehand/bridge"'
+        workbench_source = f'build:\n      context: "{context}/workbench"'
         freehand_source = f"""build:
       # Built from the repo checkout (--from-source).
       context: "{context}"
@@ -402,6 +405,7 @@ def build_compose(
         GID: ${{GID:-1000}}"""
     else:
         bridge_source = f"image: {BRIDGE_IMAGE}"
+        workbench_source = f"image: {WORKBENCH_IMAGE}"
         freehand_source = f"""# FreeHand's published image; the vault below is relative to THIS
     # directory, so each tenant gets its own data.
     image: {FREEHAND_IMAGE}"""
@@ -518,6 +522,9 @@ services:
       - FREEHAND_BRIDGE_URL=http://whatsapp-bridge:8765
       # Public https address behind Caddy; OAuth callbacks are built from it.
       - FREEHAND_PUBLIC_BASE_URL=${{FREEHAND_PUBLIC_BASE_URL:-}}
+      # This tenant's workbench (off until the owner switches it on).
+      - FREEHAND_WORKBENCH_URL=http://workbench:8080
+      - FREEHAND_WORKBENCH_GATE=http://workbench-gate
     # Composio settings come from this tenant's own composio.env, read
     # straight into the container. Not `${{COMPOSIO_API_KEY}}` substitution:
     # compose fills that from the operator's shell first, so a key exported
@@ -527,8 +534,11 @@ services:
         required: false
     volumes:
       - ./vault:/app/vault
+      # The workbench's key (read only).
+      - workbench-key:/run/workbench:ro
     networks:
       - default
+      - workbench
       # Caddy reaches FreeHand here, as freehand-app-{safe}:8000.
       - {PROXY_NETWORK}
     healthcheck:
@@ -537,6 +547,64 @@ services:
       timeout: 3s
       retries: 5
       start_period: 15s
+
+  workbench:
+    # This customer's sealed box for programs, one private folder and Linux
+    # user per person (docs/design/coding.md). Idle until switched on.
+    {workbench_source}
+    container_name: freehand-workbench-{safe}
+    restart: unless-stopped
+    init: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - KILL
+      - DAC_READ_SEARCH
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    pids_limit: 512
+    mem_limit: 2g
+    cpus: 2
+    environment:
+      - FREEHAND_GID=${{GID:-1000}}
+    volumes:
+      - projects:/projects
+      - workbench-key:/key
+    networks:
+      - workbench
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  workbench-gate:
+    # The workbench's only way out: shut until the person says yes.
+    {workbench_source}
+    container_name: freehand-workbench-gate-{safe}
+    restart: unless-stopped
+    command: ["python3", "-I", "/srv/workbench/gate.py"]
+    user: "65534:${{GID:-1000}}"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
+    volumes:
+      - workbench-key:/key:ro
+    networks:
+      - default
+      - workbench
 
 volumes:
   oc-data:
@@ -549,6 +617,11 @@ volumes:
   whatsapp-session:
     # Per-tenant WhatsApp link. Named so --destroy can find and remove it.
     name: freehand-whatsapp-{safe}
+  projects:
+    # Per-tenant workbench projects. Named so --destroy can find and remove it.
+    name: freehand-projects-{safe}
+  workbench-key:
+    name: freehand-workbench-key-{safe}
 
 networks:
   {PROXY_NETWORK}:
@@ -557,6 +630,9 @@ networks:
     # bridge stay on the tenant's own network.
     name: {PROXY_NETWORK}
     external: true
+  workbench:
+    # internal: the workbench's only way out is the gate, which asks first.
+    internal: true
 """
 
 
@@ -1389,7 +1465,7 @@ def destroy(customer: str, confirm: bool) -> int:
     # outside the tenant directory.
     safe = container_suffix(customer)
     for volume in (f"freehand-oc-data-{safe}", f"freehand-hindsight-data-{safe}",
-                   f"freehand-whatsapp-{safe}"):
+                   f"freehand-whatsapp-{safe}", f"freehand-projects-{safe}", f"freehand-workbench-key-{safe}"):
         try:
             subprocess.run(
                 ["docker", "volume", "rm", "-f", volume],

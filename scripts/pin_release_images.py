@@ -13,7 +13,7 @@ compose.yml against the fingerprint written into it, and install.sh has
 its own signed build record, so each step is checked.
 
     python scripts/pin_release_images.py compose.yml 0.1.44 \\
-        freehand=sha256:... freehand-whatsapp-bridge=sha256:...
+        freehand=sha256:... freehand-whatsapp-bridge=sha256:... freehand-workbench=sha256:...
 """
 from __future__ import annotations
 
@@ -21,7 +21,10 @@ import re
 import sys
 
 REGISTRY = "ghcr.io/tracysmithconsulting/"
-IMAGES = ("freehand", "freehand-whatsapp-bridge")
+IMAGES = ("freehand", "freehand-whatsapp-bridge", "freehand-workbench")
+# How many services use each image: the workbench image runs the workbench
+# and its internet gate.
+USES = {"freehand": 1, "freehand-whatsapp-bridge": 1, "freehand-workbench": 2}
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 
@@ -41,13 +44,13 @@ def pin(text: str, version: str, digests: dict) -> str:
         line = re.compile(r"^([ \t]*image:[ \t]*)" + re.escape(REGISTRY + name) + r":[^\s@]+([ \t]*\r?)$", re.M)
         text, count = line.subn(
             lambda m: f"{m.group(1)}{REGISTRY}{name}:{version}@{digests[name]}{m.group(2)}", text)
-        if count != 1:
-            raise ValueError(f"compose.yml should name {name} once; found {count}")
+        if count != USES[name]:
+            raise ValueError(f"compose.yml should name {name} {USES[name]} time(s); found {count}")
     return text
 
 
 def main(argv: list) -> int:
-    if len(argv) != 4:
+    if len(argv) != 2 + len(IMAGES):
         print(__doc__)
         return 2
     path, version, *pairs = argv

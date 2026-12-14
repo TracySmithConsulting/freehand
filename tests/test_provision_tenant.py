@@ -265,6 +265,7 @@ class TestBuildCompose:
         blocks = dict(re.findall(r"\n  ([a-z-]+):\n(.*?)(?=\n  [a-z-]+:\n|\Z)", services, re.S))
         assert "- freehand-proxy" in blocks["freehand"] and "- freehand-proxy" in blocks["open-connector"]
         assert "freehand-proxy" not in blocks["hindsight"] and "freehand-proxy" not in blocks["whatsapp-bridge"]
+        assert "freehand-proxy" not in blocks["workbench"] and "freehand-proxy" not in blocks["workbench-gate"]
         assert "networks:\n  freehand-proxy:\n" in compose and "external: true" in compose
 
     def test_uses_service_name_not_localhost_for_oc(self, compose):
@@ -711,6 +712,30 @@ def test_each_tenant_gets_its_own_whatsapp_bridge():
     assert "whatsapp-session:/data/auth_info_baileys" in wa["volumes"]
     assert doc["volumes"]["whatsapp-session"]["name"] == "freehand-whatsapp-acme"
     assert "FREEHAND_BRIDGE_URL=http://whatsapp-bridge:8765" in doc["services"]["freehand"]["environment"]
+
+
+def test_each_tenant_gets_its_own_sealed_workbench():
+    """Dec 2026: the workbench in hosted FreeHands too, with the same fences
+    as the developers' compose.yml, its own names and its own volumes."""
+    import yaml
+    from pathlib import Path
+    from scripts import provision_tenant as pt
+    dev = yaml.safe_load((Path(__file__).resolve().parents[1] / "compose.yml").read_text(encoding="utf-8"))
+    doc = yaml.safe_load(pt.build_compose("acme", 8100, 3100, Path("/repo")))
+    for name in ("workbench", "workbench-gate"):
+        mine = doc["services"][name]
+        assert mine["image"] == "ghcr.io/tracysmithconsulting/freehand-workbench:${FREEHAND_VERSION:-latest}"
+        assert "ports" not in mine
+        for key in ("cap_drop", "cap_add", "security_opt", "read_only", "pids_limit", "mem_limit", "networks",
+                    "volumes", "command", "user", "environment"):
+            assert mine.get(key) == dev["services"][name].get(key), (name, key)
+    assert doc["services"]["workbench"]["container_name"] == "freehand-workbench-acme"
+    assert doc["networks"]["workbench"] == {"internal": True}
+    assert doc["volumes"]["projects"]["name"] == "freehand-projects-acme"
+    freehand = doc["services"]["freehand"]
+    assert "workbench" in freehand["networks"] and "workbench-key:/run/workbench:ro" in freehand["volumes"]
+    built = yaml.safe_load(pt.build_compose("acme", 8100, 3100, Path("/repo"), from_source=True))
+    assert built["services"]["workbench-gate"]["build"]["context"] == "/repo/workbench"
 
 
 def test_freehand_and_its_bridge_share_one_secret_per_tenant():

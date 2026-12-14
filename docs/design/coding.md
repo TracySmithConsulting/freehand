@@ -396,6 +396,29 @@ things were mended:
   python3, pip, git) are now refused as packages, with a plain reason.
 - **Checks run the real code**: the way of working says so.
 
+### In ready-made installs (14 December 2026)
+
+Until now only a FreeHand built from the code had the workbench. Now the
+installs people download (install/compose.yml), and hosted FreeHands
+(scripts/provision_tenant.py), have it too, still off until the owner
+switches it on:
+
+- **One published image**, `freehand-workbench`, runs both the workbench
+  and its internet gate. images.yml builds and signs it with FreeHand's
+  other images, and a release names it by fingerprint like the others.
+- **The same fences** as the developers' compose.yml (tests check they
+  stay the same): no powers beyond giving each person their own user,
+  read only, limits on memory and programs, and a network with no way out
+  but the gate.
+- **The key's group must be FreeHand's.** FreeHand runs as whoever owns
+  its data folder (the vault), so on Linux the installer writes that
+  folder's group into `.env` as `GID`, and the workbench gives its key to
+  that group. Tried in a throwaway copy of an install, with FreeHand
+  running as user 1500: a project was made and programs ran; with the
+  group wrong, FreeHand couldn't read the key, and another user couldn't
+  either. Hosted FreeHands already set `GID`; Windows uses 1000, as
+  before.
+
 ## Decisions
 
 Tracy answered the five questions on 12 December 2026.
