@@ -480,8 +480,32 @@ switches it on:
   check), with the reason told; the gate's name still looked up. Without
   NET_ADMIN (an older install), the workbench works as before and says the
   ports aren't private.
-- **Next:** seeing a running web app in the browser, with a link, as pages
-  made of files are seen now.
+
+### Seeing a running web app (14 December 2026)
+
+- **`workbench_show` with `app: true`** gives a link to a web app running
+  with its own server (started with `workbench_background`, listening on
+  `$PORT`): `/workbench-app/<link>/`. The same pass as pages made of files
+  (signed, one person's project, 12 hours) and the same browser sandbox.
+  If more than one app is running, the AI says which port.
+- **Each visit is passed on by the workbench** (`visit`), only to one of the
+  person's own ports, and only while a program of theirs is the one
+  listening there (from `/proc/net/tcp`). FreeHand's own keys never go on:
+  only a short list of ordinary headers does. Up to 6 MB is sent and 25 MB
+  comes back.
+- **The app thinks it's at the top of its own site.** Links in its pages
+  (and stylesheets) that start with `/` are pointed back through the link,
+  and so are its redirects. Links made by its JavaScript aren't, so the AI
+  is asked to keep links relative. A cookie the app sets is kept to its
+  link, so one person's app never sees another's. A sandboxed page has no
+  origin of its own, so the app's answers carry
+  `Access-Control-Allow-Origin: null`: its own requests work, and the link
+  is the secret.
+- **Not yet:** live reloading (websockets) and apps that need a sign-in
+  cookie across links.
+- Tried in a throwaway box: the person's app answered a visit with its path
+  and query intact; another person couldn't visit it; after it was
+  stopped, the link said nothing was running.
 
 ## Decisions
 

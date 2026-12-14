@@ -188,6 +188,8 @@ async def use(tool: str, args: dict) -> dict:
                 result["map"] = found
     elif tool == "workbench_github_save":
         result = await github_save(a)
+    elif tool == "workbench_show" and a.get("app"):
+        result = await show_app(a.get("project", ""), a.get("port"))
     elif tool == "workbench_show":
         result = await show(a.get("project", ""), a.get("path", "") or "", bool(a.get("download")))
     elif tool == "workbench_plan":
@@ -940,21 +942,38 @@ def _link_key() -> bytes:
     return key
 
 
-def make_token(person: str, project: str, hours: float = LINK_HOURS, now: Optional[float] = None) -> str:
+def make_token(person: str, project: str, hours: float = LINK_HOURS, now: Optional[float] = None,
+               port: Optional[int] = None) -> str:
+    """port: a link to a running app on that port (APP_PATH), not to files."""
     import base64
     import hashlib
     import hmac
     import json
     import time
-    body = json.dumps({"p": person, "j": project, "e": int((now or time.time()) + hours * 3600)},
-                      separators=(",", ":")).encode()
+    fields = {"p": person, "j": project, "e": int((now or time.time()) + hours * 3600)}
+    if port:
+        fields["o"] = int(port)
+    body = json.dumps(fields, separators=(",", ":")).encode()
     part = base64.urlsafe_b64encode(body).decode().rstrip("=")
     sig = hmac.new(_link_key(), part.encode(), hashlib.sha256).hexdigest()[:32]
     return f"{part}.{sig}"
 
 
 def read_token(token: str, now: Optional[float] = None) -> Optional[tuple[str, str]]:
-    """(person, project) for a good, unexpired link; None otherwise."""
+    """(person, project) for a good, unexpired link to files; None otherwise."""
+    found = _read_token(token, now)
+    return None if not found or found.get("o") else (str(found.get("p") or ""), str(found.get("j") or ""))
+
+
+def read_app_token(token: str, now: Optional[float] = None) -> Optional[tuple[str, str, int]]:
+    """(person, project, port) for a good, unexpired link to a running app."""
+    found = _read_token(token, now)
+    if not found or not isinstance(found.get("o"), int):
+        return None
+    return str(found.get("p") or ""), str(found.get("j") or ""), found["o"]
+
+
+def _read_token(token: str, now: Optional[float] = None) -> Optional[dict]:
     import base64
     import hashlib
     import hmac
@@ -972,7 +991,7 @@ def read_token(token: str, now: Optional[float] = None) -> Optional[tuple[str, s
         return None
     if not isinstance(body, dict) or int(body.get("e") or 0) < (now or time.time()):
         return None
-    return str(body.get("p") or ""), str(body.get("j") or "")
+    return body
 
 
 def link(person: str, project: str, path: str = "", download: bool = False, whole: bool = False) -> str:
@@ -983,6 +1002,78 @@ def link(person: str, project: str, path: str = "", download: bool = False, whol
     tail = quote(path.strip().lstrip("/"), safe="/") if path and not whole else ""
     url = f"{base}{VIEW_PATH}/{make_token(person, project)}/{tail}"
     return url + ("?zip=1" if whole else "?download=1" if download else "")
+
+
+APP_PATH = "/workbench-app"
+
+
+def app_link(person: str, project: str, port: int) -> str:
+    from core import security
+    return f"{security._get_approval_base_url()}{APP_PATH}/{make_token(person, project, port=port)}/"
+
+
+async def show_app(project: str, port: Optional[int] = None) -> dict:
+    """A link to a web app running in the background (its own server)."""
+    from core import people
+    found = await call("app_ports")
+    if found.get("error"):
+        return found
+    ports = found.get("ports") or []
+    if port:
+        if int(port) not in ports:
+            return {"error": f"Nothing is listening on port {port}. Start the app first (workbench_background), "
+                             "listening on $PORT."}
+        ports = [int(port)]
+    if not ports:
+        return {"error": "No app of the person's is running. Start it with workbench_background, listening on "
+                         "$PORT, check its output, then show it."}
+    if len(ports) > 1:
+        return {"error": f"Apps are running on ports {', '.join(map(str, ports))}. Say which port to show."}
+    return {"project": project, "port": ports[0], "url": app_link(people.current(), project, ports[0]),
+            "kind": "the running app", "hours": LINK_HOURS, "until": _until()}
+
+
+ABSOLUTE_IN_HTML = re.compile(rb"""((?:href|src|action|formaction|poster)\s*=\s*["']?)/(?!/)""", re.I)
+ABSOLUTE_IN_CSS = re.compile(rb"""(url\(\s*["']?)/(?!/)""", re.I)
+APP_REQUEST_HEADERS = ("accept", "accept-language", "content-type", "cookie", "range", "if-none-match",
+                       "if-modified-since", "x-requested-with")
+APP_ANSWER_HEADERS = ("content-type", "location", "set-cookie", "etag", "last-modified", "content-range",
+                      "accept-ranges", "content-disposition")
+
+
+def app_body(data: bytes, content_type: str, prefix: str) -> bytes:
+    """Links in the app's pages that start with / go back through the link
+    (the app thinks it's at the top of its own site)."""
+    kind = (content_type or "").split(";")[0].strip().lower()
+    head = prefix.rstrip("/").encode() + b"/"
+    if kind in ("text/html", "application/xhtml+xml"):
+        data = ABSOLUTE_IN_CSS.sub(lambda m: m.group(1) + head, ABSOLUTE_IN_HTML.sub(lambda m: m.group(1) + head, data))
+    elif kind == "text/css":
+        data = ABSOLUTE_IN_CSS.sub(lambda m: m.group(1) + head, data)
+    return data
+
+
+def app_answer_headers(headers: list, prefix: str, port: int) -> list:
+    """The app's own headers that are passed back: a redirect goes back
+    through the link, and a cookie stays with this link only (so one
+    person's app never sees another's)."""
+    out = []
+    for name, value in headers or []:
+        low = name.lower()
+        if low not in APP_ANSWER_HEADERS:
+            continue
+        if low == "location":
+            for start in (f"http://127.0.0.1:{port}", f"http://localhost:{port}", f"http://[::1]:{port}"):
+                if value.startswith(start):
+                    value = value[len(start):] or "/"
+            if value.startswith("/") and not value.startswith("//"):
+                value = prefix.rstrip("/") + value
+        if low == "set-cookie":
+            parts = [p for p in value.split(";") if p.strip().split("=", 1)[0].strip().lower()
+                     not in ("path", "domain")]
+            value = ";".join(parts) + f"; Path={prefix.rstrip('/')}/"
+        out.append((name, value))
+    return out
 
 
 async def show(project: str, path: str = "", download: bool = False) -> dict:
@@ -1016,7 +1107,7 @@ def _until(hours: float = LINK_HOURS) -> str:
     return when.strftime("%H:%M on %d %B").lstrip("0")
 
 
-LINK_IN_TEXT = re.compile(r"(/workbench-view/)([A-Za-z0-9_-]{8,}\.[A-Za-z0-9]*)(/)")
+LINK_IN_TEXT = re.compile(r"(/workbench-(?:view|app)/)([A-Za-z0-9_-]{8,}\.[A-Za-z0-9]*)(/)")
 
 
 def fix_links(text: str, person: str) -> str:
@@ -1030,7 +1121,7 @@ def fix_links(text: str, person: str) -> str:
 
     def mend(m):
         token = m.group(2)
-        if read_token(token):
+        if _read_token(token):
             return m.group(0)
         part = token.partition(".")[0]
         try:
@@ -1039,8 +1130,9 @@ def fix_links(text: str, person: str) -> str:
             return m.group(0)
         if not isinstance(body, dict) or str(body.get("p") or "") != person or not body.get("j"):
             return m.group(0)
-        return m.group(1) + make_token(person, str(body["j"])) + m.group(3)
-    return LINK_IN_TEXT.sub(mend, text or "") if "/workbench-view/" in (text or "") else text
+        port = body.get("o") if isinstance(body.get("o"), int) and m.group(1) == f"{APP_PATH}/" else None
+        return m.group(1) + make_token(person, str(body["j"]), port=port) + m.group(3)
+    return LINK_IN_TEXT.sub(mend, text or "") if "/workbench-" in (text or "") else text
 
 
 # ── Plain words (docs/design/coding.md: "changes are told, not dumped") ──
@@ -1307,11 +1399,16 @@ SCHEMAS = {
     "workbench_show": {
         "description": ("Show the person what you made: a link that opens a web page from a workbench project in "
                         "their browser (the project's index.html, or another file), or a download of a file or, "
-                        "with no path, the whole project as a zip. Give them the link."),
+                        "with no path, the whole project as a zip. With app: true, a link to a web app that's "
+                        "running with its own server (started with workbench_background, listening on $PORT); "
+                        "its pages' links should be relative (static/app.css, not /static/app.css) to work "
+                        "everywhere. Give them the link."),
         "parameters": {"type": "object", "properties": {
             "project": {"type": "string"},
             "path": {"type": "string", "description": "A file; leave out for the project's index.html"},
-            "download": {"type": "boolean", "description": "Download instead of opening"}},
+            "download": {"type": "boolean", "description": "Download instead of opening"},
+            "app": {"type": "boolean", "description": "A running web app, not files"},
+            "port": {"type": "integer", "description": "The app's port, if more than one is running"}},
             "required": ["project"]},
     },
     "workbench_background": {
