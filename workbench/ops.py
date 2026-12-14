@@ -719,7 +719,9 @@ def run(home: Path, name: str, command: str, timeout_seconds: int = 60, room_byt
     tmp.mkdir(exist_ok=True)
     out_path = tmp / f"run-{os.getpid()}-{int(time.time() * 1000)}.out"
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8", "TERM": "dumb",
-           "NO_COLOR": "1", "PYTHONUNBUFFERED": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+           "NO_COLOR": "1", "PYTHONUNBUFFERED": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+           # npm: no update or funding notices in what the person is told.
+           "NPM_CONFIG_UPDATE_NOTIFIER": "false", "NPM_CONFIG_FUND": "false"}
     if os.name == "nt":
         env = {**os.environ, "HOME": str(home), "NO_COLOR": "1"}
     if proxy:

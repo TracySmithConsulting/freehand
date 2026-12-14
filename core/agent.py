@@ -1401,6 +1401,11 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
     note = ""
     from core import work_notes
     final_response["text"] = work_notes.strip(final_response["text"])
+    if "/workbench-view/" in final_response["text"]:
+        # A workbench link copied out wrongly is made right (core/tools/workbench.py).
+        from core.tools import workbench as _workbench
+        from core import people as _wb_people
+        final_response["text"] = _workbench.fix_links(final_response["text"], _wb_people.current())
     if work_log:
         note = work_notes.note(work_log, out_of_steps)
     if final_response["text"] and not final_response["error"] and not job and not delegated:

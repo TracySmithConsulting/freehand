@@ -48,6 +48,12 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **Node.js in the workbench**, so a web page's own JavaScript is run
+  and tested, not a copy of it rewritten in Python. npm packages install
+  through the internet gate, after asking, like Python's.
+- **Workbench links always open.** If FreeHand's AI copies a link out
+  wrongly, FreeHand puts the right one in the reply. Each link says when
+  it stops working, in your own time.
 - **The workbench works the same good way, whatever the AI model**
   (stage 6 of `docs/design/coding.md`). Before a bigger job it asks what
   it should do, who it's for and how you'll know it works. It breaks the

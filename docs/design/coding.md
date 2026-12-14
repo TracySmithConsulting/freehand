@@ -376,6 +376,26 @@ most, because weaker models forget instructions.
   sentence, that coding goes better with a stronger model, which the
   owner can choose in Settings.
 
+### After the first real job (14 December 2026)
+
+Tracy had FreeHand make a music bingo card generator. Stage 6 did its
+job (a goal, four features, each done only after a test), and three
+things were mended:
+
+- **Links copied out wrongly.** The AI copied a link out by hand and
+  dropped two characters, then said the link had "expired" (it had
+  hours left). Every reply's workbench links are now checked, and one
+  that wouldn't open is made again for the same project and person;
+  never for anyone else's project. A link's result says when it runs out,
+  in the person's own time.
+- **Node.js is in the workbench**, taken from its official image (node
+  and npm only; Debian's npm doubled the box's size). Without it the AI
+  rewrote the page's JavaScript in Python to test it, so the proof
+  tested a copy. It also asked three times to install an npm package
+  called "nodejs"; names of what's already in the workbench (node, npm,
+  python3, pip, git) are now refused as packages, with a plain reason.
+- **Checks run the real code**: the way of working says so.
+
 ## Decisions
 
 Tracy answered the five questions on 12 December 2026.

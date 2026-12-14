@@ -272,6 +272,9 @@ async def _requirements(project: str) -> tuple[list, Optional[str]]:
     return specs, None
 
 
+BUILT_IN = {"node", "nodejs", "node.js", "npm", "npx", "python", "python3", "pip", "pip3", "git"}
+
+
 async def _packages(project: str, packages, kind: str, from_requirements: bool) -> tuple[list, Optional[str]]:
     if kind not in ("python", "node"):
         return [], "Say python or node for the kind of package."
@@ -286,6 +289,12 @@ async def _packages(project: str, packages, kind: str, from_requirements: bool) 
         return [], "Say which packages to install."
     if len(specs) > 50:
         return [], "That's a lot of packages at once. Install up to 50 at a time."
+    built_in = next((p for p in specs if _package_name(p, kind).lower() in BUILT_IN), None)
+    if built_in:
+        # Dec 2026: asked three times to install an npm package called
+        # "nodejs", which isn't Node.js and can't install it.
+        return [], (f"{built_in} isn't a package to install: Node.js (node and npm), Python 3 (python3 and "
+                    "pip, in the project's .venv) and git are already in the workbench. Use them as they are.")
     pattern = _NODE_NAME if kind == "node" else _PY_NAME
     odd = [p for p in specs if not pattern.match(p)]
     if odd:
@@ -433,8 +442,7 @@ async def install(project: str, packages, kind: str = "python", from_requirement
         command = ("{ [ -x .venv/bin/pip ] || python3 -m venv .venv; } && "
                    f".venv/bin/pip install --disable-pip-version-check --no-input -q -- {names}")
     else:
-        command = ("command -v npm >/dev/null || { echo 'Node.js is not in the workbench yet.'; exit 3; } && "
-                   f"npm install --no-fund --no-audit --no-progress -- {names}")
+        command = f"npm install --no-fund --no-audit --no-progress -- {names}"
     result = await run({"project": project, "command": command, "timeout_seconds": 300}, internet=True)
     if isinstance(result, dict):
         result["packages"] = specs
@@ -606,7 +614,7 @@ How to work in the workbench (this matters more than speed):
 1. Know the goal. Before a new job that's more than a small change, ask the person (ask_user) up to three short questions: what it should do, who will use it, and how they'll know it works. Save the answers as the plan's goal. Don't ask them technical questions they can't judge: choose sensibly and say what you chose.
 2. Break it into features. For a bigger job, the plan is a list of small features, each one something that can be tried on its own, with its check (how you'll know it works). Work on one feature at a time. If the project came from GitHub and the person has a GitHub key, you may offer to put the features on GitHub as issues (workbench_plan with to_github).
 3. Look before changing. In a project you didn't write in this job, look at its map first (workbench_project, action map) and read a file before changing it. Use only files, functions and packages you've seen in the project or know for certain exist; never guess a name.
-4. Prove it. After a change, run something that shows it works: the project's tests, the program, or a quick check that exercises the change. Mark a feature done only after that; FreeHand won't accept it otherwise. When something fails, read the error, fix the cause and run it again. After three tries at the same problem, stop and tell the person plainly what's wrong.
+4. Prove it. After a change, run something that shows it works: the project's tests, the program, or a quick check that exercises the change. The check must run the project's own code (a web page's JavaScript with node, Python with python3), never a copy of its logic rewritten for the test. Mark a feature done only after that; FreeHand won't accept it otherwise. When something fails, read the error, fix the cause and run it again. After three tries at the same problem, stop and tell the person plainly what's wrong.
 5. Be honest in the reply. Say what you checked and how, and what you couldn't check. Never say it works if you didn't see it work."""
 
 WEAKER_MODEL = re.compile(r"(haiku|mini|nano|small|lite|tiny|flash-8b|gemma|phi-?\d|"
@@ -842,13 +850,50 @@ async def show(project: str, path: str = "", download: bool = False) -> dict:
         if project not in [p["name"] for p in found.get("projects", [])]:
             return {"error": f"There's no project called {project}."}
         return {"project": project, "url": link(person, project, whole=True),
-                "kind": "the whole project, as a zip file", "hours": LINK_HOURS}
+                "kind": "the whole project, as a zip file", "hours": LINK_HOURS, "until": _until()}
     checked = await call("fetch", {"project": project, "path": path})
     if checked.get("error"):
         return {"error": checked["error"]}
     shown = checked.get("path") or path
     return {"project": project, "path": shown, "url": link(person, project, shown, download=download),
-            "kind": "a download" if download else "the page", "hours": LINK_HOURS}
+            "kind": "a download" if download else "the page", "hours": LINK_HOURS, "until": _until()}
+
+
+def _until(hours: float = LINK_HOURS) -> str:
+    """When a link made now runs out, in the person's own time, so the AI
+    has no reason to guess (Dec 2026: it told Tracy links had "expired"
+    minutes after making them)."""
+    import datetime
+    from core import scheduler
+    when = datetime.datetime.now(scheduler.local_tz()) + datetime.timedelta(hours=hours)
+    return when.strftime("%H:%M on %d %B").lstrip("0")
+
+
+LINK_IN_TEXT = re.compile(r"(/workbench-view/)([A-Za-z0-9_-]{8,}\.[A-Za-z0-9]*)(/)")
+
+
+def fix_links(text: str, person: str) -> str:
+    """Workbench links in a reply, made right. The AI copies a link out by
+    hand, and a long one can come out with characters missing (Dec 2026:
+    two letters dropped, and the link didn't open). Any link in the reply
+    that FreeHand wouldn't accept is made again, for the same project, for
+    the person it's for: never anyone else's."""
+    import base64
+    import json
+
+    def mend(m):
+        token = m.group(2)
+        if read_token(token):
+            return m.group(0)
+        part = token.partition(".")[0]
+        try:
+            body = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        except ValueError:
+            return m.group(0)
+        if not isinstance(body, dict) or str(body.get("p") or "") != person or not body.get("j"):
+            return m.group(0)
+        return m.group(1) + make_token(person, str(body["j"])) + m.group(3)
+    return LINK_IN_TEXT.sub(mend, text or "") if "/workbench-view/" in (text or "") else text
 
 
 # ── Plain words (docs/design/coding.md: "changes are told, not dumped") ──
@@ -957,7 +1002,9 @@ def said(tool: str, args: dict, r: dict) -> str:
             " It opens on the computer FreeHand runs on."
         what = r.get("kind", "the page")
         name = f" ({r['path']})" if r.get("path") and what != "the page" else ""
-        return f"Here's {what}{name}: {r.get('url')} The link works for {r.get('hours', LINK_HOURS)} hours.{where}"
+        until = f", until {r['until']}" if r.get("until") else ""
+        return (f"Here's {what}{name}: {r.get('url')} The link works for {r.get('hours', LINK_HOURS)} hours{until}. "
+                f"Give it exactly as it is.{where}")
     return ""
 
 
@@ -983,7 +1030,7 @@ async def status() -> dict:
 SCHEMAS = {
     "workbench_project": {
         "description": ("The workbench: a sealed box where you write and run programs for the person (web pages, "
-                        "scripts, apps). It has Linux, Python 3 and git, and nothing of theirs except their projects. "
+                        "scripts, apps). It has Linux, Python 3, Node.js (node, npm) and git, and nothing of theirs except their projects. "
                         "It has no internet unless the person says yes (workbench_install for packages). List their projects, start a new one, "
                         "or map one (what's in it and how it runs: look at the map before changing a project you didn't write)."),
         "parameters": {"type": "object", "properties": {
