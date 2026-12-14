@@ -494,6 +494,10 @@
       background: var(--surface);
     }
 
+    .approval-item p {
+      white-space: pre-line;  /* each thing it will do on its own line */
+    }
+
     .approval-item small {
       color: var(--ink-soft);
       font-size: 0.78rem;
@@ -5802,7 +5806,7 @@
               var div = document.createElement('div');
               div.className = 'approval-item';
               div.innerHTML =
-                '<strong>' + escapeHtml(approval.action_type) + '</strong>' +
+                '<strong>' + escapeHtml(APPROVAL_KINDS[approval.action_type] || String(approval.action_type).replace(/_/g, ' ')) + '</strong>' +
                 '<p>' + escapeHtml(approval.description) + '</p>' +
                 '<small>Created: ' + escapeHtml(approval.created_at) + '</small>' +
                 '<div class="approval-actions">' +
@@ -5819,10 +5823,34 @@
           });
       }
 
+      // What an approval is about, in plain words (not "oauth_access").
+      var APPROVAL_KINDS = { oauth_access: 'Using your apps and accounts', send: 'Sending a message',
+                             execute: 'Running a command' };
+
       window.handleApproval = function(id, action) {
         apiFetch('/api/approvals/' + id + '/' + action, { method: 'POST' })
-          .then(function() {
-            showStatus('Approval ' + action + 'd.', 'success');
+          .then(function(res) { return res.json().catch(function() { return {}; }); })
+          .then(function(body) {
+            var said = (body && body.said) || '';
+            showStatus(said || (action === 'approve' ? 'Approved.' : 'Rejected.'),
+                       /^It didn't work/.test(said) ? 'error' : 'success');
+            if (said) {
+              // Kept under FreeHand's reply too (it's read out there), with
+              // any link working: the status message soon goes.
+              var out = document.getElementById('agent-response');
+              var empty = document.getElementById('reply-empty');
+              if (empty) empty.remove();
+              var p = document.createElement('p');
+              p.className = 'approval-outcome';
+              var m = said.match(/^(.*?)(https?:\/\/\S+)$/);
+              if (m) {
+                p.appendChild(document.createTextNode(m[1]));
+                p.appendChild(replyLink(m[2], m[2]));
+              } else {
+                p.textContent = said;
+              }
+              out.appendChild(p);
+            }
             loadApprovals();
           })
           .catch(function() {

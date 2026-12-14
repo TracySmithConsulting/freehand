@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **After you approve something, FreeHand says how it went.** It used to
+  say only "Approval approved.", so a failure went unnoticed. Now it
+  says, for example, "Done in WordPress. It's at" and the post's address,
+  or "It didn't work" and why. This also appears under FreeHand's reply.
+- **Approvals are easier to read.** The heading is in plain words (not
+  "oauth_access"), each detail is on its own line, the title comes first,
+  a post's text is shown as words rather than web code, and it says
+  plainly whether a post goes live or is saved as a draft. App names are
+  spelled properly (WordPress, not Wordpress).
+- **App steps are in plain words,** such as "Looking at what WordPress
+  can do" instead of "Using app actions".
+
 - **Other AI apps using FreeHand's tools are asked about the same steps.**
   Through FreeHand's MCP server, the workbench's internet, package
   installs, GitHub saves and issues (stages 4 to 6) ran without the

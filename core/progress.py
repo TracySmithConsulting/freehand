@@ -192,6 +192,13 @@ def describe_tool(name: str, args) -> str:
         return ""
     if name.startswith("workbench_"):
         return _workbench_step(name, args)
+    if name in ("app_actions", "app_do"):
+        from core.tools import apps
+        app = apps._display(str(args.get("app") or "").strip().lower()) or "the app"
+        if name == "app_actions":
+            return f"Looking at what {app} can do"
+        action = str(args.get("action") or "").replace("_", " ").strip()
+        return f"In {app}: {action}" if action else f"Working in {app}"
     if name == "document_picture":
         into = _name(args, "file")
         return f"Making a picture for {into}" if into else "Making a picture"
