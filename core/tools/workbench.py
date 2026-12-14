@@ -33,6 +33,31 @@ NOT_INSTALLED = ("This FreeHand doesn't have the workbench yet. It comes with Fr
 OFF = "The workbench is switched off. The owner can switch it on in Settings."
 
 
+# Where the switch is, in the page's own words (freehand/static/index.html).
+SWITCH_STEPS = ('tick "Show all settings and tools" at the top of FreeHand\'s page, then in Settings, under '
+                '"Writing and running programs", tick "Let FreeHand write and run programs, in a safe box"')
+
+
+def off_note(person: Optional[str] = None) -> str:
+    """For the instructions when the person's words are about programs and
+    the workbench is off: how to switch it on (or who can), instead of the
+    AI saying it can't, or trying another way. "" when it's on."""
+    from core import children, people
+    person = person or people.current()
+    if enabled():
+        return ""
+    head = ("\n\n## Making and running programs\nThe workbench, where FreeHand makes and runs programs, web "
+            "pages and scripts, is switched off. If the person asks for that, ")
+    if children.is_child(person):
+        return head + "say kindly that it isn't for children, and offer to help another way.\n"
+    if person == people.OWNER_ID:
+        return (head + f"say in a sentence or two that you can, once it's switched on: {SWITCH_STEPS}. It's a "
+                "sealed box with undo, and asks before using the internet. Don't try another way (such as code in "
+                "a document or a note).\n")
+    return (head + "say in a sentence that the owner of this FreeHand can switch it on in Settings, so they "
+            "could ask them. Don't try another way.\n")
+
+
 def settings(s: Optional[dict] = None) -> dict:
     if s is None:
         from core import agent_config

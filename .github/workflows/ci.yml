@@ -39,9 +39,14 @@ jobs:
           "
 
       - name: Run core tests
+        # macOS jobs were sometimes cut off at 15 minutes with no log kept
+        # (Dec 2026); stopping the step first keeps it. Windows takes longer.
+        timeout-minutes: ${{ matrix.os == 'macos-latest' && 12 || 30 }}
         # Round 14: CI ran `python test_all.py` — a Round-7-era
         # 7-endpoint smoke script, NOT the pytest suite. The 372+
         # tests in tests/ were never exercised by CI. Point at
         # pytest; the "Initialize database" step above remains as
         # the fresh-checkout init_db() canary.
-        run: python -m pytest tests/ -v --tb=short
+        # A test stuck for 4 minutes prints where it is stuck (Dec 2026:
+        # macOS jobs were cut off at 15 minutes with no log).
+        run: python -m pytest tests/ -v --tb=short -o faulthandler_timeout=240
