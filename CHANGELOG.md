@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Other AI apps using FreeHand's tools are asked about the same steps.**
+  Through FreeHand's MCP server, the workbench's internet, package
+  installs, GitHub saves and issues (stages 4 to 6) ran without the
+  approval FreeHand's own chat asks for; so would a connected app's
+  writes. Now they ask the same way.
 - **FreeHand never asks for passwords.** It had asked for a WordPress
   application password in the chat, to use through the workbench. Now it
   points to Connections instead, and the workbench refuses internet
