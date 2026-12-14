@@ -295,6 +295,7 @@ services:
       - SETUID
       - SETGID
       - KILL
+      - NET_ADMIN   # each person's own ports (workbench/service.py)
       - DAC_READ_SEARCH   # to count the disk space every folder uses
     security_opt:
       - no-new-privileges:true

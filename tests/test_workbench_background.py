@@ -168,3 +168,62 @@ def test_plain_words():
     assert said({"output": "listening", "running": True}) == "It's still running."
     assert said({"output": "listening\nTypeError: x is undefined", "running": True}) == (
         "It's still running. The last error was: TypeError: x is undefined.")
+
+
+# ── Each person's own ports ───────────────────────────────────────────
+
+def test_each_person_has_their_own_ten_ports():
+    assert service.ports_for(20000) == (30000, 30009)
+    assert service.ports_for(20003) == (30030, 30039)
+
+
+def test_the_firewall_lets_each_person_reach_only_their_own_ports():
+    rules = service.firewall_rules([20001, 20000])
+    v4 = [r for r in rules if r[0] == "iptables"]
+    assert v4[2][-4:] == ["--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"]   # replies first
+    assert ["iptables", "-A", service.CHAIN, "-d", "127.0.0.11", "-j", "ACCEPT"] in v4   # Docker's name lookup
+    assert ["iptables", "-A", service.CHAIN, "-m", "owner", "--uid-owner", "20001", "-p", "tcp",
+            "--dport", "30010:30019", "-j", "ACCEPT"] in v4
+    assert v4[-1] == ["iptables", "-A", service.CHAIN, "-m", "owner", "--uid-owner", "20000-65000", "-j", "REJECT"]
+    assert [r[1:] for r in rules if r[0] == "ip6tables"][-1] == v4[-1][1:]
+    assert service._port_rule("iptables", "-I", 20002)[:4] == ["iptables", "-I", service.CHAIN, "1"]
+
+
+PROC_TCP = """  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:7530 00000000:0000 0A 00000000:00000000 00:00000000 00000000 20000        0 111 1
+   1: 0100007F:753A 00000000:0000 0A 00000000:00000000 00:00000000 00000000 20000        0 222 1
+   2: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 333 1
+   3: 0100007F:1F40 00000000:0000 0A 00000000:00000000 00:00000000 00000000 20001        0 444 1
+   4: 0100007F:753A 0100007F:9C40 01 00000000:00000000 00:00000000 00000000 20001        0 555 1
+"""
+
+
+def test_a_program_on_someone_elses_port_is_found():
+    found = service.listeners({"tcp": PROC_TCP})
+    assert found == [(30000, 20000, 111), (30010, 20000, 222), (8080, 0, 333), (8000, 20001, 444)]
+    # 30010 is the next person's; 8080 is the service's; 8000 is nobody's, so harmless
+    assert service.squatters(found) == [(30010, 20000, 222)]
+
+
+def test_programs_are_told_their_ports(tmp_path, monkeypatch):
+    home = tmp_path / "p"
+    home.mkdir()
+    ops.do(home, "create", {"project": "site"})
+    monkeypatch.setenv("WORKBENCH_PORTS", "30010-30019")
+    env = ops._run_env(home)
+    assert env["PORT"] == "30010" and env["FREEHAND_PORTS"] == "30010-30019"
+    monkeypatch.setenv("WORKBENCH_PORTS", "30010; rm -rf /")
+    assert "PORT" not in ops._run_env(home)
+
+
+def test_a_started_program_says_its_port(svc):
+    started = svc.handle("owner", "bg_start", {"project": "site", "command": WAITS}, BIG)
+    assert started["port"] == 30000 and started["ports"] == "30000-30009"
+    assert started["ports_private"] is False   # no firewall in a test on this computer
+    assert workbench.said("workbench_background", {}, started).endswith("Its port is 30000.")
+
+
+def test_why_a_program_was_stopped_is_told():
+    assert workbench.said("workbench_background", {}, {"output": "x", "running": False,
+                                                       "why_stopped": "It was stopped: it listened on port 30010."}) \
+        == "It was stopped: it listened on port 30010."

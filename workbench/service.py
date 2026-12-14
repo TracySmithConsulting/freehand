@@ -20,6 +20,11 @@ folder, and Sam's "take a copy" unpacks it as Sam (ops.py unpack). So no
 person's folder is ever read with more power than its owner has, and
 nobody's programs can reach the team folder.
 
+Each person has their own 10 ports (from 30000, by their user): the
+service sets the workbench's firewall so a person's programs can connect
+only to their own, and stops a program listening on someone else's. So a
+running server can't be visited by anyone else's programs.
+
 The disk limit is kept here: FreeHand says what it is (5 GB unless the
 owner raised it), and the service counts what all the folders use.
 """
@@ -30,6 +35,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -54,6 +60,9 @@ CHANGING_OPS = {"create", "write", "edit", "run", "undo", "clone", "git_save", "
                 "bg_start"}
 GROWING_OPS = {"create", "write", "edit", "run", "clone", "share", "take", "bg_start"}  # refused when full; going back is not
 EVERYONE = "*"
+PORT_BASE = 30000
+PORTS_EACH = 10
+CHAIN = "FREEHAND-PORTS"
 MAX_JOBS = 3          # background programs running at once, per person
 JOB_HOURS = 4         # then they're stopped, so nothing runs for ever
 MAX_SHARES = 100   # one person's shares kept at once
@@ -65,6 +74,8 @@ _usage = {"bytes": 0, "at": 0.0}
 _usage_lock = threading.Lock()
 _team_lock = threading.Lock()
 _jobs_lock = threading.Lock()
+_firewall = {"on": False}
+_stopped_notes: dict = {}   # (person, job) -> why the service stopped it
 
 
 def make_key() -> str:
@@ -108,6 +119,8 @@ def person_home(person: str) -> tuple[Path, int | None]:
             entry = people[person] = {"folder": folder, "uid": uid}
             PEOPLE_FILE.write_text(json.dumps(people, indent=1))
             os.chmod(PEOPLE_FILE, 0o600)
+            if _firewall["on"]:
+                _allow_ports(uid)
         home = PEOPLE / entry["folder"]
         if not home.exists():
             PEOPLE.mkdir(parents=True, exist_ok=True)
@@ -117,6 +130,111 @@ def person_home(person: str) -> tuple[Path, int | None]:
             if _as_root():
                 os.chown(home, entry["uid"], entry["uid"])
     return home, (entry["uid"] if _as_root() else None)
+
+
+# ── Each person's own ports ─────────────────────────────────────────
+
+def ports_for(uid: int) -> tuple:
+    first = PORT_BASE + (int(uid) - FIRST_UID) * PORTS_EACH
+    return first, first + PORTS_EACH - 1
+
+
+def _uid_of(person: str):
+    entry = _load_people().get(person)
+    return entry["uid"] if entry else None
+
+
+def firewall_rules(uids) -> list:
+    """The firewall, as commands: on the box's own loopback, replies get
+    through, Docker's name lookup works, each person reaches only their
+    own ports, and every other connection a person's program makes there
+    is refused. The service (root) and the outside network aren't touched."""
+    out = []
+    for tool in ("iptables", "ip6tables"):
+        out += [[tool, "-N", CHAIN], [tool, "-F", CHAIN],
+                [tool, "-A", CHAIN, "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"]]
+        if tool == "iptables":
+            out.append([tool, "-A", CHAIN, "-d", "127.0.0.11", "-j", "ACCEPT"])   # Docker's name lookup
+        out += [_port_rule(tool, "-A", uid) for uid in sorted(uids)]
+        out.append([tool, "-A", CHAIN, "-m", "owner", "--uid-owner", f"{FIRST_UID}-65000", "-j", "REJECT"])
+    return out
+
+
+def _port_rule(tool: str, how: str, uid: int) -> list:
+    first, last = ports_for(uid)
+    return [tool, how, CHAIN, *(["1"] if how == "-I" else []), "-m", "owner", "--uid-owner", str(uid),
+            "-p", "tcp", "--dport", f"{first}:{last}", "-j", "ACCEPT"]
+
+
+def set_up_firewall() -> bool:
+    if not _as_root() or not shutil.which("iptables"):
+        return False
+    uids = [e["uid"] for e in _load_people().values()]
+    try:
+        for cmd in firewall_rules(uids):
+            done = subprocess.run(cmd, capture_output=True, text=True)
+            if done.returncode != 0 and cmd[1] != "-N":   # -N: the chain is there already
+                raise OSError(done.stderr.strip())
+        for tool in ("iptables", "ip6tables"):
+            hook = ["OUTPUT", "-o", "lo", "-j", CHAIN]
+            if subprocess.run([tool, "-C", *hook], capture_output=True).returncode != 0:
+                subprocess.run([tool, "-A", *hook], check=True, capture_output=True)
+        _firewall["on"] = True
+    except (OSError, subprocess.CalledProcessError) as e:
+        _firewall["on"] = False
+        print(f"Each person's own ports aren't enforced (the workbench needs NET_ADMIN): {e}", flush=True)
+    return _firewall["on"]
+
+
+def _allow_ports(uid: int) -> None:
+    for tool in ("iptables", "ip6tables"):
+        subprocess.run(_port_rule(tool, "-I", uid), capture_output=True)
+
+
+def listeners(tables: dict) -> list:
+    """(port, uid, inode) of every listening TCP socket, from /proc/net/tcp and tcp6."""
+    out = []
+    for text in tables.values():
+        for line in text.splitlines()[1:]:
+            f = line.split()
+            if len(f) > 9 and f[3] == "0A":
+                out.append((int(f[1].rsplit(":", 1)[1], 16), int(f[7]), int(f[9])))
+    return out
+
+
+def squatters(found: list) -> list:
+    """Listening on a port of someone else's range: it could catch their traffic."""
+    return [(port, uid, inode) for port, uid, inode in found
+            if uid >= FIRST_UID and port >= PORT_BASE and not ports_for(uid)[0] <= port <= ports_for(uid)[1]]
+
+
+def stop_squatters() -> list:
+    """Stop programs listening on someone else's ports (every few seconds)."""
+    if not _firewall["on"]:
+        return []
+    tables = {}
+    for name in ("tcp", "tcp6"):
+        try:
+            tables[name] = Path(f"/proc/net/{name}").read_text()
+        except OSError:
+            pass
+    bad = squatters(listeners(tables))
+    if not bad:
+        return []
+    by_uid = {}
+    for port, uid, inode in bad:
+        by_uid.setdefault(uid, []).append((port, inode))
+    people = {e["uid"]: name for name, e in _load_people().items()}
+    stopped = []
+    for uid, found in by_uid.items():
+        person = people.get(uid)
+        if not person:
+            continue
+        home, run_as = person_home(person)
+        done = _ops(person, home, run_as, "stop_listening", {"inodes": [i for _, i in found]}, DEFAULT_LIMIT)
+        for gone in done.get("stopped") or []:
+            stopped.append({**gone, "uid": uid, "port": found[0][0]})
+    return stopped
 
 
 def _as_root() -> bool:
@@ -195,6 +313,9 @@ def _ops(person: str, home: Path, uid, op: str, args: dict, limit: int) -> dict:
             env["WORKBENCH_SANDBOX"] = "1"  # ops.py may then stop the person's leftover programs
         # ... but not the ones they started on purpose
         env["WORKBENCH_KEEP_SESSIONS"] = ",".join(str(j["pid"]) for j in running(person))
+        uid_ = _uid_of(person)
+        if uid_ is not None:
+            env["WORKBENCH_PORTS"] = "{}-{}".format(*ports_for(uid_))
         try:
             proc = subprocess.run([sys.executable, "-I", OPS], input=request, capture_output=True, text=True,
                                   encoding="utf-8", timeout=timeout, cwd=str(home), env=env, **kwargs)
@@ -452,7 +573,29 @@ def bg_start(person: str, home: Path, uid, args: dict, limit: int) -> dict:
             jobs.setdefault(person, []).append(entry)
             _save_jobs(jobs)
         result["stops_in_hours"] = JOB_HOURS
+        for gone in stop_squatters():
+            _note_squatter(gone)
+        if not _alive(entry):
+            why = _stopped_notes.pop((person, job), "")
+            return {"error": why or "It stopped straight away.", "project": result["project"]}
+    uid_ = _uid_of(person)
+    if uid_ is not None:
+        result["port"], last = ports_for(uid_)
+        result["ports"] = f"{result['port']}-{last}"
+        result["ports_private"] = _firewall["on"]
     return result
+
+
+def _note_squatter(gone: dict) -> None:
+    """Say why, for the program's owner, if it was a background program."""
+    first, last = ports_for(gone["uid"])
+    note = (f"It was stopped: it listened on port {gone['port']}, which is someone else's. Use the port in "
+            f"$PORT ({first}), or another from {first} to {last}.")
+    with _jobs_lock:
+        for person, mine in _load_jobs().items():
+            for job in mine:
+                if job.get("uid") == gone["uid"] and int(job["pid"]) == gone.get("session"):
+                    _stopped_notes[(person, job["id"])] = note
 
 
 def bg_list(person: str, home: Path, uid, args: dict, limit: int) -> dict:
@@ -483,7 +626,9 @@ def bg_output(person: str, home: Path, uid, args: dict, limit: int) -> dict:
         if not args.get("job"):
             return {"error": str(e)}
         out = _ops(person, home, uid, "job_output", {"job": args["job"]}, limit)
-        return {**out, "running": False} if not out.get("error") else {"error": str(e)}
+        why = _stopped_notes.get((person, args["job"]))
+        return ({**out, "running": False, **({"why_stopped": why} if why else {})}
+                if not out.get("error") else {"error": str(e)})
     out = _ops(person, home, uid, "job_output", {"job": job["id"]}, limit)
     return {**out, **_shown_job(job), "running": True} if not out.get("error") else out
 
@@ -516,10 +661,15 @@ def stop_overdue() -> int:
 
 
 def _overdue_loop() -> None:  # pragma: no cover - runs in the service
+    tick = 0
     while True:
-        time.sleep(60)
+        time.sleep(5)
+        tick += 1
         try:
-            stop_overdue()
+            for gone in stop_squatters():
+                _note_squatter(gone)
+            if tick % 12 == 0:
+                stop_overdue()
         except Exception:
             pass
 
@@ -573,6 +723,7 @@ def main() -> None:
     os.chmod(ROOT, 0o711)
     Handler.key = make_key()
     JOBS_FILE.unlink(missing_ok=True)   # a restart stopped every program
+    set_up_firewall()
     threading.Thread(target=_overdue_loop, daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"Workbench ready on port {PORT}", flush=True)

@@ -562,6 +562,7 @@ services:
       - SETUID
       - SETGID
       - KILL
+      - NET_ADMIN   # each person's own ports (workbench/service.py)
       - DAC_READ_SEARCH
     security_opt:
       - no-new-privileges:true

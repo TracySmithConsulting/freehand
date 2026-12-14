@@ -9,9 +9,11 @@ FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f44
 
 # git keeps the snapshots (undo); bash runs commands. Node.js and npm, so a
 # web page's own JavaScript can be run and tested, not a copy of it
-# rewritten in Python (Dec 2026, Tracy's music bingo generator).
+# rewritten in Python (Dec 2026, Tracy's music bingo generator). iptables
+# gives each person their own ports (service.py), so one person's programs
+# can't visit another's running server.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git bash ca-certificates procps \
+    && apt-get install -y --no-install-recommends git bash ca-certificates procps iptables \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node

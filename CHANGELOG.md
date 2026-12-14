@@ -91,6 +91,8 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   server, a watcher or a long build in the background, check what it
   printed, and stop it. At most 3 at once; each stops by itself after 4
   hours. Everything else a command leaves running is still stopped.
+  Each person has their own ports, kept by the workbench's firewall, so
+  nobody else's programs can visit their running server.
 
 - **Share workbench projects with the people on your FreeHand.** Say
   "share my menu project with Sam" (or with everyone): FreeHand asks first,
