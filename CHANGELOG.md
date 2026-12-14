@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Mac test checks no longer block a merge when GitHub has no free Mac.**
+  Since late November, a Mac test job was sometimes "cancelled" after 15
+  minutes. GitHub's own note says no Mac machine was free, so the tests
+  never started. A small workflow (`mac-retry.yml`) now spots that note and
+  reruns just those jobs, so nobody has to press rerun by hand.
+
 - **Cheaper jobs.** A full request now chooses its own tools; only a
   short follow-up ("Go ahead", "and post it there") borrows them from the
   last few messages. The word "apps" no longer brings in the coding

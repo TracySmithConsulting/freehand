@@ -1,0 +1,38 @@
+# GitHub sometimes has no free Mac machine: after 15 minutes of waiting it
+# cancels the job with the note "The job was not acquired by Runner".
+# Nothing ran, so nothing failed; this reruns just those jobs, once.
+# It reads only GitHub's notes about the run, never the pull request's code.
+name: Rerun when no Mac was free
+
+on:
+  workflow_run:
+    workflows: ["Test on multiple OS"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - name: Rerun jobs that never got a machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          unstarted=0
+          for job in $(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" -q '.jobs[] | select(.conclusion == "cancelled") | .id'); do
+            if gh api "repos/$GH_REPO/check-runs/$job/annotations" -q '.[].message' | grep -q "not acquired by Runner"; then
+              unstarted=$((unstarted + 1))
+            fi
+          done
+          echo "Jobs that never got a machine: $unstarted"
+          if [ "$unstarted" -gt 0 ]; then
+            gh run rerun "$RUN_ID" --failed
+          fi
