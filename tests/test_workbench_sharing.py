@@ -274,12 +274,20 @@ def test_when_someone_leaves_their_shares_go(monkeypatch):
     assert ("forget_shares", "thandi") in calls
 
 
-@pytest.mark.skipif(os.name == "nt", reason="file modes are Linux's")
-def test_a_runnable_script_stays_runnable(two):
-    a, b = two
-    script = a / "projects" / "menu" / "go.sh"
-    script.write_text("echo hi\n")
-    script.chmod(0o700)
-    packed = ops.do(a, "zip", {"project": "menu"})
-    ops.do(b, "unpack", {"project": "menu", "data": packed["data"], "from_project": "menu"})
-    assert os.access(b / "projects" / "menu" / "go.sh", os.X_OK)
+def test_a_runnable_script_stays_runnable(tmp_path, monkeypatch):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        script = zipfile.ZipInfo("menu/go.sh")
+        script.external_attr = 0o100755 << 16
+        z.writestr(script, "echo hi\n")
+        z.writestr("menu/notes.txt", "plain\n")
+    made_runnable = []
+    real_chmod = os.chmod
+    monkeypatch.setattr(ops.os, "chmod", lambda path, mode: (made_runnable.append((Path(path).name, mode)),
+                                                             real_chmod(path, mode)))
+    home = tmp_path / "b"
+    home.mkdir()
+    taken = ops.do(home, "unpack", {"project": "menu", "data": base64.b64encode(buffer.getvalue()).decode(),
+                                    "from_project": "menu"})
+    assert taken["files"] == 2
+    assert made_runnable == [("go.sh", 0o700)]
