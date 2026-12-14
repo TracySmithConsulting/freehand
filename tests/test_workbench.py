@@ -1337,3 +1337,51 @@ def test_features_go_to_github_as_issues_after_asking(github, monkeypatch, fresh
 def test_workbench_jobs_get_room_to_check_their_work():
     text = (ROOT / "core" / "agent.py").read_text(encoding="utf-8")
     assert 'tool_name.startswith("workbench_")' in text and "max_turns = max(max_turns, 25)" in text
+
+
+# ── After the music bingo trial (Dec 2026) ───────────────────────────
+
+def test_a_link_copied_out_wrongly_is_made_right(monkeypatch, tmp_path):
+    monkeypatch.setattr(workbench, "_link_key", lambda: b"k" * 32)
+    good = workbench.make_token("owner", "music-bingo")
+    broken = good[:-2]  # what happened: two characters dropped
+    text = f"Open it: http://localhost:8000/workbench-view/{broken}/index.html and enjoy."
+    fixed = workbench.fix_links(text, "owner")
+    token = fixed.split("/workbench-view/")[1].split("/")[0]
+    assert workbench.read_token(token) == ("owner", "music-bingo") and fixed.endswith("/index.html and enjoy.")
+    assert workbench.fix_links(f"x /workbench-view/{good}/?zip=1", "owner") == f"x /workbench-view/{good}/?zip=1"
+    # Someone else's project is never made into a link for this person.
+    sams = workbench.make_token("sam", "diary")[:-2]
+    assert workbench.fix_links(f"/workbench-view/{sams}/", "owner") == f"/workbench-view/{sams}/"
+    assert workbench.fix_links("no links here", "owner") == "no links here"
+
+
+def test_a_link_says_when_it_runs_out(settings):
+    words = workbench.said("workbench_show", {"project": "p"},
+                           {"project": "p", "url": "http://x/workbench-view/t/", "hours": 12, "until": "18:17 on 14 December"})
+    assert "until 18:17 on 14 December" in words and "exactly as it is" in words
+    assert ":" in workbench._until()
+
+
+def test_replies_go_out_with_working_links(llm, monkeypatch):
+    replies, ran = llm
+    monkeypatch.setattr(workbench, "_link_key", lambda: b"k" * 32)
+    broken = workbench.make_token("owner", "bingo")[:-2]
+    replies.append({"content": f"Here: http://localhost:8000/workbench-view/{broken}/index.html"})
+    out = asyncio.run(agent.run_agent("give me the link"))
+    token = out["text"].split("/workbench-view/")[1].split("/")[0]
+    assert workbench.read_token(token) == ("owner", "bingo")
+
+
+@pytest.mark.parametrize("name,kind", [("nodejs", "node"), ("npm", "node"), ("node@20", "node"),
+                                       ("python3", "python"), ("pip", "python")])
+def test_whats_in_the_workbench_isnt_installed_as_a_package(name, kind):
+    specs, problem = asyncio.run(workbench._packages("p", [name], kind, False))
+    assert specs == [] and "already in the workbench" in problem
+
+
+def test_the_workbench_has_node_and_checks_use_the_real_code():
+    recipe = (ROOT / "workbench" / "Dockerfile").read_text(encoding="utf-8")
+    assert "FROM node:22-trixie-slim@sha256:" in recipe and "COPY --from=node /usr/local/bin/node" in recipe
+    assert "never a copy of its logic rewritten" in workbench.WAY_OF_WORKING
+    assert "Node.js" in workbench.SCHEMAS["workbench_project"]["description"]
