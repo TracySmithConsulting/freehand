@@ -267,7 +267,8 @@ def parse_tool_call(message: dict) -> Optional[dict]:
 
 # The workbench tools that may ask first (core/tools/workbench.py keeps the list).
 _workbench_edge_tools = ("workbench_run", "workbench_install", "workbench_github_copy", "workbench_github_save",
-                         "workbench_plan", "workbench_share")
+                         "workbench_plan", "workbench_share",
+                         "workbench_background")
 
 
 async def _workbench_ask_first(tool: str, args: dict):

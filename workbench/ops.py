@@ -738,20 +738,127 @@ def _limits(file_bytes: int):
     return apply
 
 
+def _kept_sessions() -> set:
+    """The background programs the person started on purpose (workbench_background),
+    as the service says: their sessions are spared by the clean-up. The
+    service sets this, not anything the person's programs can change."""
+    return {int(x) for x in os.environ.get("WORKBENCH_KEEP_SESSIONS", "").split(",") if x.strip().isdigit()}
+
+
+def _session_of(pid: int) -> int | None:
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+            return int(f.read().rsplit(")", 1)[1].split()[3])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
 def _stop_leftovers() -> None:
-    """Stop everything still running as this person once a command is done
-    (stage 1 has no background jobs), so nothing it started lives on. Only
-    as their own workbench user: that's all kill(-1) can reach, and it
-    spares this process."""
+    """Stop everything still running as this person once a command is done,
+    so nothing it started lives on, except the background programs they
+    started on purpose (a program that slips into a session of its own is
+    stopped). Only as their own workbench user: that's all it can reach,
+    and it spares this process."""
     if not _sandboxed():
         return
     import signal
+    keep = _kept_sessions()
+    me, uid = os.getpid(), os.getuid()
     for _ in range(3):  # a runaway program may still be making copies
-        try:
-            os.kill(-1, signal.SIGKILL)
-        except ProcessLookupError:
-            return
+        if not keep:
+            try:
+                os.kill(-1, signal.SIGKILL)
+            except ProcessLookupError:
+                return
+        else:
+            for entry in os.listdir("/proc"):
+                if not entry.isdigit() or int(entry) == me:
+                    continue
+                try:
+                    if os.stat(f"/proc/{entry}").st_uid != uid or _session_of(int(entry)) in keep:
+                        continue
+                    os.kill(int(entry), signal.SIGKILL)
+                except (OSError, ProcessLookupError):
+                    pass
         time.sleep(0.1)
+
+
+# ── Programs that keep running (background) ─────────────────────────
+# A web server, a long build: started in its own session, its output kept
+# in <home>/.jobs/<id>.log. The service keeps the list (out of the
+# person's reach), spares them in the clean-up, and stops them after a
+# while or when asked.
+
+JOB_RE = re.compile(r"[a-f0-9]{8}")
+START_WAIT = 3        # seconds: a program that ends at once is told like a run
+
+
+def _job_log(home: Path, job: str) -> Path:
+    if not JOB_RE.fullmatch(job or ""):
+        raise Refused("There's no background program with that number.")
+    return home / ".jobs" / f"{job}.log"
+
+
+def _run_env(home: Path) -> dict:
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8", "TERM": "dumb",
+           "NO_COLOR": "1", "PYTHONUNBUFFERED": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+           # npm: no update or funding notices in what the person is told.
+           "NPM_CONFIG_UPDATE_NOTIFIER": "false", "NPM_CONFIG_FUND": "false"}
+    if os.name == "nt":
+        env = {**os.environ, "HOME": str(home), "NO_COLOR": "1"}
+    return env
+
+
+def start(home: Path, name: str, command: str, job: str, room_bytes: int = 0) -> dict:
+    project = _project(home, name)
+    command = (command or "").strip()
+    if not command:
+        raise Refused("Say what to start.")
+    log = _job_log(home, job)
+    log.parent.mkdir(exist_ok=True)
+    snapshot(home, name, f"Before starting: {command[:80]}")
+    with open(log, "wb") as out:
+        if os.name == "nt":
+            proc = subprocess.Popen(command, shell=True, cwd=project, env=_run_env(home),
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        else:
+            shell = shutil.which("bash") or "/bin/sh"
+            room = max(1_000_000, int(room_bytes or 0)) if room_bytes else 2**40
+            proc = subprocess.Popen([shell, "-c", command], cwd=project, env=_run_env(home),
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                    start_new_session=True, preexec_fn=_limits(room))
+    try:
+        code = proc.wait(timeout=START_WAIT)
+    except subprocess.TimeoutExpired:
+        code = None
+    _log(home, f"{name}: started `{command[:120]}` in the background")
+    output, _cut = _clean_output(log.read_bytes()[-20_000:])
+    if code is not None:   # it ended straight away: say so, like a run
+        log.unlink(missing_ok=True)
+        return {"project": name, "command": command, "ended": True, "worked": code == 0, "exit_code": code,
+                "output": output.strip() or "(nothing was printed)"}
+    return {"project": name, "command": command, "job": job, "pid": proc.pid,
+            "output_so_far": output.strip()[-OUTPUT_TAIL:]}
+
+
+def job_output(home: Path, job: str) -> dict:
+    log = _job_log(home, job)
+    if not log.exists():
+        raise Refused("That background program's output is gone.")
+    with open(log, "rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - 200_000))
+        raw = f.read()
+    output, cut = _clean_output(raw)
+    if len(output) > OUTPUT_HEAD + OUTPUT_TAIL:
+        output, cut = output[-(OUTPUT_HEAD + OUTPUT_TAIL):], True
+    return {"job": job, "output": output.strip() or "(nothing printed yet)", "output_cut": cut or size > len(raw)}
+
+
+def forget_job(home: Path, job: str) -> dict:
+    _job_log(home, job).unlink(missing_ok=True)
+    return {"job": job, "forgotten": True}
 
 
 def run(home: Path, name: str, command: str, timeout_seconds: int = 60, room_bytes: int = 0,
@@ -995,6 +1102,10 @@ OPS = {
     "map": lambda home, a: project_map(home, a.get("project", "")),
     "fetch": lambda home, a: fetch(home, a.get("project", ""), a.get("path", "") or ""),
     "zip": lambda home, a: zip_project(home, a.get("project", "")),
+    "start": lambda home, a: start(home, a.get("project", ""), a.get("command", ""), a.get("job", ""),
+                                   a.get("room_bytes") or 0),
+    "job_output": lambda home, a: job_output(home, a.get("job", "")),
+    "forget_job": lambda home, a: forget_job(home, a.get("job", "")),
     "unpack": lambda home, a: unpack(home, a.get("project", ""), a.get("data", ""), a.get("from_project", ""),
                                      a.get("label", "")),
     "clone": lambda home, a: clone(home, a.get("project", ""), a.get("url", ""), a.get("proxy") or "",

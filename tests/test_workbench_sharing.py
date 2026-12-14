@@ -271,7 +271,7 @@ def test_when_someone_leaves_their_shares_go(monkeypatch):
     monkeypatch.setattr(workbench, "call", fake_call)
     owner = TestClient(app, headers={"X-API-Key": get_or_create_api_key()})
     assert owner.request("DELETE", "/api/people/thandi", json={}).status_code == 200
-    assert ("forget_shares", "thandi") in calls
+    assert ("leave", "thandi") in calls
 
 
 def test_a_runnable_script_stays_runnable(tmp_path, monkeypatch):
