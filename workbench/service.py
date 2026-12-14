@@ -384,11 +384,14 @@ def _alive(job: dict) -> bool:
         except OSError:
             return False
     try:
+        if os.getsid(pid) != pid:   # gone, or a different program that got its number
+            return False
+        if not os.path.isdir("/proc"):   # macOS, where the tests also run
+            return True
         if job.get("uid") is not None and os.stat(f"/proc/{pid}").st_uid != job["uid"]:
             return False
         with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
-            fields = f.read().rsplit(")", 1)[1].split()
-        return fields[0] != "Z" and int(fields[3]) == pid
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError, ValueError):
         return False
 
