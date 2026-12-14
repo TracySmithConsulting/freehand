@@ -161,6 +161,8 @@ if RUNS_HERE:
         env_file = home / ".env"
         first = env_file.read_text(encoding="utf-8")
         values = dict(line.split("=", 1) for line in first.splitlines())
+        # The vault's group, for the workbench's key (Dec 2026): not a secret.
+        assert values.pop("GID") == str(os.stat(home / "vault").st_gid)
         assert set(values) == {"OC_ADMIN_TOKEN", "OC_RUNTIME_TOKEN", "OC_ENCRYPTION_KEY", "FREEHAND_LLM_PROXY_TOKEN", "BRIDGE_SECRET"}
         for name in ("OC_ADMIN_TOKEN", "OC_RUNTIME_TOKEN", "FREEHAND_LLM_PROXY_TOKEN", "BRIDGE_SECRET"):
             assert len(values[name]) == 64 and int(values[name], 16) >= 0, name
