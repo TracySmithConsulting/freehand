@@ -806,6 +806,9 @@ def _run_env(home: Path) -> dict:
            "NPM_CONFIG_UPDATE_NOTIFIER": "false", "NPM_CONFIG_FUND": "false"}
     if os.name == "nt":
         env = {**os.environ, "HOME": str(home), "NO_COLOR": "1"}
+    ports = os.environ.get("WORKBENCH_PORTS", "")   # set by the service: this person's own ports
+    if re.fullmatch(r"\d+-\d+", ports):
+        env["PORT"], env["FREEHAND_PORTS"] = ports.split("-")[0], ports
     return env
 
 
@@ -856,6 +859,24 @@ def job_output(home: Path, job: str) -> dict:
     return {"job": job, "output": output.strip() or "(nothing printed yet)", "output_cut": cut or size > len(raw)}
 
 
+def stop_listening(home: Path, inodes) -> dict:
+    """Stop this person's programs that listen on someone else's port (the
+    service found the sockets). As this person: their own programs are all
+    it can see or stop."""
+    import signal
+    wanted = {f"socket:[{int(i)}]" for i in (inodes or [])}
+    stopped = []
+    for pid in filter(str.isdigit, os.listdir("/proc") if os.path.isdir("/proc") else []):
+        try:
+            if any(os.readlink(f"/proc/{pid}/fd/{fd}") in wanted for fd in os.listdir(f"/proc/{pid}/fd")):
+                session = os.getsid(int(pid))
+                os.kill(int(pid), signal.SIGKILL)
+                stopped.append({"pid": int(pid), "session": session})
+        except OSError:
+            continue
+    return {"stopped": stopped}
+
+
 def forget_job(home: Path, job: str) -> dict:
     _job_log(home, job).unlink(missing_ok=True)
     return {"job": job, "forgotten": True}
@@ -876,12 +897,7 @@ def run(home: Path, name: str, command: str, timeout_seconds: int = 60, room_byt
     tmp = home / ".tmp"
     tmp.mkdir(exist_ok=True)
     out_path = tmp / f"run-{os.getpid()}-{int(time.time() * 1000)}.out"
-    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8", "TERM": "dumb",
-           "NO_COLOR": "1", "PYTHONUNBUFFERED": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1",
-           # npm: no update or funding notices in what the person is told.
-           "NPM_CONFIG_UPDATE_NOTIFIER": "false", "NPM_CONFIG_FUND": "false"}
-    if os.name == "nt":
-        env = {**os.environ, "HOME": str(home), "NO_COLOR": "1"}
+    env = _run_env(home)
     if proxy:
         for name_ in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
             env[name_] = proxy
@@ -1106,6 +1122,7 @@ OPS = {
                                    a.get("room_bytes") or 0),
     "job_output": lambda home, a: job_output(home, a.get("job", "")),
     "forget_job": lambda home, a: forget_job(home, a.get("job", "")),
+    "stop_listening": lambda home, a: stop_listening(home, a.get("inodes")),
     "unpack": lambda home, a: unpack(home, a.get("project", ""), a.get("data", ""), a.get("from_project", ""),
                                      a.get("label", "")),
     "clone": lambda home, a: clone(home, a.get("project", ""), a.get("url", ""), a.get("proxy") or "",

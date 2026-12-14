@@ -463,11 +463,23 @@ switches it on:
   commands; three programs a command left behind (including with `setsid`
   and `nohup`) were stopped; another person couldn't stop it, with `kill`
   or through FreeHand; time running out and stopping left nothing behind.
-- **Not yet, and worth knowing:** while a server runs, another person's
-  program in the same workbench can visit it on its port (their folders
-  stay private, but a server shows what it's built to show). That matters
-  only on a FreeHand with several people. A fix would give each person
-  their own ports, enforced by the workbench's firewall.
+- **Each person has their own ports** (added the same day, at Tracy's
+  word): 10 each, from 30000, told to their programs as `$PORT` and
+  `$FREEHAND_PORTS`. The workbench's firewall (iptables, which needs the
+  container's NET_ADMIN power; people's programs never have it) lets a
+  person's programs connect, on the box itself, only to their own ports:
+  not to anyone else's server, and not to the service's own port. Replies,
+  and Docker's name lookup (for the internet gate), still get through. A
+  program listening on someone else's port (so it could catch their
+  traffic) is stopped within seconds, by a check run as its owner, and the
+  person is told which port to use.
+- Tried in a throwaway box on its own private network: each person reached
+  their own server and not another's, also through the box's own address
+  and on IPv6; someone added later got their ports; a program on someone
+  else's port was stopped at once (and one that took it later, within the
+  check), with the reason told; the gate's name still looked up. Without
+  NET_ADMIN (an older install), the workbench works as before and says the
+  ports aren't private.
 - **Next:** seeing a running web app in the browser, with a link, as pages
   made of files are seen now.
 

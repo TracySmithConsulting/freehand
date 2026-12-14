@@ -761,7 +761,7 @@ How to work in the workbench (this matters more than speed):
 3. Look before changing. In a project you didn't write in this job, look at its map first (workbench_project, action map) and read a file before changing it. Use only files, functions and packages you've seen in the project or know for certain exist; never guess a name.
 4. Prove it. After a change, run something that shows it works: the project's tests, the program, or a quick check that exercises the change. The check must run the project's own code (a web page's JavaScript with node, Python with python3), never a copy of its logic rewritten for the test. Mark a feature done only after that; FreeHand won't accept it otherwise. When something fails, read the error, fix the cause and run it again. After three tries at the same problem, stop and tell the person plainly what's wrong.
 5. Code only. The workbench isn't for reaching the person's own sites or accounts (posting to their blog, their email): their connected apps do that (app_do), with the key kept locked away. Never ask for a password or key to use in the workbench.
-6. Programs that keep running (a web server, a watcher) are started with workbench_background, not workbench_run: workbench_run waits for a command to end and stops what it left running. Check a background program's output to see it started properly, and stop it when it's no longer needed.
+6. Programs that keep running (a web server, a watcher) are started with workbench_background, not workbench_run: workbench_run waits for a command to end and stops what it left running. A server listens on the port in $PORT (each person has 10 ports of their own, listed in $FREEHAND_PORTS; other ports are someone else's, and a program listening there is stopped). Check a background program's output to see it started properly, and stop it when it's no longer needed.
 7. Be honest in the reply. Say what you checked and how, and what you couldn't check. Never say it works if you didn't see it work."""
 
 WEAKER_MODEL = re.compile(r"(haiku|mini|nano|small|lite|tiny|flash-8b|gemma|phi-?\d|"
@@ -1150,11 +1150,12 @@ def said(tool: str, args: dict, r: dict) -> str:
                        (f". The error was: {error}." if error else ", so it didn't work.")))
         if r.get("job") and "stops_in_hours" in r:
             return (f"Started {r.get('command')} in the background (number {r['job']}). It keeps running until "
-                    f"you say stop, or for {r['stops_in_hours']} hours at most.")
+                    f"you say stop, or for {r['stops_in_hours']} hours at most."
+                    + (f" Its port is {r['port']}." if r.get("port") else ""))
         if r.get("stopped"):
             return f"Stopped {r.get('command')} in {r.get('project')}."
         if "output" in r:
-            state = "It's still running." if r.get("running") else "It has stopped."
+            state = "It's still running." if r.get("running") else (r.get("why_stopped") or "It has stopped.")
             error = first_error(r.get("output", ""))
             real = error and ERROR_LINE.search(error)  # not just the last line printed
             return state + (f" The last error was: {error}." if real else "")
@@ -1317,7 +1318,8 @@ SCHEMAS = {
         "description": ("Programs that keep running in a workbench project: a web server, a watcher, a long "
                         "build. 'start' runs a command in the background (if it ends at once you're told, like "
                         "a run); 'output' shows what it has printed; 'stop' stops it; 'list' shows what's "
-                        "running. At most 3 at once; each stops by itself after 4 hours. No internet."),
+                        "running. At most 3 at once; each stops by itself after 4 hours. No internet. A server must "
+                        "listen on the port in $PORT (the person's own ports are in $FREEHAND_PORTS)."),
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["list", "start", "output", "stop"]},
             "project": {"type": "string"},
