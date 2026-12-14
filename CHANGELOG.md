@@ -81,6 +81,9 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **"Switch on the workbench" help.** Ask FreeHand to make a program
+  while the workbench is off, and it says exactly where to switch it on
+  (or, for a team member, to ask the owner), instead of saying it can't.
 - **The workbench in every FreeHand.** The installs people download, and
   hosted FreeHands, now come with the workbench too (it was only in
   FreeHand built from the code). It stays off until the owner switches it

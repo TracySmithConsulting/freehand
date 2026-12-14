@@ -885,6 +885,11 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         messages[0]["content"] += _workbench.way_of_working(
             _wb_people.current(), (model_cfg or get_llm_config()).get("model", ""))
         workbench_mark = _workbench.change_mark()
+    elif not job and not member and "workbench" in tool_selection.wanted_groups([command, *earlier]):
+        # Coding words with the workbench off: say how to switch it on,
+        # rather than "I can't" or a workaround.
+        from core.tools import workbench as _workbench
+        messages[0]["content"] += _workbench.off_note()
     proof_asked = False
     # A child: telling their parents when FreeHand is worried (core/children.py).
     if not job and not member and _children.is_child():
