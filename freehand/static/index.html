@@ -1846,6 +1846,10 @@
             <label><input type="checkbox" id="leave-keep-files" aria-describedby="leave-files-hint"> Keep their notes for you</label>
             <p class="hint" id="leave-files-hint"></p>
           </div>
+          <div class="form-group" id="leave-projects-group">
+            <label><input type="checkbox" id="leave-keep-projects" aria-describedby="leave-projects-hint"> Keep their workbench projects for you</label>
+            <p class="hint" id="leave-projects-hint"></p>
+          </div>
           <div class="form-group" id="leave-jobs-group">
             <label><input type="checkbox" id="leave-keep-jobs" aria-describedby="leave-jobs-hint"> Keep their scheduled jobs and team members for you</label>
             <p class="hint" id="leave-jobs-hint"></p>
@@ -7753,6 +7757,10 @@
             el('leave-keep-files').checked = true;
             el('leave-files-hint').textContent = plural(h.files, 'note or file', 'notes and files') +
               '. Kept, they go in a folder "From ' + p.name + '" in yours. Not kept, they are deleted.';
+            el('leave-projects-group').hidden = !h.workbench_projects;
+            el('leave-keep-projects').checked = true;
+            el('leave-projects-hint').textContent = plural(h.workbench_projects || 0, 'workbench project', 'workbench projects') +
+              '. Kept, they go in your workbench, each named "… from ' + p.name + '", with their undo history. Not kept, they are deleted.';
             el('leave-jobs-group').hidden = !h.jobs && !h.team_members;
             el('leave-keep-jobs').checked = true;
             el('leave-jobs-hint').textContent = [h.jobs ? plural(h.jobs, 'job', 'jobs') : '',
@@ -7943,7 +7951,7 @@
             e.preventDefault();
             if (!leaving) return;
             var p = leaving;
-            var body = { keep_files: el('leave-keep-files').checked, keep_jobs: el('leave-keep-jobs').checked,
+            var body = { keep_files: el('leave-keep-files').checked, keep_projects: el('leave-keep-projects').checked, keep_jobs: el('leave-keep-jobs').checked,
                          keep_memories: el('leave-keep-memories').checked, disconnect_accounts: el('leave-disconnect').checked };
             el('leave-confirm').disabled = true;
             send('DELETE', '/api/people/' + encodeURIComponent(p.id), body).then(function(r) {

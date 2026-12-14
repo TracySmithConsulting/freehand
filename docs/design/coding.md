@@ -526,6 +526,12 @@ deleted, and the same goes for files in the work folder (core/documents.py).
   workbench can still delete and empty.
 - Windows: git keeps its files read-only, so emptying makes them
   writable first.
+- **When someone leaves** (core/leaving.py), the owner ticks "Keep their
+  workbench projects for you" or not. Kept, each project moves into the
+  owner's workbench as "bakery from Sam", owned by the owner's user, with
+  its undo history and plan, and their bin goes into the owner's bin.
+  Their workbench folder is removed either way, so nothing is left under
+  their name.
 
 ## Decisions
 

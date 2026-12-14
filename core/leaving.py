@@ -8,6 +8,9 @@ they made, and FreeHand does all of it:
   that were waiting are cancelled.
 - **Their notes and files** (their folder, ``vault/people/<id>/``): kept
   for the owner in a folder "From <name>", or deleted.
+- **Their workbench projects:** kept for the owner, in the owner's
+  workbench as "bakery from Sam" (with undo history), or deleted. Their
+  workbench folder goes either way (workbench/service.py hand_over).
 - **Their scheduled jobs and team members:** kept for the owner (jobs
   paused, team members unshared), or deleted. A kept job's results go to
   the owner's console only, never to the person's old chat. Their
@@ -95,11 +98,23 @@ def their_accounts(person_id: str) -> list:
             for a, whose in accounts.owners().items() if whose == person_id]
 
 
+def _workbench_projects(person_id: str) -> int:
+    """Their workbench projects (and what's in their workbench bin)."""
+    import asyncio
+    from core.tools import workbench
+    try:
+        found = asyncio.run(workbench.call("held", person=person_id))
+    except Exception:
+        return 0
+    return int(found.get("projects") or 0) + int(found.get("in_bin") or 0)
+
+
 def what_they_have(person_id: str) -> dict:
     """For the People page, before the owner decides."""
     docs = _memory_documents(person_id)
     return {
         "files": len(_files(person_id)),
+        "workbench_projects": _workbench_projects(person_id),
         "jobs": _count("tasks", person_id),
         "team_members": _their_team(person_id),
         "approvals_waiting": _count("approvals", person_id, " AND status = 'pending'"),
@@ -251,8 +266,34 @@ def _sync_notes() -> None:
 
 # ── Removing someone ─────────────────────────────────────────────────
 
+async def _handle_projects(person_id: str, name: str, keep: bool) -> Optional[str]:
+    """Their workbench projects: the owner's now, or removed. Their folder
+    in the workbench goes either way. A sentence for the owner, or None."""
+    from core import people
+    from core.tools import workbench
+    try:
+        r = await workbench.call("hand_over", {"to": people.OWNER_ID, "label": name, "keep": keep}, person=person_id)
+    except Exception:
+        r = {"error": "unreachable"}
+    if r.get("installed") is False:   # no workbench, or it isn't running
+        if not workbench._key():
+            return None               # this FreeHand has none, so they had no projects
+        r = {"error": "unreachable"}
+    if r.get("error"):
+        return ("FreeHand couldn't reach the workbench, so their workbench projects are still there. "
+                "Remove them again later, once the workbench is running." if r["error"] == "unreachable" else
+                f"Their workbench projects weren't moved: {r['error']}")
+    if r.get("given"):
+        return (f"Their {_n(len(r['given']), 'workbench project is', 'workbench projects are')} in your "
+                f"workbench now: {', '.join(r['given'])}.")
+    if r.get("removed"):
+        return f"Their {_n(r['removed'], 'workbench project was', 'workbench projects were')} deleted."
+    return None
+
+
 async def remove(person_id: str, keep_files: bool = True, keep_jobs: bool = True,
-                 keep_memories: bool = False, disconnect_accounts: bool = True) -> dict:
+                 keep_memories: bool = False, disconnect_accounts: bool = True,
+                 keep_projects: bool = True) -> dict:
     """Take someone off this FreeHand and do what the owner chose with
     their things. Returns what was done, as sentences for the owner."""
     import asyncio
@@ -283,6 +324,9 @@ async def remove(person_id: str, keep_files: bool = True, keep_jobs: bool = True
         await _workbench.call("leave", person=person_id)
     except Exception:
         pass
+    projects = await _handle_projects(person_id, name, keep_projects)
+    if projects:
+        done.append(projects)
     from core import brush_strokes
     brush_strokes.forget(person_id)
 

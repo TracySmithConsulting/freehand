@@ -103,6 +103,11 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   folder files go into a "Deleted by FreeHand" folder you can open
   yourself. Ask for anything back until the bin is emptied. Emptying it
   is for good, so FreeHand asks again.
+- **When someone leaves, their workbench projects are yours to keep or
+  delete.** Removing someone on the People page now has "Keep their
+  workbench projects for you". Kept, they appear in your workbench as
+  "bakery from Sam", with their undo history. Either way, nothing of
+  theirs is left in the workbench.
 
 - **Share workbench projects with the people on your FreeHand.** Say
   "share my menu project with Sam" (or with everyone): FreeHand asks first,

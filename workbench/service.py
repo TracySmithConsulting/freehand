@@ -58,6 +58,7 @@ FIRST_UID = 20000
 DEFAULT_LIMIT = 5 * 1024**3
 CHANGING_OPS = {"create", "write", "edit", "run", "undo", "clone", "git_save", "share", "take", "unshare",
                 "bg_start", "restore_project", "empty_bin"}
+INSIDE_OPS = {"adopt", "clear_home"}   # only the service itself runs these (hand_over)
 GROWING_OPS = {"create", "write", "edit", "run", "clone", "share", "take", "bg_start"}  # refused when full; going back is not
 EVERYONE = "*"
 PORT_BASE = 30000
@@ -130,6 +131,64 @@ def person_home(person: str) -> tuple[Path, int | None]:
             if _as_root():
                 os.chown(home, entry["uid"], entry["uid"])
     return home, (entry["uid"] if _as_root() else None)
+
+
+# ── When someone leaves ─────────────────────────────────────────────
+# The owner chooses (core/leaving.py): their projects become the owner's,
+# as "bakery from Sam" with their undo history and plan (and what was in
+# their bin goes into the owner's bin), or they're removed. Either way
+# their folder goes, so nothing is left under their name.
+
+def _their_home(person: str) -> Path | None:
+    entry = _load_people().get((person or "").strip())
+    home = PEOPLE / entry["folder"] if entry else None
+    return home if home and home.is_dir() else None
+
+
+def held(person: str) -> dict:
+    home = _their_home(person)
+    if not home:
+        return {"projects": 0, "in_bin": 0}
+    count = lambda d: sum(1 for p in d.iterdir() if p.is_dir() and not p.name.startswith(".")) if d.is_dir() else 0
+    return {"projects": count(home / "projects"), "in_bin": count(home / ".bin")}
+
+
+def _owned_by(path: Path, uid) -> None:
+    """Everything here becomes that user's (CHOWN: the service can't
+    otherwise write in anyone's private folder, by design)."""
+    if uid is None or not path.exists():
+        return
+    for root, dirs, files in os.walk(path):
+        for name in [root, *[os.path.join(root, f) for f in dirs + files]]:
+            os.lchown(name, uid, uid)
+
+
+def hand_over(person: str, to: str, label: str, keep: bool) -> dict:
+    home = _their_home(person)
+    if not home:
+        return {"given": [], "removed": 0}
+    found = held(person)
+    given, limit = [], 10**15
+    if keep and (found["projects"] or found["in_bin"]):
+        if to == person or not to:
+            return {"error": "Their projects can only go to someone else."}
+        dest, uid = person_home(to)
+        _owned_by(home, uid)
+        moved = _ops(to, dest, uid, "adopt", {"from_home": str(home), "label": label}, limit)
+        if moved.get("error"):
+            return moved
+        given = moved.get("given") or []
+        cleared = _ops(to, home, uid, "clear_home", {}, limit)
+    else:
+        cleared = _ops(person, home, _load_people()[person]["uid"] if _as_root() else None, "clear_home", {}, limit)
+    if cleared.get("error"):
+        return cleared
+    try:
+        home.rmdir()
+    except OSError:
+        pass
+    used_bytes(fresh=True)
+    return {"given": given, "removed": 0 if keep else found["projects"]}
 
 
 # ── Each person's own ports ─────────────────────────────────────────
@@ -264,6 +323,13 @@ def disk(limit: int) -> dict:
 
 
 def handle(person: str, op: str, args: dict, limit: int) -> dict:
+    if op == "held":   # before someone leaves: what they have (no folder is made for them)
+        return held(person)
+    if op in INSIDE_OPS:
+        return {"error": f"The workbench can't do '{op}'."}
+    if op == "hand_over":
+        return hand_over(person, str((args or {}).get("to") or ""), str((args or {}).get("label") or ""),
+                         bool((args or {}).get("keep")))
     if op in ("forget_shares", "leave"):   # someone left this FreeHand: no folder is made for them
         if op == "leave":   # their programs stop too
             for job in running(person):
