@@ -81,6 +81,10 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **The workbench in every FreeHand.** The installs people download, and
+  hosted FreeHands, now come with the workbench too (it was only in
+  FreeHand built from the code). It stays off until the owner switches it
+  on in Settings, with the same sealed box, undo and asking first.
 - **New chat.** Press New chat (or Alt+N), or type or say "new chat" or
   "start over", and FreeHand stops bringing up what you were just
   talking about. Nothing is deleted, and it still remembers what matters

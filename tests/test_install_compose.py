@@ -37,10 +37,7 @@ def test_freehand_gets_everything_it_needs():
     have = {e.split("=", 1)[0] for e in INSTALL["services"]["freehand"]["environment"]}
     # Hosted extras (Composio for Facebook and Instagram) are set up per client, not by installers.
     optional = {"COMPOSIO_API_KEY", "COMPOSIO_AUTH_CONFIG_FACEBOOK", "COMPOSIO_AUTH_CONFIG_INSTAGRAM",
-                "COMPOSIO_BASE_URL",
-                # The workbench (docs/design/coding.md) comes to ready-made installs once its image is
-                # published; until then FreeHand says plainly that it isn't installed.
-                "FREEHAND_WORKBENCH_URL", "FREEHAND_WORKBENCH_GATE"}
+                "COMPOSIO_BASE_URL"}
     assert want - optional <= have
 
 
@@ -56,3 +53,27 @@ def test_the_published_images_leave_out_private_files():
         assert private in ignored, private
     bridge_ignored = (ROOT / "freehand" / "bridge" / ".dockerignore").read_text(encoding="utf-8")
     assert "auth_info_baileys/" in bridge_ignored and ".env" in bridge_ignored
+
+
+# ── The workbench (Dec 2026): in ready-made installs too ────────────────
+
+def test_the_workbench_comes_from_the_published_image_with_the_same_fences():
+    for name in ("workbench", "workbench-gate"):
+        mine, dev = INSTALL["services"][name], DEV["services"][name]
+        assert mine["image"] == "ghcr.io/tracysmithconsulting/freehand-workbench:${FREEHAND_VERSION:-latest}"
+        for key in ("cap_drop", "cap_add", "security_opt", "read_only", "tmpfs", "pids_limit", "mem_limit",
+                    "cpus", "networks", "volumes", "command", "user", "environment", "init", "healthcheck"):
+            assert mine.get(key) == dev.get(key), (name, key)
+    assert "name: freehand-workbench\n" in WORKFLOW and "context: workbench\n" in WORKFLOW
+
+
+def test_the_workbench_network_is_sealed_and_freehand_is_on_it():
+    assert INSTALL["networks"]["workbench"] == {"internal": True}
+    freehand = INSTALL["services"]["freehand"]
+    assert "workbench" in freehand["networks"] and "workbench-key:/run/workbench:ro" in freehand["volumes"]
+    assert INSTALL["volumes"]["projects"]["name"] == "freehand-projects"
+
+
+def test_linux_installs_give_the_workbench_the_vaults_group():
+    install = (ROOT / "scripts" / "install.sh").read_text(encoding="utf-8")
+    assert "grep -q '^GID=' \"$HOME_DIR/.env\"" in install and "stat -c %g \"$HOME_DIR/vault\"" in install

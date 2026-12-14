@@ -49,6 +49,10 @@ jobs:
           - name: freehand-whatsapp-bridge
             context: freehand/bridge
             file: freehand/bridge/Dockerfile
+          # The workbench and its internet gate (one image, two services).
+          - name: freehand-workbench
+            context: workbench
+            file: workbench/Dockerfile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

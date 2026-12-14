@@ -50,10 +50,11 @@ def test_the_start_script_is_out_of_freehands_reach():
 def test_containers_cant_gain_rights():
     for path in ("compose.yml", "install/compose.yml"):
         text = (ROOT / path).read_text(encoding="utf-8")
-        for service in ("freehand", "whatsapp-bridge"):
+        for service in ("freehand", "whatsapp-bridge", "workbench", "workbench-gate"):
             assert "no-new-privileges:true" in _service(text, service), (path, service)
+    # Hosted: FreeHand, its bridge, the workbench and its gate (Dec 2026).
     tenant = (ROOT / "scripts" / "provision_tenant.py").read_text(encoding="utf-8")
-    assert tenant.count("no-new-privileges:true") == 2
+    assert tenant.count("no-new-privileges:true") == 4
 
 
 def test_the_image_installs_exact_fingerprinted_libraries():

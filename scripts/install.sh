@@ -216,6 +216,15 @@ if [ ! -s "$HOME_DIR/.env" ]; then
 fi
 chmod 600 "$HOME_DIR/.env"
 
+# The workbench's key is readable by FreeHand's group: the group that owns
+# the vault, as FreeHand takes on (scripts/container-start.sh), or 1000 when
+# root owns it. Added once, for new installs and updates alike.
+if ! grep -q '^GID=' "$HOME_DIR/.env"; then
+    vault_gid=$(stat -c %g "$HOME_DIR/vault")
+    [ "$(stat -c %u "$HOME_DIR/vault")" = "0" ] && vault_gid=1000
+    printf 'GID=%s\n' "$vault_gid" >> "$HOME_DIR/.env"
+fi
+
 # Hermes and OpenClaw, if they're here: FreeHand reads them (never changes
 # them) to bring in their memories (core/folders.py, compose.yml).
 USER_HOME="$HOME"

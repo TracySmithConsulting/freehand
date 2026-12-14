@@ -17,7 +17,8 @@ from scripts.pin_release_images import IMAGES, pin
 ROOT = Path(__file__).resolve().parent.parent
 COMPOSE = (ROOT / "install" / "compose.yml").read_text(encoding="utf-8")
 RELEASE = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-DIGESTS = {"freehand": "sha256:" + "a" * 64, "freehand-whatsapp-bridge": "sha256:" + "b" * 64}
+DIGESTS = {"freehand": "sha256:" + "a" * 64, "freehand-whatsapp-bridge": "sha256:" + "b" * 64,
+           "freehand-workbench": "sha256:" + "c" * 64}
 
 
 def test_both_images_are_named_by_version_and_digest():
@@ -27,13 +28,14 @@ def test_both_images_are_named_by_version_and_digest():
     assert "${FREEHAND_VERSION" not in out
     # Nothing else changes.
     changed = [(a, b) for a, b in zip(COMPOSE.splitlines(), out.splitlines()) if a != b]
-    assert len(changed) == 2 and len(COMPOSE.splitlines()) == len(out.splitlines())
+    # Four lines: the workbench image runs the workbench and its gate.
+    assert len(changed) == 4 and len(COMPOSE.splitlines()) == len(out.splitlines())
 
 
 def test_windows_line_endings_are_kept():
     crlf = COMPOSE.replace("\r\n", "\n").replace("\n", "\r\n")
     out = pin(crlf, "0.1.44", DIGESTS)
-    assert out.count(":0.1.44@sha256:") == 2
+    assert out.count(":0.1.44@sha256:") == 4
     assert "\n" not in out.replace("\r\n", "")
 
 
@@ -42,7 +44,7 @@ def test_windows_line_endings_are_kept():
     ("0.1.44", {"freehand": DIGESTS["freehand"]}),               # one missing
     ("0.1.44", {**DIGESTS, "freehand": "sha256:abc"}),           # not a digest
     ("0.1.44", {**DIGESTS, "freehand": "latest"}),
-    ("0.1.44", {**DIGESTS, "other": "sha256:" + "c" * 64}),      # an extra one
+    ("0.1.44", {**DIGESTS, "other": "sha256:" + "d" * 64}),      # an extra one
 ])
 def test_anything_unexpected_is_refused(version, digests):
     with pytest.raises(ValueError):
