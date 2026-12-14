@@ -32,6 +32,7 @@ import io
 import logging
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -115,9 +116,9 @@ def resolve(name: str) -> Path:
         raise Refused("FreeHand only works on files in your work folder.")
     if candidate.exists():
         return candidate
-    # Not exact: one file whose name contains it.
+    # Not exact: one file whose name contains it (not one in the bin).
     want = Path(name).name.lower()
-    matches = [p for p in place.rglob("*") if p.is_file() and want in p.name.lower()]
+    matches = [p for p in place.rglob("*") if p.is_file() and want in p.name.lower() and not _in_bin(p)]
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
@@ -168,11 +169,114 @@ def list_files() -> dict:
     files = []
     for p in sorted(place.rglob("*")):
         kinds = {**KINDS, **PICTURES}
-        if p.is_file() and p.suffix.lower() in kinds and not p.name.startswith("~$"):
+        if p.is_file() and p.suffix.lower() in kinds and not p.name.startswith("~$") and not _in_bin(p):
             files.append({"name": _rel(p), "kind": kinds[p.suffix.lower()],
                           "size_kb": round(p.stat().st_size / 1024)})
     return {"folder": "your work folder", "files": files[:300],
-            "note": "FreeHand saves every result as a new file here, and never changes these."}
+            "note": ("FreeHand saves every result as a new file here, and never changes these. It only deletes "
+                     f"one when the person asks, into the \"{BIN}\" folder, where it can be brought back.")}
+
+
+# ── The bin: "Deleted by FreeHand" ──────────────────────────────────────
+# Deleting moves the file into a folder in the work folder, keeping where
+# it was, so the person can see it and bring it back (or FreeHand can).
+# Only emptying the bin removes it for good, and FreeHand asks first.
+
+BIN = "Deleted by FreeHand"
+
+
+def _bin() -> Path:
+    place = folder()
+    if not place:
+        raise Refused(NO_FOLDER)
+    return place / BIN
+
+
+def _in_bin(path: Path) -> bool:
+    place = folder()
+    try:
+        return bool(place) and path.resolve().relative_to(place.resolve()).parts[:1] == (BIN,)
+    except ValueError:
+        return False
+
+
+def _binned() -> List[Path]:
+    root = _bin()
+    return sorted((p for p in root.rglob("*") if p.is_file()), key=lambda p: str(p).lower()) if root.is_dir() else []
+
+
+def delete(name: str) -> dict:
+    source = resolve(name)
+    if _in_bin(source):
+        raise Refused(f"{source.name} is already in the \"{BIN}\" folder. Empty the bin to remove it for good.")
+    if not source.is_file():
+        raise Refused("FreeHand deletes one file at a time, not folders.")
+    rel = source.resolve().relative_to(folder().resolve())
+    target = new_path(_bin() / rel)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(source), str(target))
+    return {"file": str(rel), "deleted": True, "in_bin": str(target.relative_to(folder()))}
+
+
+def bin_list() -> dict:
+    _owner()
+    root = _bin()
+    return {"bin": [{"name": p.relative_to(root).as_posix(), "size_kb": round(p.stat().st_size / 1024)}
+                    for p in _binned()][:300]}
+
+
+def _from_bin(name: str) -> Path:
+    _owner()
+    root = _bin()
+    name = str(name or "").strip().strip('"').replace("\\", "/")
+    if not name:
+        raise Refused("Say which file, by its name.")
+    items = _binned()
+    exact = [p for p in items if p.relative_to(root).as_posix().lower() == name.lower()]
+    matches = exact or [p for p in items if Path(name).name.lower() in p.name.lower()]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise Refused(f"More than one file in the bin matches \"{name}\": " +
+                      ", ".join(sorted(str(p.relative_to(root)) for p in matches)[:10]) + ". Say which.")
+    raise Refused(f"There's no \"{name}\" in the \"{BIN}\" folder.")
+
+
+def restore(name: str) -> dict:
+    found = _from_bin(name)
+    rel = found.relative_to(_bin())
+    target = new_path(folder() / rel)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(found), str(target))
+    _tidy_bin()
+    return {"file": str(target.relative_to(folder())), "restored": True, "renamed": target != folder() / rel}
+
+
+def empty_bin(name: str = "") -> dict:
+    """For good: everything in the bin, or one file."""
+    _owner()
+    items = [_from_bin(name)] if str(name or "").strip() else _binned()
+    freed = sum(p.stat().st_size for p in items)
+    for p in items:
+        p.unlink()
+    _tidy_bin()
+    return {"emptied": [p.relative_to(_bin()).as_posix() for p in items], "freed_mb": round(freed / 1024 ** 2, 1)}
+
+
+def _tidy_bin() -> None:
+    """Empty folders left in the bin go (the bin itself stays while it has files)."""
+    root = _bin()
+    if not root.is_dir():
+        return
+    for d in sorted((p for p in root.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+        try:
+            d.rmdir()
+        except OSError:
+            pass
+    try:
+        root.rmdir()
+    except OSError:
+        pass
 
 
 # ── Reading ─────────────────────────────────────────────────────────────

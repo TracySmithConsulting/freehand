@@ -71,7 +71,7 @@ class TestJsonRpcDispatch:
 class TestMcpToolsList:
     def test_returns_all_35_tools(self):
         tools = mcp_server._mcp_tools()
-        assert len(tools) == 60  # 45, walkthrough_report, 12 work-folder tools, app_actions and app_do
+        assert len(tools) == 61  # 45, walkthrough_report, 13 work-folder tools, app_actions and app_do
 
     def test_tool_shape_matches_mcp_spec(self):
         """Each tool must have name, description, inputSchema."""
@@ -286,7 +286,7 @@ class TestMcpHttpEndpoint:
         body = r.json()
         assert "result" in body
         assert "tools" in body["result"]
-        assert len(body["result"]["tools"]) == 60  # with app_actions and app_do
+        assert len(body["result"]["tools"]) == 61  # with app_actions, app_do and work_delete
 
     def test_mcp_batch_request(self):
         """JSON-RPC supports batch requests; we must return a batch."""

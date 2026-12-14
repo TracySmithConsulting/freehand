@@ -247,8 +247,11 @@ TOOL_REGISTRY: Dict[str, str] = {
     # folder, beside the recording; never changes or deletes anything there.
     "walkthrough_report": "read",
     # The work folder (core/documents.py): reading, and saving results only as
-    # NEW files beside the originals; nothing there is ever changed or deleted.
+    # NEW files beside the originals; nothing there is ever changed. work_delete
+    # moves a file into the bin: that, and emptying the bin, always ask first
+    # (core/agent.py work_delete_ask), so looking and bringing back don't.
     "work_files": "read",
+    "work_delete": "read",
     "document_outline": "read",
     "document_check": "read",
     "document_edit": "read",
@@ -576,6 +579,16 @@ TOOL_SCHEMAS: Dict[str, Dict[str, Any]] = {
         "description": ("List the documents in the person's work folder (Word, PowerPoint, PDF, Excel, Markdown, "
                         "text). FreeHand saves every result there as a new file and never changes the originals."),
         "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+    "work_delete": {
+        "description": ("Delete a file in the person's work folder that they no longer want, after asking them: "
+                        "it goes into the \"Deleted by FreeHand\" folder there, so it can be brought back. Also "
+                        "see what's in that bin, bring a file back (restore), or empty the bin for good (asks them; "
+                        "with a file, only that one). Only when the person asks to delete or tidy up."),
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["delete", "bin", "restore", "empty_bin"]},
+            "file": {"type": "string", "description": "The file's name (in the work folder, or in the bin)"}},
+            "required": ["action"]},
     },
     "document_outline": {
         "description": ("Read a file in the work folder: a Word document's numbered paragraphs (with headings), "
@@ -1158,7 +1171,7 @@ You have access to the following tool categories:
 - read_text_file(path) — Read Markdown, text and CSV files
 - list_folder(path) — See what's in a folder FreeHand may read
 - walkthrough_report(recording, product, client, tasks) — Draft a screen reader walkthrough report from a recording
-- work_files, document_outline, document_check, document_edit, document_clean, document_combine, document_create, document_fix_accessibility, document_look, document_save_pdf, document_make_book, document_picture — Work on documents in the person's work folder (results are always new files)
+- work_files, work_delete, document_outline, document_check, document_edit, document_clean, document_combine, document_create, document_fix_accessibility, document_look, document_save_pdf, document_make_book, document_picture — Work on documents in the person's work folder (results are always new files; deleting goes into a bin, after asking)
 - bring_in_new_memories(source) — Bring in what's new from Hermes, OpenClaw or the person's notes
 
 ### Browser Tools

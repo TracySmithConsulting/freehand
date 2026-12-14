@@ -113,6 +113,7 @@ def _name(args: dict, *keys: str) -> str:
 
 DOCUMENT_STEPS = {
     "work_files": "Looking in your work folder",
+    "work_delete": "Tidying the work folder",
     "document_outline": "Reading {file}",
     "document_check": "Checking {file} for accessibility",
     "document_edit": "Editing {file}",
@@ -156,7 +157,11 @@ def _workbench_step(name: str, args: dict) -> str:
     inside = f" in {project}" if project else ""
     path = _name(args, "path")
     if name == "workbench_project":
-        return f"Starting a project called {project}" if args.get("action") == "create" else "Looking at the projects"
+        action = args.get("action") or "list"
+        words = {"create": f"Starting a project called {project}", "delete": f"Deleting {project}",
+                 "restore": f"Bringing {project} back from the bin", "empty_bin": "Emptying the workbench's bin",
+                 "bin": "Looking in the workbench's bin"}
+        return words.get(action, "Looking at the projects")
     if name == "workbench_read":
         return f"Reading {path}{inside}" if path else f"Looking at the files{inside}"
     if name == "workbench_search":

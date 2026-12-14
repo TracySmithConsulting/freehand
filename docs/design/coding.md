@@ -507,6 +507,26 @@ switches it on:
   and query intact; another person couldn't visit it; after it was
   stopped, the link said nothing was running.
 
+### Deleting, into a bin (14 December 2026)
+
+Decision 3 promises "Shall I tidy up old projects?", so a project can be
+deleted, and the same goes for files in the work folder (core/documents.py).
+
+- **Deleting moves, after asking.** A workbench project goes into the
+  person's `.bin` with its undo history and plan, and its background
+  programs stop first. A work folder file goes into a "Deleted by
+  FreeHand" folder there, keeping where it was, so the person can see it
+  in File Explorer too. Neither is listed or searched for work.
+- **Bringing back never overwrites**: if the name is taken it comes back
+  as "bakery 2" or "Report (2).pdf". It doesn't ask, because nothing is
+  lost.
+- **Emptying the bin is the only thing that removes for good**, so it
+  asks again, saying what goes and that it can't be undone. Nothing is
+  emptied by itself: the bin still uses the workbench's space, and a full
+  workbench can still delete and empty.
+- Windows: git keeps its files read-only, so emptying makes them
+  writable first.
+
 ## Decisions
 
 Tracy answered the five questions on 12 December 2026.

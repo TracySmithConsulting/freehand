@@ -511,6 +511,111 @@ def create(home: Path, name: str) -> dict:
     return {"project": name, "created": True}
 
 
+# ── The bin: a deleted project can be brought back ────────────────────
+# Deleting moves the project, its undo history and its plan into .bin, so
+# nothing is gone until the bin is emptied (which FreeHand asks about).
+
+BIN_ID_RE = re.compile(r"\d{8}-\d{6}(?:-\d+)? " + NAME_RE.pattern)
+
+
+def _bin(home: Path) -> Path:
+    return home / ".bin"
+
+
+def _binned(home: Path) -> list[dict]:
+    items = []
+    root = _bin(home)
+    if root.is_dir():
+        for p in sorted(root.iterdir(), key=lambda p: p.name, reverse=True):   # newest first
+            if p.is_dir() and BIN_ID_RE.fullmatch(p.name):
+                when = datetime.strptime(p.name[:15], "%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc)
+                items.append({"id": p.name, "name": p.name.split(" ", 1)[1],
+                              "deleted": when.isoformat(timespec="minutes"), "path": p})
+    return items
+
+
+def _size(path: Path) -> int:
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _remove(path: Path) -> None:
+    """A folder, for good, even git's read-only files (Windows won't otherwise)."""
+    import stat
+
+    def again(func, p, _exc):
+        os.chmod(p, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+        func(p)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=again)
+    else:
+        shutil.rmtree(path, onerror=again)
+
+
+def delete_project(home: Path, name: str) -> dict:
+    project = _project(home, name)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    place, n = _bin(home) / f"{stamp} {name}", 2
+    while place.exists():
+        place, n = _bin(home) / f"{stamp}-{n} {name}", n + 1
+    place.mkdir(parents=True)
+    project.rename(place / "project")
+    for kept, there in ((home / ".snapshots" / f"{name}.git", "snapshots.git"), (_plan_file(home, name), "plan.json")):
+        if kept.exists():
+            kept.rename(place / there)
+    _log(home, f"{name}: deleted (in the bin as {place.name})")
+    return {"project": name, "deleted": True, "in_bin": True}
+
+
+def bin_list(home: Path) -> dict:
+    return {"bin": [{k: v for k, v in item.items() if k != "path"} for item in _binned(home)]}
+
+
+def _pick(home: Path, which: str) -> dict:
+    which = (which or "").strip()
+    items = _binned(home)
+    found = [i for i in items if i["id"] == which] or [i for i in items if i["name"] == which]
+    if not found:
+        raise Refused(f"There's nothing called {which} in the workbench's bin." if which else
+                      "Say which project, by its name.")
+    return found[0]   # the most recently deleted one of that name
+
+
+def restore_project(home: Path, which: str) -> dict:
+    item = _pick(home, which)
+    name, n = item["name"], 2
+    while (home / "projects" / name).exists() or (home / ".snapshots" / f"{name}.git").exists():
+        name, n = f"{item['name']} {n}", n + 1
+    (home / "projects").mkdir(parents=True, exist_ok=True)
+    (item["path"] / "project").rename(home / "projects" / name)
+    if (item["path"] / "snapshots.git").exists():
+        (home / ".snapshots").mkdir(parents=True, exist_ok=True)
+        (item["path"] / "snapshots.git").rename(home / ".snapshots" / f"{name}.git")
+    if (item["path"] / "plan.json").exists():
+        _plan_file(home, name).parent.mkdir(parents=True, exist_ok=True)
+        (item["path"] / "plan.json").rename(_plan_file(home, name))
+    _remove(item["path"])
+    _log(home, f"{name}: brought back from the bin")
+    return {"project": name, "restored": True, "renamed": name != item["name"]}
+
+
+def empty_bin(home: Path, which: str = "") -> dict:
+    """For good: everything in the bin, or one project."""
+    items = [_pick(home, which)] if (which or "").strip() else _binned(home)
+    freed = 0
+    for item in items:
+        freed += _size(item["path"])
+        _remove(item["path"])
+        _log(home, f"{item['name']}: removed from the bin for good")
+    return {"emptied": [i["name"] for i in items], "freed_mb": round(freed / 1024 ** 2, 1)}
+
+
 # ── Files ─────────────────────────────────────────────────────────────
 
 def _is_binary(data: bytes) -> bool:
@@ -1123,6 +1228,10 @@ OPS = {
     "job_output": lambda home, a: job_output(home, a.get("job", "")),
     "forget_job": lambda home, a: forget_job(home, a.get("job", "")),
     "stop_listening": lambda home, a: stop_listening(home, a.get("inodes")),
+    "delete_project": lambda home, a: delete_project(home, a.get("project", "")),
+    "bin": lambda home, a: bin_list(home),
+    "restore_project": lambda home, a: restore_project(home, a.get("project", "")),
+    "empty_bin": lambda home, a: empty_bin(home, a.get("project", "") or ""),
     "unpack": lambda home, a: unpack(home, a.get("project", ""), a.get("data", ""), a.get("from_project", ""),
                                      a.get("label", "")),
     "clone": lambda home, a: clone(home, a.get("project", ""), a.get("url", ""), a.get("proxy") or "",

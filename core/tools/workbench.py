@@ -157,6 +157,14 @@ async def use(tool: str, args: dict) -> dict:
             result = await call("create", {"project": a.get("name", "")})
         elif action == "map":
             result = await call("map", {"project": a.get("name") or project})
+        elif action == "delete":
+            result = await call("delete_project", {"project": a.get("name") or project})
+        elif action == "bin":
+            result = await call("bin")
+        elif action == "restore":
+            result = await call("restore_project", {"project": a.get("name") or project})
+        elif action == "empty_bin":
+            result = await call("empty_bin", {"project": a.get("name") or ""})
         else:
             result = await call("projects")
     elif tool == "workbench_edit" and not seen(person, project, a.get("path")):
@@ -222,7 +230,8 @@ async def use(tool: str, args: dict) -> dict:
 GATE = os.environ.get("FREEHAND_WORKBENCH_GATE", "http://workbench-gate").rstrip("/")
 GATE_CONTROL_PORT, GATE_PROXY_PORT = 3129, 3128
 OSV_URL = "https://api.osv.dev/v1/querybatch"
-EDGE_TOOLS = ("workbench_run", "workbench_install", "workbench_github_copy", "workbench_github_save",
+EDGE_TOOLS = ("workbench_project",  # only deleting a project, or emptying the bin
+              "workbench_run", "workbench_install", "workbench_github_copy", "workbench_github_save",
               "workbench_plan",   # the plan only when it would open GitHub issues
               "workbench_share",  # only when sharing, not when looking or taking a copy
               "workbench_background")  # only a risky-looking command, as with workbench_run
@@ -369,6 +378,34 @@ async def ask_first(tool: str, args: dict) -> Optional[dict]:
         return {"ask": (f"Install {what} packages into the workbench project {project}: {', '.join(specs)}.\n"
                         "Each was checked against the public list of harmful packages (OSV): none is on it.\n"
                         "The workbench uses the internet only for this, and it's switched off again afterwards.")}
+    if tool == "workbench_project":
+        action = a.get("action") or "list"
+        name = str(a.get("name") or project).strip()
+        if action == "delete":
+            found = await call("projects")
+            if found.get("error"):
+                return {"refuse": found["error"]}
+            if name not in [p["name"] for p in found.get("projects") or []]:
+                return {"refuse": f"There's no project called {name} in the person's workbench."}
+            going = [j for j in (await call("bg_list")).get("running") or [] if j.get("project") == name]
+            return {"ask": (f"Delete the workbench project {name}.\n"
+                            "It goes into the workbench's bin, with its undo history, and can be brought back "
+                            "until the bin is emptied." +
+                            (f"\nIts {'program' if len(going) == 1 else 'programs'} running in the background "
+                             "will stop." if going else ""))}
+        if action == "empty_bin":
+            found = await call("bin")
+            if found.get("error"):
+                return {"refuse": found["error"]}
+            names = [i["name"] for i in found.get("bin") or []]
+            if name:
+                names = [n for n in names if n == name][:1]
+            if not names:
+                return {"refuse": (f"There's no {name} in the workbench's bin." if name else
+                                   "The workbench's bin is already empty.")}
+            return {"ask": (f"Empty the workbench's bin for good: {', '.join(names)}.\n"
+                            "This can't be undone. It frees the space they use.")}
+        return None
     if tool == "workbench_share":
         if (a.get("action") or "list") != "share":
             return None
@@ -1107,6 +1144,17 @@ def _until(hours: float = LINK_HOURS) -> str:
     return when.strftime("%H:%M on %d %B").lstrip("0")
 
 
+def _when(iso: str) -> str:
+    """When something happened, in the person's own time: "14 December, 19:04"."""
+    import datetime
+    from core import scheduler
+    try:
+        when = datetime.datetime.fromisoformat(iso).astimezone(scheduler.local_tz())
+    except (TypeError, ValueError):
+        return str(iso)
+    return when.strftime("%d %B, %H:%M").lstrip("0")
+
+
 LINK_IN_TEXT = re.compile(r"(/workbench-(?:view|app)/)([A-Za-z0-9_-]{8,}\.[A-Za-z0-9]*)(/)")
 
 
@@ -1175,6 +1223,18 @@ def said(tool: str, args: dict, r: dict) -> str:
                     (f", and {r['tests_count']} test files." if r.get("tests_count") else ", and no tests."))
         if r.get("created"):
             return f"Started a new project called {project}."
+        if r.get("deleted"):
+            return f"Deleted {project}. It's in the workbench's bin, and can be brought back until the bin is emptied."
+        if r.get("restored"):
+            return f"Brought {project} back from the bin" + (
+                ", with a new name because the old one was taken." if r.get("renamed") else ".")
+        if "emptied" in r:
+            return (f"Emptied the bin for good: {', '.join(r['emptied'])}. That freed {r.get('freed_mb', 0)} MB."
+                    if r["emptied"] else "The bin was already empty.")
+        if "bin" in r:
+            items = r["bin"]
+            return ("In the workbench's bin: " + ", ".join(
+                f"{i['name']} (deleted {_when(i['deleted'])})" for i in items) + ".") if items else "The bin is empty."
         names = [p["name"] for p in r.get("projects", [])]
         return ("Projects: " + ", ".join(names) + ".") if names else "There are no projects yet."
     if tool == "workbench_write":
@@ -1306,10 +1366,13 @@ SCHEMAS = {
         "description": ("The workbench: a sealed box where you write and run programs for the person (web pages, "
                         "scripts, apps). It has Linux, Python 3, Node.js (node, npm) and git, and nothing of theirs except their projects. "
                         "It has no internet unless the person says yes (workbench_install for packages). List their projects, start a new one, "
-                        "or map one (what's in it and how it runs: look at the map before changing a project you didn't write)."),
+                        "or map one (what's in it and how it runs: look at the map before changing a project you didn't write). "
+                        "Delete a project the person no longer wants (it goes into the workbench's bin, after asking "
+                        "them); see what's in the bin, bring one back (restore), or empty the bin for good to free "
+                        "space (asks them; with a name, only that one)."),
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["list", "create", "map"]},
-            "name": {"type": "string", "description": "The project's name (to create or map)"}},
+            "action": {"type": "string", "enum": ["list", "create", "map", "delete", "bin", "restore", "empty_bin"]},
+            "name": {"type": "string", "description": "The project's name"}},
             "required": ["action"]},
     },
     "workbench_read": {

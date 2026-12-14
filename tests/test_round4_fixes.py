@@ -60,7 +60,7 @@ class TestListAvailableTools:
         tools = agent_config.list_available_tools()
         names = {t["function"]["name"] for t in tools}
         assert names == set(agent_config.TOOL_REGISTRY.keys()) - set(workbench.TOOLS)
-        assert len(tools) == 60  # with app_actions and app_do (Dec 2026)
+        assert len(tools) == 61  # with app_actions, app_do and work_delete (Dec 2026)
 
     def test_write_tools_visible(self):
         """The previously-dead write tools (post_to_facebook etc.) are now visible."""
