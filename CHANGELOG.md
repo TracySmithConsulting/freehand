@@ -81,6 +81,12 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **New chat.** Press New chat (or Alt+N), or type or say "new chat" or
+  "start over", and FreeHand stops bringing up what you were just
+  talking about. Nothing is deleted, and it still remembers what matters
+  about you. It works on WhatsApp and other chats too, and uses no AI.
+  Starting a new job this way also makes it cheaper, as the earlier chat
+  isn't sent with every step.
 - **Any connected app works.** Connect an app in OpenConnector (WordPress,
   Slack, Notion, any of thousands) and FreeHand can use it straight away:
   it looks up what the app can do, and does it. Reading just happens;

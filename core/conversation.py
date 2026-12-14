@@ -11,6 +11,11 @@ History older than ``IDLE_HOURS`` since the last message is dropped: a
 new day starts a fresh conversation, and anything worth keeping is in
 long-term memory (core/long_memory.py).
 
+"New chat" (Dec 2026) starts fresh sooner: the person says it, types it
+or presses the New chat button. Nothing is deleted; FreeHand just stops
+sending what came before (``start_fresh``). Tracy's blog post job came two
+hours after a workbench chat, and every step carried that chat along.
+
 Stored in agent.db (table ``conversation_turns``), created on first use.
 """
 from __future__ import annotations
@@ -36,6 +41,11 @@ def _conn() -> sqlite3.Connection:
         " created_at TEXT NOT NULL)"
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_conv_turns ON conversation_turns(conversation, id)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS conversation_fresh ("
+        " conversation TEXT NOT NULL, person TEXT NOT NULL, since TEXT NOT NULL,"
+        " PRIMARY KEY (conversation, person))"
+    )
     from core import people
     people.ensure_person_column(conn, "conversation_turns")
     columns = {row[1] for row in conn.execute("PRAGMA table_info(conversation_turns)")}
@@ -61,10 +71,16 @@ def history(key: str) -> list[dict]:
     try:
         conn = _conn()
         try:
+            # A team member's chat is "<chat>|team:<id>": a new chat starts
+            # both afresh.
+            since = conn.execute(
+                "SELECT MAX(since) FROM conversation_fresh WHERE person = ? AND conversation IN (?, ?)",
+                (people.current(), key, key.split("|team:")[0]),
+            ).fetchone()[0] or ""
             rows = conn.execute(
                 "SELECT user_text, reply_text, created_at, work_note FROM conversation_turns "
-                "WHERE conversation = ? AND person = ? ORDER BY id DESC LIMIT ?",
-                (key, people.current(), MAX_TURNS),
+                "WHERE conversation = ? AND person = ? AND created_at > ? ORDER BY id DESC LIMIT ?",
+                (key, people.current(), since, MAX_TURNS),
             ).fetchall()
         finally:
             conn.close()
@@ -104,6 +120,39 @@ def add_turn(key: str, user_text: str, reply_text: str, person: str = "owner", w
                 " SELECT id FROM conversation_turns WHERE conversation = ? ORDER BY id DESC LIMIT ?)",
                 (key, key, MAX_TURNS),
             )
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
+
+
+# What starts a new chat: the whole message, give or take "please" and a
+# full stop. Inside a longer message they mean something else.
+NEW_CHAT = frozenset({"new chat", "start a new chat", "new conversation", "start a new conversation",
+                      "start over", "start again", "start fresh", "fresh start", "clear the chat",
+                      "new topic", "change of topic"})
+FRESH_WORDS = ("Starting a new chat. I won't bring up what we were just talking about, but I still remember "
+               "what matters about you, and nothing was deleted.")
+
+
+def is_new_chat(text: str) -> bool:
+    words = "".join(ch if ch.isalnum() or ch == " " else " " for ch in (text or "").lower()).split()
+    words = [w for w in words if w not in ("please", "ok", "okay", "lets", "let", "s")]
+    return " ".join(words) in NEW_CHAT
+
+
+def start_fresh(key: str, person: str = "") -> None:
+    """From now on, history() leaves out what came before in this chat.
+    Nothing is deleted."""
+    from core import people
+    try:
+        conn = _conn()
+        try:
+            conn.execute(
+                "INSERT INTO conversation_fresh (conversation, person, since) VALUES (?, ?, ?) "
+                "ON CONFLICT(conversation, person) DO UPDATE SET since = excluded.since",
+                (key, person or people.current(), _now().isoformat()))
             conn.commit()
         finally:
             conn.close()
