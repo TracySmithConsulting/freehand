@@ -9,15 +9,23 @@ Each person gets their own Linux user and folder, made the first time they
 use the workbench:
 
     /projects/people/<folder>/   theirs alone (only their user can open it)
+    /projects/team/              copies people shared (only this service opens it)
 
 The service itself does no file work. For each request it starts ops.py
 as that person's user, so what runs can only reach their own folder.
+
+Sharing (the team folder): "share this with Sam" packs the project as its
+owner (ops.py zip, which leaves out links), keeps the zip in the team
+folder, and Sam's "take a copy" unpacks it as Sam (ops.py unpack). So no
+person's folder is ever read with more power than its owner has, and
+nobody's programs can reach the team folder.
 
 The disk limit is kept here: FreeHand says what it is (5 GB unless the
 owner raised it), and the service counts what all the folders use.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -32,6 +40,8 @@ from pathlib import Path
 ROOT = Path(os.environ.get("WORKBENCH_ROOT", "/projects"))
 PEOPLE = ROOT / "people"
 PEOPLE_FILE = ROOT / "people.json"
+TEAM = ROOT / "team"
+TEAM_FILE = ROOT / "team.json"
 KEY_DIR = Path(os.environ.get("WORKBENCH_KEY_DIR", "/key"))
 KEY_FILE = KEY_DIR / "token"
 OPS = str(Path(__file__).with_name("ops.py"))
@@ -39,14 +49,17 @@ PORT = int(os.environ.get("WORKBENCH_PORT", "8080"))
 FREEHAND_GID = int(os.environ.get("FREEHAND_GID", "1000"))
 FIRST_UID = 20000
 DEFAULT_LIMIT = 5 * 1024**3
-CHANGING_OPS = {"create", "write", "edit", "run", "undo", "clone", "git_save"}
-GROWING_OPS = {"create", "write", "edit", "run", "clone"}  # refused when full; going back is not
+CHANGING_OPS = {"create", "write", "edit", "run", "undo", "clone", "git_save", "share", "take", "unshare"}
+GROWING_OPS = {"create", "write", "edit", "run", "clone", "share", "take"}  # refused when full; going back is not
+EVERYONE = "*"
+MAX_SHARES = 100   # one person's shares kept at once
 MAX_BODY = 8_000_000
 
 _people_lock = threading.Lock()
 _person_locks: dict[str, threading.Lock] = {}
 _usage = {"bytes": 0, "at": 0.0}
 _usage_lock = threading.Lock()
+_team_lock = threading.Lock()
 
 
 def make_key() -> str:
@@ -110,12 +123,13 @@ def used_bytes(fresh: bool = False) -> int:
     with _usage_lock:
         if fresh or time.time() - _usage["at"] > 20:
             total = 0
-            for dirpath, _dirs, files in os.walk(PEOPLE):
-                for fn in files:
-                    try:
-                        total += os.lstat(os.path.join(dirpath, fn)).st_size
-                    except OSError:
-                        pass
+            for top in (PEOPLE, TEAM):
+                for dirpath, _dirs, files in os.walk(top):
+                    for fn in files:
+                        try:
+                            total += os.lstat(os.path.join(dirpath, fn)).st_size
+                        except OSError:
+                            pass
             _usage.update(bytes=total, at=time.time())
         return _usage["bytes"]
 
@@ -127,6 +141,8 @@ def disk(limit: int) -> dict:
 
 
 def handle(person: str, op: str, args: dict, limit: int) -> dict:
+    if op == "forget_shares":   # someone left this FreeHand: no folder is made for them
+        return forget_shares(person)
     home, uid = person_home(person)
     if op == "disk":
         return {"disk": disk(limit)}
@@ -136,6 +152,20 @@ def handle(person: str, op: str, args: dict, limit: int) -> dict:
                           "Tidy up old projects, or the owner can give it more space in Settings."),
                 "disk": disk(limit)}
     args = dict(args or {})
+    if op in ("share", "shared", "take", "unshare"):
+        result = SHARING[op](person, home, uid, args, limit)
+    else:
+        result = _ops(person, home, uid, op, args, limit)
+    if op in CHANGING_OPS:
+        used_bytes(fresh=True)
+        d = disk(limit)
+        if d["nearly_full"]:
+            result["disk"] = d
+    return result
+
+
+def _ops(person: str, home: Path, uid, op: str, args: dict, limit: int) -> dict:
+    """Run one operation of ops.py, as the person's own user."""
     if op in ("run", "clone", "git_save"):
         args["room_bytes"] = max(0, limit - used_bytes())
     timeout = min(int(args.get("timeout_seconds") or 60), 300) + 60 if op == "run" else 360 if op in ("clone", "git_save") else 120
@@ -161,12 +191,161 @@ def handle(person: str, op: str, args: dict, limit: int) -> dict:
         result = json.loads(proc.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         result = {"error": "The workbench had a problem: " + (proc.stderr or "no answer").strip()[-300:]}
-    if op in CHANGING_OPS:
-        used_bytes(fresh=True)
-        d = disk(limit)
-        if d["nearly_full"]:
-            result["disk"] = d
     return result
+
+
+# ── The team folder: sharing copies between people ───────────────────
+
+def _load_team() -> list:
+    try:
+        items = json.loads(TEAM_FILE.read_text())
+        return items if isinstance(items, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _save_team(items: list) -> None:
+    TEAM_FILE.parent.mkdir(parents=True, exist_ok=True)
+    TEAM_FILE.write_text(json.dumps(items, indent=1))
+    os.chmod(TEAM_FILE, 0o600)
+
+
+def _zip_of(item: dict) -> Path:
+    return TEAM / f"{item['id']}.zip"
+
+
+def _is_for(item: dict, person: str) -> bool:
+    return item["from"] != person and (EVERYONE in item["to"] or person in item["to"])
+
+
+def _shown(item: dict) -> dict:
+    return {"id": item["id"], "project": item["project"], "from": item["from"], "from_name": item["from_name"],
+            "to": item["to"], "shared_at": item["shared_at"], "mb": round(item.get("bytes", 0) / 1024**2, 1)}
+
+
+def _recipients(value) -> list:
+    to = value if isinstance(value, list) else [value]
+    to = [str(t).strip() for t in to if str(t).strip()]
+    if not to or any(t != EVERYONE and not re.fullmatch(r"[\w.@:+-]{1,80}", t) for t in to):
+        raise ValueError("Say who to share it with.")
+    return [EVERYONE] if EVERYONE in to else sorted(set(to))
+
+
+def share(person: str, home: Path, uid, args: dict, limit: int) -> dict:
+    """Keep a copy of one of the person's projects in the team folder, for
+    the people named (or everyone). Sharing it again with the same people
+    puts the newer copy in place of the older one."""
+    to = _recipients(args.get("to"))
+    if person in to:
+        return {"error": "That's the person's own project already."}
+    packed = _ops(person, home, uid, "zip", {"project": args.get("project", "")}, limit)
+    if packed.get("error"):
+        return {"error": packed["error"].replace("download", "share")}
+    data = base64.b64decode(packed["data"])
+    if used_bytes(fresh=True) + len(data) > limit:
+        return {"error": "The workbench hasn't room for a shared copy. Tidy up old projects, or the owner can "
+                         "give it more space in Settings.", "disk": disk(limit)}
+    with _team_lock:
+        items = _load_team()
+        older = [i for i in items if i["from"] == person and i["project"] == packed["project"] and i["to"] == to]
+        for item in older:
+            _zip_of(item).unlink(missing_ok=True)
+            items.remove(item)
+        if sum(1 for i in items if i["from"] == person) >= MAX_SHARES:
+            return {"error": f"There are {MAX_SHARES} projects shared already. Stop sharing some first."}
+        TEAM.mkdir(parents=True, exist_ok=True)
+        os.chmod(TEAM, 0o700)
+        item = {"id": secrets.token_hex(6), "from": person, "from_name": str(args.get("from_name") or person)[:80],
+                "project": packed["project"], "to": to, "bytes": len(data),
+                "shared_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        _zip_of(item).write_bytes(data)
+        os.chmod(_zip_of(item), 0o600)
+        items.append(item)
+        _save_team(items)
+    return {"shared": _shown(item), "again": bool(older)}
+
+
+def shared(person: str, home: Path, uid, args: dict, limit: int) -> dict:
+    """What's shared with the person, and what they've shared."""
+    items = _load_team()
+    return {"with_you": [_shown(i) for i in items if _is_for(i, person)],
+            "by_you": [_shown(i) for i in items if i["from"] == person]}
+
+
+def _pick(items: list, args: dict, what: str) -> dict:
+    """One shared project, by its id, or by its name (and who shared it,
+    when two people shared one with the same name)."""
+    if args.get("id"):
+        found = [i for i in items if i["id"] == args["id"]]
+    else:
+        name = str(args.get("project") or "").strip().lower()
+        found = [i for i in items if i["project"].lower() == name]
+        by = str(args.get("from") or "").strip().lower()
+        if by:
+            found = [i for i in found if by in (i["from"].lower(), i["from_name"].lower(),
+                                                i["from_name"].lower().split(" ")[0])]
+    if not found:
+        raise LookupError(f"There's no shared project called {args.get('project') or args.get('id')} {what}.")
+    if len({i["from"] for i in found}) > 1:
+        names = " and ".join(sorted({i["from_name"] for i in found}))
+        raise LookupError(f"{names} each shared a project with that name. Say whose to take.")
+    return max(found, key=lambda i: i["shared_at"])
+
+
+def take(person: str, home: Path, uid, args: dict, limit: int) -> dict:
+    """Copy a project shared with the person into their own projects."""
+    try:
+        item = _pick([i for i in _load_team() if _is_for(i, person)], args, "for you")
+    except LookupError as e:
+        return {"error": str(e)}
+    try:
+        data = base64.b64encode(_zip_of(item).read_bytes()).decode()
+    except OSError:
+        return {"error": "That shared copy is missing. Ask for it to be shared again."}
+    result = _ops(person, home, uid, "unpack", {
+        "project": str(args.get("name") or item["project"]), "data": data, "from_project": item["project"],
+        "label": f"Copied from {item['from_name']}'s {item['project']}"}, limit)
+    if not result.get("error"):
+        result["from_name"] = item["from_name"]
+    return result
+
+
+def unshare(person: str, home: Path, uid, args: dict, limit: int) -> dict:
+    """Stop sharing one of the person's projects (with everyone it went to).
+    Copies already taken stay with whoever took them."""
+    name = str(args.get("project") or "").strip().lower()
+    with _team_lock:
+        items = _load_team()
+        gone = [i for i in items if i["from"] == person and (i["project"].lower() == name or i["id"] == args.get("id"))]
+        if not gone:
+            return {"error": f"{args.get('project') or 'That project'} isn't shared."}
+        for item in gone:
+            _zip_of(item).unlink(missing_ok=True)
+            items.remove(item)
+        _save_team(items)
+    return {"project": gone[0]["project"], "stopped": len(gone)}
+
+
+def forget_shares(person: str) -> dict:
+    """Someone left: what they shared goes, and so does what was shared
+    with them alone."""
+    with _team_lock:
+        kept, removed, changed = [], 0, False
+        for item in _load_team():
+            if person in item["to"]:
+                item["to"] = [t for t in item["to"] if t != person]
+                changed = True
+            if item["from"] == person or not item["to"]:
+                _zip_of(item).unlink(missing_ok=True)
+                removed += 1
+            else:
+                kept.append(item)
+        if removed or changed:
+            _save_team(kept)
+    return {"removed": removed}
+
+
+SHARING = {"share": share, "shared": shared, "take": take, "unshare": unshare}
 
 
 class Handler(BaseHTTPRequestHandler):

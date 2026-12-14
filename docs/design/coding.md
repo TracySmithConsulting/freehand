@@ -419,6 +419,29 @@ switches it on:
   either. Hosted FreeHands already set `GID`; Windows uses 1000, as
   before.
 
+### Sharing with the team folder (14 December 2026)
+
+- **`workbench_share`**: "share my menu project with Sam" (or with
+  everyone) asks first, then keeps a copy in the team folder, and Sam gets
+  a notice. Sam's "take a copy" makes it Sam's own project, with a
+  snapshot saying where it came from; a name that's taken gets a number.
+  Copies don't stay in step. "Stop sharing" takes it out of the team
+  folder; copies already taken stay. Children can't be sent a project.
+- **Nothing reads a folder with more power than its owner has.** The copy
+  is packed as the sharer (the zip download's packing, which leaves out
+  links and the big folders that can be made again) and unpacked as the
+  taker, with every path checked. The team folder (`/projects/team`) is
+  the service's alone: nobody's programs can open it.
+- Shared copies count towards the disk limit. Sharing the same project with
+  the same people again replaces the older copy.
+- When someone leaves, what they shared goes, and so does what was shared
+  with them alone.
+- Tried in a throwaway box with real separate users: a program of the
+  sharer's couldn't list the team folder or read its list; links planted in
+  the project (to another person's file, and to the team folder) were left
+  out; the taker's copy was theirs and its script still ran; a third person
+  saw nothing.
+
 ## Decisions
 
 Tracy answered the five questions on 12 December 2026.

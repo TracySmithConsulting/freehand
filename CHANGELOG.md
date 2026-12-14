@@ -87,6 +87,13 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **Share workbench projects with the people on your FreeHand.** Say
+  "share my menu project with Sam" (or with everyone): FreeHand asks first,
+  puts a copy in the workbench's team folder, and Sam gets a notice. Sam
+  says "take a copy" and it becomes Sam's own project. You can see what's
+  shared and stop sharing. The copy is packed as you and unpacked as Sam,
+  and nobody's programs can open the team folder.
+
 - **"Switch on the workbench" help.** Ask FreeHand to make a program
   while the workbench is off, and it says exactly where to switch it on
   (or, for a team member, to ask the owner), instead of saying it can't.

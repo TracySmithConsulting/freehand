@@ -26,7 +26,7 @@ KEY_FILE = Path(os.environ.get("FREEHAND_WORKBENCH_KEY", "/run/workbench/token")
 
 TOOLS = ("workbench_project", "workbench_read", "workbench_search", "workbench_write",
          "workbench_edit", "workbench_run", "workbench_undo", "workbench_plan", "workbench_show",
-         "workbench_install", "workbench_github_copy", "workbench_github_save")
+         "workbench_install", "workbench_github_copy", "workbench_github_save", "workbench_share")
 
 NOT_INSTALLED = ("This FreeHand doesn't have the workbench yet. It comes with FreeHand's newest version: "
                  "update FreeHand, then try again.")
@@ -191,6 +191,8 @@ async def use(tool: str, args: dict) -> dict:
         result = await show(a.get("project", ""), a.get("path", "") or "", bool(a.get("download")))
     elif tool == "workbench_plan":
         result = await update_plan(person, a)
+    elif tool == "workbench_share":
+        result = await share_tool(person, a)
     else:
         return {"error": f"There's no workbench tool called {tool}."}
     note(person, tool, a, result)
@@ -210,7 +212,8 @@ GATE = os.environ.get("FREEHAND_WORKBENCH_GATE", "http://workbench-gate").rstrip
 GATE_CONTROL_PORT, GATE_PROXY_PORT = 3129, 3128
 OSV_URL = "https://api.osv.dev/v1/querybatch"
 EDGE_TOOLS = ("workbench_run", "workbench_install", "workbench_github_copy", "workbench_github_save",
-              "workbench_plan")  # the plan only when it would open GitHub issues
+              "workbench_plan",   # the plan only when it would open GitHub issues
+              "workbench_share")  # only when sharing, not when looking or taking a copy
 
 _PY_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[A-Za-z0-9,._-]+\])?"
                       r"(?:(?:==|>=|<=|~=|!=|<|>)[A-Za-z0-9.*+!_-]+)?$")
@@ -354,6 +357,22 @@ async def ask_first(tool: str, args: dict) -> Optional[dict]:
         return {"ask": (f"Install {what} packages into the workbench project {project}: {', '.join(specs)}.\n"
                         "Each was checked against the public list of harmful packages (OSV): none is on it.\n"
                         "The workbench uses the internet only for this, and it's switched off again afterwards.")}
+    if tool == "workbench_share":
+        if (a.get("action") or "list") != "share":
+            return None
+        who = recipients(a.get("with"))
+        if who.get("error"):
+            return {"refuse": who["error"]}
+        found = await call("projects")
+        if found.get("error"):
+            return {"refuse": found["error"]}
+        if project not in [p["name"] for p in found.get("projects") or []]:
+            return {"refuse": f"There's no project called {project} in the person's workbench."}
+        they = "They" if who["ids"] == [EVERYONE] else who["name"]
+        return {"ask": (f"Share a copy of your workbench project {project} with {who['name']}.\n"
+                        f"{they} can take their own copy into their workbench. Your project stays yours, and "
+                        "changes you make later aren't sent.\n"
+                        "Installed packages (.venv, node_modules) aren't copied: they can be installed again.")}
     if tool == "workbench_plan":
         if not a.get("to_github"):
             return None
@@ -636,6 +655,80 @@ async def github_save(a: dict) -> dict:
         saved["pull_request_note"] = ("The changes are on GitHub, but the pull request couldn't be opened. Check "
                                       "the key may open pull requests (Pull requests: read and write).")
     return saved
+
+
+# ── Sharing between the people on one FreeHand (team folder) ──────
+# "Share this with Sam" asks first, then the workbench keeps a copy in its
+# team folder (workbench/service.py) and Sam gets a notice. Sam's "take a
+# copy" makes it Sam's own project. Copies don't stay in step: each person
+# changes their own. Children don't have the workbench, so nothing is
+# shared with them.
+
+EVERYONE = "*"
+EVERYONE_WORDS = {"everyone", "everybody", "all", "team", "the team", "everyone here", "*"}
+
+
+def _who(person_id: str) -> str:
+    from core import people
+    found = people.get(person_id)
+    return found["name"] if found else person_id
+
+
+def recipients(words) -> dict:
+    """{"ids", "name"} for who the person means, or {"error"}."""
+    from core import children, people
+    me = people.current()
+    w = str(words or "").strip()
+    if not w:
+        return {"error": "Say who to share it with: someone's name, or everyone."}
+    if w.lower() in EVERYONE_WORDS:
+        return {"ids": [EVERYONE], "name": "everyone on this FreeHand"}
+    low = w.lower()
+    found = [p for p in people.list_people()
+             if low in (p["id"], p["name"].lower(), (p["name"].lower().split() or [""])[0])]
+    others = [p for p in found if p["id"] != me]
+    if not others:
+        return {"error": "That's the person's own workbench." if found else
+                f"There's nobody called {w} on this FreeHand."}
+    if len(others) > 1:
+        return {"error": f"More than one person is called {w}: " + ", ".join(p["name"] for p in others)
+                + ". Say which."}
+    if children.is_child(others[0]["id"]):
+        return {"error": f"{others[0]['name']} is a child, and children don't have the workbench."}
+    return {"ids": [others[0]["id"]], "name": others[0]["name"]}
+
+
+def _tell(ids: list, me: str, project: str) -> None:
+    """A notice for whoever it was shared with, so they know it's there."""
+    from core import children, notices, people
+    if ids == [EVERYONE]:
+        ids = [p["id"] for p in people.list_people() if p["id"] != me and not children.is_child(p["id"])]
+    for pid in ids:
+        notices.add(f"{_who(me)} shared the workbench project {project} with you. To get your own copy, "
+                    f"ask FreeHand: take a copy of the workbench project {project}.",
+                    title="Shared with you", person=pid)
+
+
+async def share_tool(person: str, a: dict) -> dict:
+    action = a.get("action") or "list"
+    project = str(a.get("project") or "")
+    if action == "share":
+        who = recipients(a.get("with"))
+        if who.get("error"):
+            return {"error": who["error"]}
+        result = await call("share", {"project": project, "to": who["ids"], "from_name": _who(person)})
+        if not result.get("error"):
+            _tell(who["ids"], person, result["shared"]["project"])
+            result["with_name"] = who["name"]
+        return result
+    if action == "take":
+        return await call("take", {"project": project, "from": a.get("from") or "", "name": a.get("name") or ""})
+    if action == "stop":
+        return await call("unshare", {"project": project})
+    result = await call("shared")
+    for item in result.get("by_you") or []:
+        item["with"] = "everyone" if EVERYONE in item["to"] else ", ".join(_who(t) for t in item["to"])
+    return result
 
 
 # ── Working well (stage 6) ───────────────────────────────────────────
@@ -1034,6 +1127,18 @@ def said(tool: str, args: dict, r: dict) -> str:
         if r.get("github_note"):
             out += " " + r["github_note"]
         return out
+    if tool == "workbench_share":
+        if r.get("shared"):
+            return (f"Shared a copy of {r['shared']['project']} with {r.get('with_name')}. They've been told, and "
+                    "can take their own copy." + (" It replaces the copy shared before." if r.get("again") else ""))
+        if r.get("taken"):
+            return f"Copied {r.get('from_name')}'s project into your workbench as {r.get('project')}."
+        if "stopped" in r:
+            return f"Stopped sharing {r.get('project')}. Copies people already took are theirs."
+        mine = [f"{i['project']} (with {i.get('with')})" for i in r.get("by_you") or []]
+        theirs = [f"{i['project']} from {i['from_name']}" for i in r.get("with_you") or []]
+        out = ("Shared with you: " + ", ".join(theirs) + ".") if theirs else "Nothing is shared with you."
+        return out + (" You're sharing: " + ", ".join(mine) + "." if mine else "")
     if tool == "workbench_search":
         return f"Found it in {len(r.get('found') or [])} places." if r.get("found") else "It isn't in the project."
     if tool == "workbench_show":
@@ -1170,6 +1275,20 @@ SCHEMAS = {
             "path": {"type": "string", "description": "A file; leave out for the project's index.html"},
             "download": {"type": "boolean", "description": "Download instead of opening"}},
             "required": ["project"]},
+    },
+    "workbench_share": {
+        "description": ("Share workbench projects between the people on this FreeHand. 'share' sends a copy of "
+                        "one of the person's projects to someone (by name) or to everyone; it asks the person "
+                        "first, and the others get a notice. 'list' shows what's shared with the person and what "
+                        "they share. 'take' copies a project shared with them into their own projects. 'stop' "
+                        "stops sharing one of theirs. Copies don't stay in step: later changes aren't sent."),
+        "parameters": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["list", "share", "take", "stop"]},
+            "project": {"type": "string"},
+            "with": {"type": "string", "description": "To share: a person's name, or everyone"},
+            "from": {"type": "string", "description": "To take: who shared it, if two people shared one with that name"},
+            "name": {"type": "string", "description": "To take: a name for the copy, if not the same"}},
+            "required": ["action"]},
     },
     "workbench_plan": {
         "description": ("The plan for a bigger job, for the person to read: its goal, and its features (small "

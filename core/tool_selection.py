@@ -54,7 +54,7 @@ BUILTIN_GROUPS: dict[str, tuple[str, ...]] = {
     "workbench": ("workbench_project", "workbench_read", "workbench_search", "workbench_write",
                   "workbench_edit", "workbench_run", "workbench_undo", "workbench_plan",
                   "workbench_show", "workbench_install",
-                  "workbench_github_copy", "workbench_github_save"),
+                  "workbench_github_copy", "workbench_github_save", "workbench_share"),
     # Any app connected in OpenConnector (core/tools/apps.py).
     "apps": ("app_actions", "app_do"),
 }

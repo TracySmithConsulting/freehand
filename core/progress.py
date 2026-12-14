@@ -178,6 +178,13 @@ def _workbench_step(name: str, args: dict) -> str:
         return f"Installing {names}{inside}"
     if name == "workbench_show":
         return f"Getting a download ready{inside}" if args.get("download") else f"Getting the page ready to show{inside}"
+    if name == "workbench_share":
+        action = args.get("action") or "list"
+        if action == "share":
+            return f"Sharing {project or 'the project'} with {_name(args, 'with') or 'the others'}"
+        if action == "take":
+            return f"Taking a copy of {project or 'the shared project'}"
+        return f"Stopping sharing {project}" if action == "stop" else "Looking at what's shared"
     if name == "workbench_plan":
         steps = args.get("steps") if isinstance(args.get("steps"), list) else []
         done = sum(1 for s in steps if isinstance(s, dict) and s.get("status") == "done")
