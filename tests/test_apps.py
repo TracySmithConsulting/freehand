@@ -62,8 +62,8 @@ def test_what_a_connected_app_can_do(oc):
 
 def test_an_app_without_actions_gets_a_request_link(oc):
     found = apps.app_actions("pi_hole")
-    assert found["actions"] == [] and "no actions for Pi Hole yet" in found["note"]
-    assert found["request_link"].startswith("https://github.com/oomol-lab/open-connector/issues/new?title=Actions+for+Pi+Hole")
+    assert found["actions"] == [] and "no actions for Pi-hole yet" in found["note"]
+    assert found["request_link"].startswith("https://github.com/oomol-lab/open-connector/issues/new?title=Actions+for+Pi-hole")
 
 
 def test_reading_just_happens_and_writing_asks_saying_what_goes_where(oc):
@@ -71,11 +71,12 @@ def test_reading_just_happens_and_writing_asks_saying_what_goes_where(oc):
     assert apps.ask_first({"app": "wordpress", "action": "list_posts"}) is None
     post = {"title": "AI-assisted is not automatically AI slop", "content": "x" * 2000, "status": "publish"}
     asked = apps.ask_first({"app": "wordpress", "action": "create_post", "inputs": post})["ask"]
-    assert asked.startswith("Do this in Wordpress: Create a WordPress post.")
-    assert "- title: AI-assisted is not automatically AI slop" in asked and "(2000 characters)" in asked
-    assert "- status: publish" in asked
+    lines = asked.splitlines()
+    assert lines[0] == "Do this in WordPress: Create a WordPress post."
+    assert lines[1] == "Title: AI-assisted is not automatically AI slop" and lines[2] == "It goes live straight away."
+    assert "(2000 characters)" in asked
     gone = apps.ask_first({"app": "wordpress", "action": "delete_post", "inputs": {"id": 4}})["ask"]
-    assert gone.startswith("Delete in Wordpress") and "can't be undone" in gone
+    assert gone.startswith("Delete in WordPress") and "can't be undone" in gone
     assert "no action called" in apps.ask_first({"app": "wordpress", "action": "hack"})["refuse"]
     done = apps.app_do("wordpress", "create_post", post)
     assert done["done"] and ran == [("wordpress.create_post", post, "default")]
@@ -189,3 +190,25 @@ def test_curly_and_straight_quotes_match_in_edits():
     assert documents.mismatch(p, "On the other hand, I've been dabbling") == ""
     assert documents._replace_in_paragraph(p, "I've been dabbling - a lot", "I have tried things") == 1
     assert p.text == "On the other hand, I have tried things."
+
+
+def test_a_post_is_shown_as_its_words_and_a_draft_says_so(oc):
+    post = {"content": "<h2>Why</h2><p>I&rsquo;ve <a href='x'>tried</a> it.</p>", "status": "draft", "categories": [5],
+            "title": "T"}
+    lines = apps.ask_first({"app": "wordpress", "action": "create_post", "inputs": post})["ask"].splitlines()
+    assert lines[1:] == ["Title: T", "It's saved as a draft, not published.", "Content: Why I\u2019ve tried it.",
+                         "Categories: [5]"]
+
+
+def test_after_approving_freehand_says_what_happened():
+    from core import progress, security
+    done = {"re_executed": True, "tool": "app_do", "result": {"content": json.dumps(
+        {"app": "wordpress", "done": True, "result": {"post": {"id": 193, "link": "https://example.com/my-post/"}}})}}
+    assert security.outcome_words(done) == "Done in WordPress. It's at https://example.com/my-post/"
+    failed = {"re_executed": True, "tool": "app_do", "result": {"content": json.dumps(
+        {"error": "WordPress said no: Sorry, you are not allowed to create posts."})}}
+    assert security.outcome_words(failed) == "It didn't work: WordPress said no: Sorry, you are not allowed to create posts."
+    assert security.outcome_words({"re_executed": True, "tool": "send_email", "result": {"content": "{}"}}) == "Done."
+    assert security.outcome_words({"re_executed": False, "reason": "x"}) == ""
+    assert progress.describe_tool("app_actions", {"app": "wordpress"}) == "Looking at what WordPress can do"
+    assert progress.describe_tool("app_do", {"app": "wordpress", "action": "create_post"}) == "In WordPress: create post"

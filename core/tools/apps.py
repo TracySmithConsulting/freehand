@@ -26,7 +26,9 @@ owner; a child doesn't change anything through an app.
 """
 from __future__ import annotations
 
+import html
 import json
+import re
 import urllib.parse
 from typing import Optional
 
@@ -63,7 +65,17 @@ def connected(person: Optional[str] = None) -> list:
     return out
 
 
+# Names spelled the way their makers spell them; others are title-cased.
+NAMES = {"wordpress": "WordPress", "github": "GitHub", "gitlab": "GitLab", "hubspot": "HubSpot",
+         "woocommerce": "WooCommerce", "youtube": "YouTube", "linkedin": "LinkedIn", "clickup": "ClickUp",
+         "mailchimp": "Mailchimp", "googledrive": "Google Drive", "googledocs": "Google Docs",
+         "googlesheets": "Google Sheets", "googlecalendar": "Google Calendar", "onedrive": "OneDrive",
+         "sharepoint": "SharePoint", "whatsapp": "WhatsApp", "tiktok": "TikTok", "pi_hole": "Pi-hole"}
+
+
 def _display(app: str) -> str:
+    if app in NAMES:
+        return NAMES[app]
     return app.replace("_", " ").title() if app.islower() else app
 
 
@@ -151,8 +163,19 @@ def _find_action(app: str, action: str) -> Optional[dict]:
     return next((a for a in _actions(app) if a.get("name") == action or a.get("id") == f"{app}.{action}"), None)
 
 
+# The inputs a person cares about most, said first.
+FIRST = ("title", "name", "subject", "to", "status")
+STATUS_WORDS = {"publish": "It goes live straight away.", "draft": "It's saved as a draft, not published.",
+                "future": "It's scheduled to go live later.", "private": "Only you can see it (private).",
+                "pending": "It waits for review before going live."}
+
+
 def _shown(value) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    if isinstance(value, str) and re.search(r"<(p|h\d|ul|ol|li|a|br|div|strong|em)\b", text, re.I):
+        # A web page's code (a post's content): said as its words.
+        text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+        text = " ".join(text.split())
     if len(text) > PREVIEW:
         return text[:PREVIEW].rstrip() + f"... ({len(text)} characters)"
     return text
@@ -181,7 +204,13 @@ def ask_first(args: dict) -> Optional[dict]:
         return {"refuse": (f"The {_display(app)} account {chosen['account']} is shared, so only the owner can "
                            "change things in it.")}
     inputs = a.get("inputs") if isinstance(a.get("inputs"), dict) else {}
-    listed = "\n".join(f"- {k}: {_shown(v)}" for k, v in list(inputs.items())[:15])
+    keys = [k for k in FIRST if k in inputs] + [k for k in inputs if k not in FIRST]
+    lines = []
+    for k in keys[:15]:
+        v = inputs[k]
+        said = STATUS_WORDS.get(str(v).lower()) if k == "status" else None
+        lines.append(said or f"{k.replace('_', ' ').capitalize()}: {_shown(v)}")
+    listed = "\n".join(lines)
     account = "" if chosen["account"] == "default" else f" (account {chosen['account']})"
     words = (f"{'Delete' if kind == 'destructive' else 'Do this'} in {_display(app)}{account}: "
              f"{found.get('description') or found['name']}\n{listed}")
@@ -268,3 +297,33 @@ SCHEMAS = {
             "account": {"type": "string", "description": "Which account, when there's more than one"}},
             "required": ["app", "action"]}},
 }
+
+
+def _first_link(data, depth: int = 0) -> str:
+    if depth > 4:
+        return ""
+    if isinstance(data, dict):
+        for key in ("link", "url", "permalink", "html_url", "web_url"):
+            if isinstance(data.get(key), str) and data[key].startswith("http"):
+                return data[key]
+        values = data.values()
+    elif isinstance(data, list):
+        values = data[:5]
+    else:
+        return ""
+    for v in values:
+        found = _first_link(v, depth + 1)
+        if found:
+            return found
+    return ""
+
+
+def done_words(result: dict) -> str:
+    """After an approved app_do: what happened, in plain words."""
+    if not isinstance(result, dict):
+        return ""
+    if result.get("error"):
+        return f"It didn't work: {result['error']}"
+    name = _display(str(result.get("app") or "the app"))
+    link = _first_link(result.get("result"))
+    return f"Done in {name}." + (f" It's at {link}" if link else "")

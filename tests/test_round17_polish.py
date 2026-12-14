@@ -486,7 +486,7 @@ class TestJsReplaySuite:
         assert verdict.get("threw") is None, verdict
         assert verdict.get("stepError") is None, verdict
         # Rendering happened (before the action, the card had both buttons).
-        assert "Approval approved." in verdict["statusText"]
+        assert "Approved." in verdict["statusText"]  # Dec 2026: plainer, or what happened
         assert "No pending approvals" in verdict["listAfter"]
 
     def test_tier_save_updates_badge_and_status(self, js_harness):

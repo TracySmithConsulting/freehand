@@ -603,6 +603,32 @@ async def re_execute_approval(approval_id: int, approver: str = "local") -> dict
     return {"re_executed": True, "tool": tool, "result": result}
 
 
+def outcome_words(re_execute: dict) -> str:
+    """What happened when an approved step was carried out, in plain words
+    for the person who pressed Approve ("" when there's nothing to say).
+    Dec 2026: a blog post was published and the page only said
+    "Approval approved.", so a failure would have gone unnoticed."""
+    if not isinstance(re_execute, dict) or not re_execute.get("re_executed"):
+        return ""
+    result = re_execute.get("result") or {}
+    content = result.get("content") if isinstance(result, dict) else result
+    try:
+        data = json.loads(content) if isinstance(content, str) else content
+    except ValueError:
+        data = None
+    if re_execute.get("tool") == "app_do":
+        from core.tools import apps
+        return apps.done_words(data if isinstance(data, dict) else {}) or "Done."
+    if isinstance(result, dict) and result.get("error"):
+        return f"It didn't work: {str(result['error'])[:300]}"
+    if isinstance(data, dict):
+        if data.get("tell_the_person"):
+            return str(data["tell_the_person"])[:400]
+        if data.get("error"):
+            return f"It didn't work: {str(data['error'])[:300]}"
+    return "Done."
+
+
 def _remote_ownership_refusal(row: Optional[dict], source: str, caller_id: str,
                               person: Optional[str] = None) -> Optional[str]:
     """Check a chat user may act on this approval: it must exist, be pending,

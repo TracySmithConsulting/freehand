@@ -2162,6 +2162,8 @@ async def api_approve(approval_id: int):
     # gateways approve via core.security.approve_from_remote, which only
     # releases the caller's own, registered, non-destructive requests.
     result["re_execute"] = await re_execute_approval(approval_id)
+    from core.security import outcome_words
+    result["said"] = outcome_words(result["re_execute"])
     return result
 
 
