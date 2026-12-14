@@ -674,7 +674,72 @@ def _overdue_loop() -> None:  # pragma: no cover - runs in the service
             pass
 
 
-BACKGROUND = {"bg_start": bg_start, "bg_list": bg_list, "bg_output": bg_output, "bg_stop": bg_stop}
+# ── Seeing a running web app (FreeHand passes the visits on) ────────
+
+MAX_APP_BYTES = 25 * 1024 * 1024
+APP_TIMEOUT = 30
+
+
+def _own_listening(uid: int) -> list:
+    """The person's own ports where a program of theirs is listening."""
+    first, last = ports_for(uid)
+    tables = {}
+    for name in ("tcp", "tcp6"):
+        try:
+            tables[name] = Path(f"/proc/net/{name}").read_text()
+        except OSError:
+            pass
+    return sorted({port for port, owner, _ in listeners(tables) if owner == uid and first <= port <= last})
+
+
+def app_ports(person: str, home: Path, uid, args: dict, limit: int) -> dict:
+    uid_ = _uid_of(person)
+    return {"ports": _own_listening(uid_) if uid_ is not None else []}
+
+
+def visit(person: str, home: Path, uid, args: dict, limit: int) -> dict:
+    """One visit to the person's running app: only on their own ports, and
+    only when the program listening there is theirs."""
+    import http.client
+    uid_ = _uid_of(person)
+    try:
+        port = int(args.get("port") or 0)
+    except (TypeError, ValueError):
+        port = 0
+    first, last = ports_for(uid_) if uid_ is not None else (0, -1)
+    if not first <= port <= last:
+        return {"error": "That port isn't one of this person's."}
+    if os.path.isdir("/proc/net") and port not in _own_listening(uid_):
+        return {"error": f"Nothing of theirs is running on port {port} now. Start it again (workbench_background)."}
+    method = str(args.get("method") or "GET").upper()
+    path = str(args.get("path") or "/")
+    if method not in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE") or not path.startswith("/") \
+            or any(c in path for c in "\r\n "):
+        return {"error": "That request can't be passed on."}
+    headers = {str(k): str(v) for k, v in (args.get("headers") or {}).items()
+               if not any(c in f"{k}{v}" for c in "\r\n")}
+    headers["Host"] = f"127.0.0.1:{port}"
+    body = base64.b64decode(args.get("body") or "") or None
+    last_error = None
+    for host in ("127.0.0.1", "::1"):
+        conn = http.client.HTTPConnection(host, port, timeout=APP_TIMEOUT)
+        try:
+            conn.request(method, path, body=body, headers=headers)
+            answer = conn.getresponse()
+            data = answer.read(MAX_APP_BYTES + 1)
+            if len(data) > MAX_APP_BYTES:
+                return {"error": "The app's answer is too big to show here (over 25 MB)."}
+            return {"status": answer.status, "headers": [[k, v] for k, v in answer.getheaders()],
+                    "data": base64.b64encode(data).decode()}
+        except (ConnectionRefusedError, OSError) as e:
+            last_error = e
+        finally:
+            conn.close()
+    return {"error": f"The app on port {port} didn't answer: {str(last_error)[:120]}"}
+
+
+BACKGROUND = {"bg_start": bg_start, "bg_list": bg_list, "bg_output": bg_output, "bg_stop": bg_stop,
+              "app_ports": app_ports, "visit": visit}
 
 SHARING = {"share": share, "shared": shared, "take": take, "unshare": unshare}
 

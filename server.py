@@ -1926,6 +1926,57 @@ async def workbench_view(token: str, path: str, request: Request):
     return Response(base64.b64decode(result.get("data") or ""), media_type=ctype, headers=headers)
 
 
+# A web app running in the workbench with its own server (workbench_background):
+# each visit is passed on by the workbench, only to the person's own port and
+# only while their own program listens there. The same pass (a signed link,
+# 12 hours) and the same sandbox as pages made of files. A sandboxed page
+# has no origin of its own, so its own requests are let through with
+# "Access-Control-Allow-Origin: null": the link is the secret.
+
+APP_CORS = {"Access-Control-Allow-Origin": "null", "Access-Control-Allow-Methods": "GET, HEAD, POST, PUT, PATCH, DELETE",
+            "Access-Control-Allow-Headers": "Content-Type, Accept, X-Requested-With"}
+
+
+@app.api_route("/workbench-app/{token}/{path:path}",
+               methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+async def workbench_app(token: str, path: str, request: Request):
+    import base64
+    from urllib.parse import quote
+    from core import children
+    from core.tools import workbench
+    found = workbench.read_app_token(token)
+    if not found:
+        return _workbench_view_message("This link has run out, or isn't quite right. Ask FreeHand for a new one.", 404)
+    person, project, port = found
+    if not workbench.enabled() or children.is_child(person):
+        return _workbench_view_message(workbench.OFF if not workbench.enabled() else
+                                       "Children can't use the workbench.", 403)
+    if request.method == "OPTIONS":
+        return Response(status_code=204, headers={**WORKBENCH_VIEW_HEADERS, **APP_CORS})
+    body = await request.body()
+    if len(body) > 6_000_000:
+        return _workbench_view_message("That's too much to send to the app in one go.", 413)
+    target = "/" + quote(path, safe="/%:@!$&'()*+,;=-._~") + (f"?{request.url.query}" if request.url.query else "")
+    headers = {k: v for k, v in request.headers.items() if k.lower() in workbench.APP_REQUEST_HEADERS}
+    result = await workbench.call("visit", {"port": port, "method": request.method, "path": target,
+                                            "headers": headers, "body": base64.b64encode(body).decode()},
+                                  person=person)
+    if result.get("error"):
+        return _workbench_view_message(result["error"], 502)
+    prefix = f"{workbench.APP_PATH}/{token}/"
+    answer = workbench.app_answer_headers(result.get("headers") or [], prefix, port)
+    ctype = next((v for k, v in answer if k.lower() == "content-type"), "application/octet-stream")
+    data = workbench.app_body(base64.b64decode(result.get("data") or ""), ctype, prefix)
+    response = Response(data, status_code=int(result.get("status") or 502),
+                        headers={**WORKBENCH_VIEW_HEADERS, **APP_CORS})
+    for name, value in answer:
+        if name.lower() == "set-cookie":
+            response.headers.append("set-cookie", value)
+        else:
+            response.headers[name] = value
+    return response
+
+
 @app.get("/api/workbench/github", dependencies=[Depends(require_api_key)])
 async def workbench_github_status(request: Request):
     """Whether this person has given FreeHand a GitHub key (never the key)."""
