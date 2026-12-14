@@ -39,6 +39,8 @@ jobs:
           "
 
       - name: Run core tests
+        # Stopped before GitHub's own cut-off, so the log is kept.
+        timeout-minutes: 12
         # Round 14: CI ran `python test_all.py` — a Round-7-era
         # 7-endpoint smoke script, NOT the pytest suite. The 372+
         # tests in tests/ were never exercised by CI. Point at
