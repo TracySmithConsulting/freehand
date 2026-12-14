@@ -71,7 +71,7 @@ class TestJsonRpcDispatch:
 class TestMcpToolsList:
     def test_returns_all_35_tools(self):
         tools = mcp_server._mcp_tools()
-        assert len(tools) == 58  # 45, walkthrough_report, and 12 work-folder tools (Dec 2026: document_make_book)
+        assert len(tools) == 60  # 45, walkthrough_report, 12 work-folder tools, app_actions and app_do
 
     def test_tool_shape_matches_mcp_spec(self):
         """Each tool must have name, description, inputSchema."""
@@ -286,7 +286,7 @@ class TestMcpHttpEndpoint:
         body = r.json()
         assert "result" in body
         assert "tools" in body["result"]
-        assert len(body["result"]["tools"]) == 58
+        assert len(body["result"]["tools"]) == 60  # with app_actions and app_do
 
     def test_mcp_batch_request(self):
         """JSON-RPC supports batch requests; we must return a batch."""
@@ -374,3 +374,24 @@ class TestMcpHttpEndpoint:
         client = TestClient(app, headers={"X-API-Key": api_key})
         r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
         assert r.status_code == 200
+
+def test_connected_app_writes_ask_through_mcp_too(monkeypatch):
+    """Dec 2026: app_do and the workbench's edge steps are registered
+    "read" (the agent loop asks for them), so the MCP route must ask too."""
+    from core.tools import apps
+    asked, ran = [], []
+    monkeypatch.setattr(apps, "ask_first", lambda args: {"ask": "Do this in Wordpress: Create a WordPress post."})
+    monkeypatch.setattr(mcp_server, "intercept_action",
+                        lambda kind, words, payload, source=None, force_confirm=False: (
+                            asked.append((words, force_confirm)) or {"allowed": False, "approval_id": "a1"}))
+
+    async def fake_execute(name, args):
+        ran.append(name)
+        return {"content": "{}"}
+    monkeypatch.setattr(mcp_server, "execute_tool", fake_execute)
+    out = mcp_server._mcp_tool_call("app_do", {"app": "wordpress", "action": "create_post"})
+    assert out["isError"] and "approval" in out["content"][0]["text"]
+    assert asked == [("Do this in Wordpress: Create a WordPress post.", True)] and ran == []
+    monkeypatch.setattr(apps, "ask_first", lambda args: None)  # reading
+    assert not mcp_server._mcp_tool_call("app_do", {"app": "wordpress", "action": "list_posts"})["isError"]
+    assert ran == ["app_do"]

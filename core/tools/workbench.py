@@ -210,6 +210,14 @@ RISKY = [
 ]
 
 
+# A command that would carry a login out through the gate: a password or
+# key in a header, on the command line, or for a site's own API.
+SENDS_A_LOGIN = re.compile(
+    r"authorization\s*:|(?:^|\s)(?:-u|--user)[\s=]+\S+:\S*|https?://[^\s/@'\"]+:[^\s/@'\"]+@|"
+    r"wp-json|xmlrpc\.php|app(?:lication)?[_ -]?password|api[_-]?key|access[_-]?token|bearer\s+[A-Za-z0-9]",
+    re.I)
+
+
 def risky(command: str) -> Optional[str]:
     """Why a command looks risky, in plain words, or None."""
     for pattern, why in RISKY:
@@ -370,6 +378,11 @@ async def ask_first(tool: str, args: dict) -> Optional[dict]:
     why = risky(command)
     if a.get("internet") and INSTALLS_IN_COMMAND.search(command):
         return {"refuse": "Packages are installed with workbench_install, so they're checked for malware first."}
+    if a.get("internet") and SENDS_A_LOGIN.search(command):
+        # Dec 2026: the workbench was used to reach Tracy's WordPress, and
+        # her application password asked for in the chat.
+        return {"refuse": ("The workbench doesn't sign in to the person's sites or accounts. Use their "
+                           "connected apps (app_do) instead; the key stays locked in the connection.")}
     parts = []
     if a.get("internet"):
         parts.append(f"Let the workbench use the internet for one command in {project}:\n{command[:600]}\n"
@@ -615,11 +628,12 @@ How to work in the workbench (this matters more than speed):
 2. Break it into features. For a bigger job, the plan is a list of small features, each one something that can be tried on its own, with its check (how you'll know it works). Work on one feature at a time. If the project came from GitHub and the person has a GitHub key, you may offer to put the features on GitHub as issues (workbench_plan with to_github).
 3. Look before changing. In a project you didn't write in this job, look at its map first (workbench_project, action map) and read a file before changing it. Use only files, functions and packages you've seen in the project or know for certain exist; never guess a name.
 4. Prove it. After a change, run something that shows it works: the project's tests, the program, or a quick check that exercises the change. The check must run the project's own code (a web page's JavaScript with node, Python with python3), never a copy of its logic rewritten for the test. Mark a feature done only after that; FreeHand won't accept it otherwise. When something fails, read the error, fix the cause and run it again. After three tries at the same problem, stop and tell the person plainly what's wrong.
-5. Be honest in the reply. Say what you checked and how, and what you couldn't check. Never say it works if you didn't see it work."""
+5. Code only. The workbench isn't for reaching the person's own sites or accounts (posting to their blog, their email): their connected apps do that (app_do), with the key kept locked away. Never ask for a password or key to use in the workbench.
+6. Be honest in the reply. Say what you checked and how, and what you couldn't check. Never say it works if you didn't see it work."""
 
 WEAKER_MODEL = re.compile(r"(haiku|mini|nano|small|lite|tiny|flash-8b|gemma|phi-?\d|"
                           r"(^|[^0-9.])(0?\.?[1-9]|1[0-4])b($|[^a-z]))", re.I)
-MODEL_NOTE = ("\n6. This FreeHand uses {model}, a smaller AI model. Once, in one short sentence, tell the person "
+MODEL_NOTE = ("\n7. This FreeHand uses {model}, a smaller AI model. Once, in one short sentence, tell the person "
               "that coding goes better with a stronger model, which the owner can choose in Settings.")
 PROVE_NUDGE = ("You changed {what} but nothing has run and worked since. Before you answer, run something that "
                "shows the change works (workbench_run). If it truly can't be run, say plainly in your reply "

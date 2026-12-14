@@ -55,6 +55,8 @@ BUILTIN_GROUPS: dict[str, tuple[str, ...]] = {
                   "workbench_edit", "workbench_run", "workbench_undo", "workbench_plan",
                   "workbench_show", "workbench_install",
                   "workbench_github_copy", "workbench_github_save"),
+    # Any app connected in OpenConnector (core/tools/apps.py).
+    "apps": ("app_actions", "app_do"),
 }
 
 # Big groups only some people use: sent only when the words call for them
@@ -81,6 +83,8 @@ GROUP_SUMMARIES = {
              "notes, combine, create Word documents and PowerPoints, MAKE PICTURES and put them in, see how "
              "pages look, save PDFs, and make DAISY books, EPUBs and web pages"),
     "browser": "work on web pages: click, fill in forms, screenshots",
+    "apps": ("the person's other connected apps (WordPress, Slack, Notion and any app connected under "
+             "Connections): see what each can do, and do it"),
     "workbench": ("the workbench: make and run programs, web pages and scripts in a sealed box, "
                   "read, write and fix code, keep a plan, undo, and show the page made or download it"),
 }
@@ -118,6 +122,8 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
               "memories", "pull"),
     "browser": ("website", "site", "url", "http", "https", "www", "browse", "browser", "form", "forms",
                 "click", "fill", "screenshot", "login", "sign", "button"),
+    "apps": ("blog", "blogs", "publish", "post", "posts", "connected", "connection", "connections",
+             "wordpress", "slack", "notion", "trello", "asana", "hubspot", "shopify", "woocommerce", "dropbox"),
     "workbench": ("code", "coding", "coder", "program", "programs", "programming", "script", "scripts",
                   "python", "javascript", "js", "html", "css", "webpage", "app", "apps", "bug", "bugs",
                   "crash", "crashes", "debug", "error", "errors", "compile", "build", "workbench",
@@ -150,8 +156,16 @@ def _words(texts: Iterable[str]) -> set[str]:
 
 
 def wanted_groups(texts: Iterable[str]) -> set[str]:
+    texts = list(texts)
     words = _words(texts)
-    return {g for g, keys in KEYWORDS.items() if words & set(keys)}
+    found = {g for g, keys in KEYWORDS.items() if words & set(keys)}
+    try:  # the words name one of the person's connected apps
+        from core.tools import apps
+        if apps.wanted(texts):
+            found.add("apps")
+    except Exception:
+        pass
+    return found
 
 
 def _name(tool: dict) -> str:

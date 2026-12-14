@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Other AI apps using FreeHand's tools are asked about the same steps.**
+  Through FreeHand's MCP server, the workbench's internet, package
+  installs, GitHub saves and issues (stages 4 to 6) ran without the
+  approval FreeHand's own chat asks for; so would a connected app's
+  writes. Now they ask the same way.
+- **FreeHand never asks for passwords.** It had asked for a WordPress
+  application password in the chat, to use through the workbench. Now it
+  points to Connections instead, and the workbench refuses internet
+  commands that would carry a password, key or token to a site.
+- **Edits match curly and straight quotes.** An edit looking for "I've"
+  now finds "I’ve" (and dashes and non-breaking spaces likewise), so
+  documents typed in Word aren't skipped.
+- **Longer document jobs.** A job that edits documents can now take 20
+  steps (it was 15), so tidying, adding links and publishing in one go
+  isn't cut off.
+
 - **Apps that connect with a key could not be connected.** WordPress
   (with an application password), and other apps that use a key instead
   of a sign-in page, sent people to OpenConnector's own page, which first
@@ -48,6 +64,16 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **Any connected app works.** Connect an app in OpenConnector (WordPress,
+  Slack, Notion, any of thousands) and FreeHand can use it straight away:
+  it looks up what the app can do, and does it. Reading just happens;
+  creating, changing or deleting asks you first, at every permission
+  level, saying what goes where (for example the post's title, and that
+  it will be published). The app's password stays in the connection.
+  Before, only Gmail, Google Calendar, Google Sheets, Outlook and Zoom
+  had tools, so a connected WordPress couldn't be used. If OpenConnector
+  has no actions for an app yet, FreeHand says so, with a ready-made
+  request to OpenConnector's makers.
 - **Node.js in the workbench**, so a web page's own JavaScript is run
   and tested, not a copy of it rewritten in Python. npm packages install
   through the internet gate, after asking, like Python's.

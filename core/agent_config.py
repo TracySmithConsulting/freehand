@@ -1018,6 +1018,13 @@ from core.tools import workbench as _workbench  # noqa: E402
 TOOL_SCHEMAS.update(_workbench.SCHEMAS)
 TOOL_REGISTRY.update({name: "read" for name in _workbench.TOOLS})
 
+# Any app connected in OpenConnector (core/tools/apps.py). Writing or
+# deleting asks first at every level (core/agent.py), so "read" here.
+from core.tools import apps as _apps  # noqa: E402
+
+TOOL_SCHEMAS.update(_apps.SCHEMAS)
+TOOL_REGISTRY.update({name: "read" for name in _apps.TOOLS})
+
 
 def get_tool_permission(name: str) -> str:
     """Return the permission class for a tool: 'read' | 'write' | 'unknown'.
@@ -1225,4 +1232,9 @@ briefly what you heard and ask what they meant.
 - The FreeHand Helper works the screen of the person's computer (windows,
   buttons, typing, installing). It can't read files or folders: for those,
   use list_folder, read_text_file and bring_in_new_memories.
+- Never ask the person to type a password, application password, API key or
+  token into the chat, and never look for one in their notes. Their apps are
+  connected under Connections, where the key stays locked away: use app_do
+  (or FreeHand's own tools). If an app isn't connected, tell them to connect
+  it there. The workbench is for code, not for reaching their own accounts.
 """

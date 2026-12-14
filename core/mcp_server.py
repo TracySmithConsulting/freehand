@@ -109,6 +109,18 @@ def _mcp_tools() -> List[Dict]:
 
 # ── Tool dispatch ───────────────────────────────────────────────────────
 
+def _ask_first_edge(name: str, arguments: Dict):
+    """None when the step can just happen; {"refuse"} or {"ask"} as in the
+    agent loop (core/tools/apps.py, core/tools/workbench.py)."""
+    if name == "app_do":
+        from core.tools import apps
+        return apps.ask_first(arguments)
+    from core.tools import workbench
+    if name in workbench.EDGE_TOOLS:
+        return _run_async_in_thread(workbench.ask_first(name, arguments))
+    return None
+
+
 def _mcp_tool_call(name: str, arguments: Dict) -> Dict:
     """Dispatch a tool call to the existing execute_tool().
 
@@ -151,6 +163,23 @@ def _mcp_tool_call(name: str, arguments: Dict) -> Dict:
                 }],
                 "isError": True,
             }
+
+    # The steps FreeHand's own chat asks about at every level (core/agent.py)
+    # ask here too: a connected app's writes and deletes, and the workbench's
+    # internet, packages, risky commands, GitHub and issues. They're
+    # registered "read", so without this an MCP client skipped the asking.
+    edge = _ask_first_edge(name, arguments)
+    if edge is not None:
+        if edge.get("refuse"):
+            return {"content": [{"type": "text", "text": edge["refuse"]}], "isError": True}
+        result = intercept_action(
+            "oauth_access", edge["ask"], {"tool": name, "args": arguments, "source": "mcp"},
+            source="mcp", force_confirm=True,
+        )
+        if not result.get("allowed"):
+            return {"content": [{"type": "text", "text": (
+                f"{name} needs the person's approval first. Approve it in FreeHand's Approvals.")}],
+                "isError": True}
 
     # A destructive tool (deleting a repository, say) asks first even at Full
     # Access, as it does when FreeHand itself calls it (core/agent.py).

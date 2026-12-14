@@ -492,8 +492,9 @@ def test_document_work_gets_more_steps(work, monkeypatch):
             "_usage": {"prompt_tokens": 10, "completion_tokens": 5}}
     monkeypatch.setattr(agent, "call_llm", busy_model)
     asyncio.run(agent.run_agent("read the chapters in my work folder"))
-    # 15 steps (not 5: a long document takes many), then one call to report back.
-    assert len(calls) == 16
+    # 20 steps (not 5: a long document takes many, and the job often goes
+    # on to other things), then one call to report back.
+    assert len(calls) == 21
 
 
 # ── After the first chapter (Nov 2026) ─────────────────────────────────
