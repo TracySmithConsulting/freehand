@@ -365,17 +365,31 @@ def _make_list(doc, paragraphs, numbers: List[int], kind: str) -> str:
 MANY_OK = ("style", "case", "keep", "drop_full_stop", "delete", "remove_picture")
 
 
+# Curly and straight quotes, dashes and non-breaking spaces count as the
+# same when an edit looks for text (Dec 2026: an edit for "I've" missed
+# "I’ve" in Tracy's blog draft). One character for one, so positions
+# found in the plain text are the same in the real text.
+_PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u2032": "'",
+                        "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"', "\u2033": '"',
+                        "\u2013": "-", "\u2014": "-", "\u2011": "-", "\u2212": "-", "\u00a0": " ",
+                        "\u202f": " "})
+
+
+def _plain(text: str) -> str:
+    return (text or "").translate(_PLAIN)
+
+
 def mismatch(paragraph, starts_with) -> str:
     """Why a change shouldn't go ahead: the paragraph doesn't start with the
     words the change was meant for. "" when it does, or none were given.
     (Dec 2026: edits using numbers from before earlier deletions landed on
     the wrong paragraphs, overwriting headings and duplicating text in
     three chapters of a book.)"""
-    want = " ".join(_notes.as_text(starts_with).split()).lower()
+    want = " ".join(_plain(_notes.as_text(starts_with)).split()).lower()
     if not want:
         return ""
     have = " ".join(paragraph.text.split())
-    if have.lower().startswith(want[:80]):
+    if _plain(have).lower().startswith(want[:80]):
         return ""
     return (f"it starts \"{have[:50] or '(empty)'}\", not \"{' '.join(str(starts_with).split())[:50]}\", so "
             f"nothing was changed there. The numbers have probably moved: read the document again.")
@@ -1101,7 +1115,7 @@ def _replace_in_paragraph(p, find: str, replace: str) -> int:
     while True:
         runs = p.runs
         full = "".join(r.text for r in runs)
-        at = full.find(find, start_at) if find else -1
+        at = _plain(full).find(_plain(find), start_at) if find else -1
         if at < 0:
             return count
         end = at + len(find)
@@ -1403,7 +1417,7 @@ def _strip_notes_only(paragraphs, also: List[str]) -> List[str]:
     removed = []
     for p in paragraphs:
         for a in also:
-            if a and a in p.text and _replace_in_paragraph(p, a, ""):
+            if a and _plain(a) in _plain(p.text) and _replace_in_paragraph(p, a, ""):
                 removed.append(a[:120])
     return removed
 
