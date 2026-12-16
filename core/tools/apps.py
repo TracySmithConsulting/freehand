@@ -180,7 +180,7 @@ def _shown(value) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
     if isinstance(value, str) and re.search(r"<(p|h\d|ul|ol|li|a|br|div|strong|em)\b", text, re.I):
         # A web page's code (a post's content): said as its words.
-        text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+        text = html.unescape(re.sub(r"<[^<>]+>", " ", text))
         text = " ".join(text.split())
     if len(text) > PREVIEW:
         return text[:PREVIEW].rstrip() + f"... ({len(text)} characters)"

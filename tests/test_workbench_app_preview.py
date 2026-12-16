@@ -151,7 +151,7 @@ def test_redirects_and_cookies_stay_with_the_link():
         ("Location", "http://127.0.0.1:30010/thanks"), ("Set-Cookie", "basket=2; Path=/; Domain=example.com; HttpOnly"),
         ("Content-Security-Policy", "none"), ("Server", "Werkzeug")], "/workbench-app/T/", 30010))
     assert out["Location"] == "/workbench-app/T/thanks"
-    assert out["Set-Cookie"] == "basket=2; HttpOnly; Path=/workbench-app/T/"
+    assert out["Set-Cookie"] == "fhapp-basket=2; HttpOnly; Path=/workbench-app/T/"
     assert "Content-Security-Policy" not in out and "Server" not in out
     assert dict(workbench.app_answer_headers([("Location", "https://example.com/")], "/p/", 1))["Location"] == \
         "https://example.com/"
@@ -199,7 +199,7 @@ def test_the_app_opens_fenced_off_from_freehand(freehand):
     assert "sandbox allow-scripts" in page.headers["content-security-policy"]
     assert page.headers["access-control-allow-origin"] == "null"
     assert page.text == f"<a href='/workbench-app/{token}/menu'>Menu</a>"
-    assert page.headers["set-cookie"] == f"s=1; Path=/workbench-app/{token}/"
+    assert page.headers["set-cookie"] == f"fhapp-s=1; Path=/workbench-app/{token}/"
     assert "x-powered-by" not in page.headers
     visit_ = sent[-1]
     assert visit_["person"] == "owner" and visit_["op"] == "visit"

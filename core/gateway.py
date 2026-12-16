@@ -266,6 +266,36 @@ def _check_allow_from(channel: str, caller_id: str) -> bool:
     return str(caller_id) in allow
 
 
+# Commands are split by hand, not with one long pattern: those took 15
+# seconds on a long message made for it, and everyone waited (Dec 2026).
+
+def _task_command(text: str) -> Optional[tuple]:
+    """(title, schedule) from "/task title [schedule]"; None if it isn't one."""
+    rest = text[len("/task"):]
+    if not rest[:1].isspace() or not rest.strip():
+        return None
+    title, cron = rest.strip(), ""
+    start = title.rfind("[")
+    inside = title[start + 1:-1]
+    if title.endswith("]") and start > 0 and title[start - 1].isspace() and inside and "]" not in inside:
+        title, cron = title[:start].rstrip(), inside.strip()
+    return None if "\n" in title else (title, cron)
+
+
+def _approval_command(text: str) -> Optional[tuple]:
+    """("approve" or "deny", what came after it); None for ordinary chat."""
+    verb = re.match(r"(/?)(approve|deny)\b", text, re.IGNORECASE)
+    if not verb:
+        return None
+    after = text[verb.end():]
+    words = after.split(None, 2)
+    if verb.group(1):
+        return (verb.group(2).lower(), words[0] if words else "") if len(words) < 2 else None
+    if after[:1].isspace() and len(words) == 1 and words[0].isdecimal():
+        return verb.group(2).lower(), words[0]
+    return None
+
+
 async def _route_to_agent(text: str, source: str = "", caller_id: str = "") -> str:
     """Core routing logic: parse commands and route to appropriate handler."""
     text = text.strip()
@@ -280,10 +310,9 @@ async def _route_to_agent(text: str, source: str = "", caller_id: str = "") -> s
         return await _handle_scribble_command(text, source, caller_id)
 
     if text.startswith("/task"):
-        match = re.match(r"/task\s+(.+?)(?:\s+\[([^\]]+)\])?$", text)
-        if match:
-            title = match.group(1).strip()
-            cron = (match.group(2) or "").strip()
+        asked = _task_command(text)
+        if asked:
+            title, cron = asked
             # The result comes back here, as well as to the web page.
             created = create_task(title, cron, deliver_to={"channel": source, "to": caller_id})
             if created["recurring"]:
@@ -310,13 +339,10 @@ async def _route_to_agent(text: str, source: str = "", caller_id: str = "") -> s
     # "/" as slash commands, so the bare form must work there too.
     # A bare word needs a numeric id ("approve 5"); otherwise a message like
     # "deny it" is ordinary chat for the agent. "/approve" alone gets usage.
-    decision = (
-        re.match(r"^/(approve|deny)\b\s*(\S*)\s*$", text, re.IGNORECASE)
-        or re.match(r"^(approve|deny)\s+(\d+)\s*$", text, re.IGNORECASE)
-    )
+    decision = _approval_command(text)
     if decision:
-        verb, arg = decision.group(1).lower(), decision.group(2)
-        if not arg.isdigit():
+        verb, arg = decision
+        if not arg.isdecimal():
             return f"Use: /{verb} <id>"
         if verb == "approve":
             return await approve_from_remote(int(arg), source, str(caller_id), people.current())

@@ -84,6 +84,16 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   requests. They'd still have needed FreeHand's key, and the workbench is
   off unless switched on. FreeHand now turns away anything coming from
   the workbench.
+- **Removing an imported agent could delete everything.** A request with
+  ".." instead of the agent's name deleted the whole vault. It needed the
+  owner's key. Only the names FreeHand imports from are accepted now.
+  Found by GitHub's code scanning, now on for this repository.
+- **A very long message made for it could stall FreeHand** for seconds or
+  minutes (`/approve`, `/task`, starting a walkthrough, an email address, a
+  workbench command or GitHub address). Only people allowed to chat with FreeHand could send
+  one. These are quick now, whatever the length.
+- **An app seen through a workbench link only gets its own cookies**, not
+  ones from other programs on the same computer.
 
 ### Added
 

@@ -7944,7 +7944,7 @@
           el('leave-cancel').onclick = function() {
             var who = leaving;
             closeLeaving();
-            var back = who && document.querySelector('[aria-label="Remove ' + who.name.replace(/"/g, '\\"') + '"]');
+            var back = who && document.querySelector('[aria-label="Remove ' + CSS.escape(who.name) + '"]');
             if (back) back.focus();
           };
           el('people-leaving').addEventListener('submit', function(e) {

@@ -37,7 +37,8 @@ def guess_servers(address: str) -> dict:
 def clean(form: dict) -> dict:
     form = form if isinstance(form, dict) else {}
     address = str(form.get("address") or "").strip()
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", address):
+    # 254 is the longest an email address can be (a very long one was slow to check).
+    if len(address) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", address):
         raise EmailError("Give the full email address, for example you@yourbusiness.co.za.")
     password = str(form.get("password") or "")
     if not password:
