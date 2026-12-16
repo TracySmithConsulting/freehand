@@ -124,7 +124,7 @@ def _new_path(base: Path) -> Path:
 
 # ── While recording: plain code, no AI ─────────────────────────────────
 
-_START = re.compile(r"^\s*start(?:\s+a|\s+the|\s+my)?\s+walk-?through\b[\s:,-]*(?:for\s+)?(.*)$", re.I)
+_START = re.compile(r"^\s*start(?:\s+a|\s+the|\s+my)?\s+walk-?through\b[\s:,-]*", re.I)
 _STOP = re.compile(r"^\s*(?:stop|end|finish)(?:\s+the|\s+my)?\s+walk-?through\b", re.I)
 _NOTE = re.compile(r"^\s*note\b\s*[:,.\-]?\s*(.+)$", re.I | re.S)
 
@@ -141,8 +141,11 @@ def quick_command(text: str) -> Optional[str]:
     if not text or not _owner():
         return None
     start = _START.match(text)
-    if start:
-        return start_walkthrough(start.group(1).strip(" .") or "")
+    # What it's for is taken after the match: one pattern for it all took
+    # 14 seconds on a long message made for it (Dec 2026).
+    about = re.sub(r"^for\s+", "", text[start.end():], flags=re.I).rstrip("\n") if start else ""
+    if start and "\n" not in about:
+        return start_walkthrough(about.strip(" .") or "")
     if _STOP.match(text):
         return stop_walkthrough()
     note = _NOTE.match(text)

@@ -34,10 +34,18 @@ def guess_servers(address: str) -> dict:
     return {"imap_host": host, "imap_port": 993, "smtp_host": host, "smtp_port": 465}
 
 
+def _is_address(address: str) -> bool:
+    """One @ with something before it, and a dot inside what follows. Not a
+    pattern: that took seconds on a long one. 254 is the longest allowed."""
+    name, _, domain = address.partition("@")
+    return (len(address) <= 254 and bool(name) and "@" not in domain and "." in domain[1:-1]
+            and not any(c.isspace() for c in address))
+
+
 def clean(form: dict) -> dict:
     form = form if isinstance(form, dict) else {}
     address = str(form.get("address") or "").strip()
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", address):
+    if not _is_address(address):
         raise EmailError("Give the full email address, for example you@yourbusiness.co.za.")
     password = str(form.get("password") or "")
     if not password:

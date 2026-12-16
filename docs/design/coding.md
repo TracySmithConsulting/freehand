@@ -497,7 +497,8 @@ switches it on:
   (and stylesheets) that start with `/` are pointed back through the link,
   and so are its redirects. Links made by its JavaScript aren't, so the AI
   is asked to keep links relative. A cookie the app sets is kept to its
-  link, so one person's app never sees another's. A sandboxed page has no
+  link, under a name of its own, so one person's app never sees another's,
+  nor a cookie from another program on the same computer. A sandboxed page has no
   origin of its own, so the app's answers carry
   `Access-Control-Allow-Origin: null`: its own requests work, and the link
   is the secret.

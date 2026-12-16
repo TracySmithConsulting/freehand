@@ -1958,7 +1958,7 @@ async def workbench_app(token: str, path: str, request: Request):
     if len(body) > 6_000_000:
         return _workbench_view_message("That's too much to send to the app in one go.", 413)
     target = "/" + quote(path, safe="/%:@!$&'()*+,;=-._~") + (f"?{request.url.query}" if request.url.query else "")
-    headers = {k: v for k, v in request.headers.items() if k.lower() in workbench.APP_REQUEST_HEADERS}
+    headers = workbench.app_request_headers(request.headers.items())
     result = await workbench.call("visit", {"port": port, "method": request.method, "path": target,
                                             "headers": headers, "body": base64.b64encode(body).decode()},
                                   person=person)
@@ -3158,7 +3158,12 @@ async def agents_import_preview(body: dict):
 
 @app.delete("/api/agents/import/{agent_name}", dependencies=[Depends(require_api_key)])
 async def agents_remove(agent_name: str):
-    """Remove all imports for an agent."""
+    """Remove all imports for an agent. Only the names FreeHand imports
+    from: the name becomes a folder to delete, and ".." (sent as %2e%2e)
+    was the whole vault (Dec 2026, found by CodeQL)."""
+    from core.folders import SOURCES
+    if agent_name not in SOURCES:
+        raise HTTPException(status_code=404, detail="FreeHand doesn't import from anything called that.")
     vault_dir = Path(__file__).parent / "vault"
     from core.agents import remove_import
     import shutil

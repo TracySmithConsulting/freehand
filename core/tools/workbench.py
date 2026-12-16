@@ -262,7 +262,7 @@ RISKY = [
 # A command that would carry a login out through the gate: a password or
 # key in a header, on the command line, or for a site's own API.
 SENDS_A_LOGIN = re.compile(
-    r"authorization\s*:|(?:^|\s)(?:-u|--user)[\s=]+\S+:\S*|https?://[^\s/@'\"]+:[^\s/@'\"]+@|"
+    r"authorization\s*:|(?:^|\s)(?:-u|--user)[\s=]+(?:[^\s=:][^\s:]*)?:|https?://[^\s/@'\":]*:[^\s/@'\"]+@|"
     r"wp-json|xmlrpc\.php|app(?:lication)?[_ -]?password|api[_-]?key|access[_-]?token|bearer\s+[A-Za-z0-9]",
     re.I)
 
@@ -651,6 +651,8 @@ def forget_github_key(person: str) -> dict:
 
 
 def _repo_name(value) -> str:
+    if len(str(value or "")) > 300:   # longer than any project on GitHub, and slow to look through
+        return ""
     m = re.search(r"(?:github\.com[/:])?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", str(value or "").strip())
     return f"{m.group(1)}/{m.group(2)}" if m and m.group(2) not in (".", "..") else ""
 
@@ -1090,6 +1092,29 @@ def app_body(data: bytes, content_type: str, prefix: str) -> bytes:
     return data
 
 
+# A browser shares cookies between everything on one computer's name, so
+# a visit can carry cookies from other programs on localhost. The app's
+# own cookies are kept under this name, and only those go back to it.
+APP_COOKIE = "fhapp-"
+
+
+def app_request_headers(headers) -> dict:
+    """The visitor's headers that go on to the app: a short list, and of
+    the cookies, only the ones the app set itself."""
+    out = {}
+    for name, value in headers:
+        low = name.lower()
+        if low not in APP_REQUEST_HEADERS:
+            continue
+        if low == "cookie":
+            own = [c.strip()[len(APP_COOKIE):] for c in value.split(";") if c.strip().startswith(APP_COOKIE)]
+            if not own:
+                continue
+            value = "; ".join(own)
+        out[name] = value
+    return out
+
+
 def app_answer_headers(headers: list, prefix: str, port: int) -> list:
     """The app's own headers that are passed back: a redirect goes back
     through the link, and a cookie stays with this link only (so one
@@ -1108,7 +1133,7 @@ def app_answer_headers(headers: list, prefix: str, port: int) -> list:
         if low == "set-cookie":
             parts = [p for p in value.split(";") if p.strip().split("=", 1)[0].strip().lower()
                      not in ("path", "domain")]
-            value = ";".join(parts) + f"; Path={prefix.rstrip('/')}/"
+            value = APP_COOKIE + ";".join(parts).strip() + f"; Path={prefix.rstrip('/')}/"
         out.append((name, value))
     return out
 
