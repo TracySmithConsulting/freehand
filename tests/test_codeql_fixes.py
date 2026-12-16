@@ -85,6 +85,16 @@ def test_starting_a_walkthrough_is_read_as_before_and_quickly(monkeypatch):
     assert time.perf_counter() - begun < 2
 
 
+def test_email_addresses_are_checked_as_before():
+    import itertools, re
+    old = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+    for n in range(8):
+        for text in map("".join, itertools.product("a@. ", repeat=n)):
+            assert own_email._is_address(text) == bool(old.fullmatch(text)), repr(text)
+    assert own_email._is_address("you@yourbusiness.co.za")
+    assert not own_email._is_address("a" * 250 + "@b.co")
+
+
 def test_logins_in_commands_are_still_seen():
     for command in ("curl -u sam:pw https://x.co", "curl --user=sam:pw https://x.co", "curl -u sam: https://x.co",
                     "curl https://sam:pw@x.co/a", "curl -H 'Authorization: Basic x' https://x.co"):
