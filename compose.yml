@@ -159,8 +159,13 @@ services:
         # boot-time race where FreeHand's first OC probe 502s.
         condition: service_healthy
     ports:
-      - "127.0.0.1:8000:8000"
+      # Only this computer can reach FreeHand, unless the owner chooses
+      # otherwise: FREEHAND_LISTEN=0.0.0.0 in .env lets other devices on the
+      # network reach it (docs/other-devices.md). Tailscale needs no change.
+      - "${FREEHAND_LISTEN:-127.0.0.1}:8000:8000"
     environment:
+      # So FreeHand knows whether other devices can reach it (see ports).
+      - FREEHAND_LISTEN=${FREEHAND_LISTEN:-127.0.0.1}
       # FreeHand talks to OC via the service name (compose's internal
       # DNS). NOT localhost — that would resolve to FreeHand's own
       # container, not OC's.

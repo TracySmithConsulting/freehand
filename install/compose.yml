@@ -82,8 +82,12 @@ services:
       open-connector:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8000:8000"
+      # Only this computer can reach FreeHand, unless the owner chooses
+      # otherwise: FREEHAND_LISTEN=0.0.0.0 in .env lets other devices on the
+      # network reach it (docs/other-devices.md). Tailscale needs no change.
+      - "${FREEHAND_LISTEN:-127.0.0.1}:8000:8000"
     environment:
+      - FREEHAND_LISTEN=${FREEHAND_LISTEN:-127.0.0.1}
       - OOMOL_CONNECT_BASE_URL=http://open-connector:3001
       - OOMOL_CONNECT_CONSOLE_URL=http://localhost:3001
       - OOMOL_CONNECT_RUNTIME_TOKEN=${OC_RUNTIME_TOKEN:?OC_RUNTIME_TOKEN is not set (the installer makes it)}

@@ -94,9 +94,36 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   one. These are quick now, whatever the length.
 - **An app seen through a workbench link only gets its own cookies**, not
   ones from other programs on the same computer.
+- **FreeHand's key is never handed to a device that came through
+  something in front of it.** The console on FreeHand's own computer signs
+  itself in. A request passed on by Tailscale Serve or a reverse proxy
+  can arrive looking like that computer; those are now refused, and the
+  device signs in with a link or a code instead.
+- **Guessing sign-in codes is capped.** After 20 wrong codes for one
+  person in a day, FreeHand sends that person no more codes until the next
+  day. A link from the owner still works.
 
 ### Added
 
+- **FreeHand on your phone and other devices.** A new page, Phones and
+  other devices (under Show all settings and tools), gets FreeHand onto a
+  phone, a tablet or another computer in two steps: save the address other
+  devices use, then make a sign-in link. The link is shown as a QR code to
+  scan and as text to copy, and can be sent to your own Telegram or
+  WhatsApp. It works once, within 15 minutes. FreeHand suggests the
+  address when it can see one (Tailscale, or your home network). The page
+  lists every device that's signed in, and signs out one at a time. The
+  guide is [docs/other-devices.md](docs/other-devices.md).
+- **Keep FreeHand on the home screen, like an app.** FreeHand's page can
+  be installed on iPhone, iPad, Android and computers, with its own icon
+  and window. Phones and tablets are offered it once after signing in.
+  When the device can't get through to FreeHand's computer, FreeHand's own
+  page says so in plain words and opens FreeHand as soon as it answers.
+- **Devices on your network, if you choose.** `FREEHAND_LISTEN=0.0.0.0` in
+  `.env` (Docker installs) or `freehand start --host 0.0.0.0` lets other
+  devices on your network reach FreeHand, and FreeHand says which
+  addresses to use. Without it, only its own computer can, as before.
+  Tailscale needs no such change.
 - **Programs that keep running, in the workbench.** FreeHand can start a web
   server, a watcher or a long build in the background, check what it
   printed, and stop it. At most 3 at once; each stops by itself after 4
@@ -239,6 +266,31 @@ whose release also carries FreeHand.msix for the Store.
   this way, the app starts at sign-in through the name the package gives
   it. The name FreeHand is reserved in the Store; submitting it is still to do (see
   `helper/windows/README.md`).
+
+### Changed
+
+- **A phone's menu is one list that scrolls.** On a short screen it used
+  to wrap into a second column. Buttons that don't fit side by side now
+  line up under each other with a gap, and keyboard shortcut hints are
+  hidden where there's only a touch screen.
+- **A patchy connection no longer looks like being signed out.** When a
+  signed-in phone couldn't get through for a moment, the page showed the
+  sign-in screen. Now it says "FreeHand isn't answering right now. You're
+  still signed in", keeps trying, and carries on by itself. Lookups that
+  fail on the way (a "bad gateway" from Tailscale or a hosted FreeHand's
+  front door) are asked up to twice more, so parts of the page don't stay
+  empty. Nothing that changes something is ever sent twice. Found on a
+  real iPhone through Tailscale.
+- **The sign-in screen says what to do,** and takes a pasted sign-in link
+  ("I have a sign-in link"), for where a link can't be opened, such as
+  FreeHand's icon on an iPhone's home screen, which keeps its own sign-in.
+  "Not saved" in red no longer covers the sign-in buttons.
+- **Speak and the camera say why they can't be used** on an address that
+  doesn't start with https, instead of "try another browser".
+- **A person's sign-in link from the People page** uses the address other
+  devices reach FreeHand at, once one is saved. It used to start with
+  localhost, which opens nothing on their own device; the page now says so
+  when no address is saved.
 
 ## [0.1.44] — 2026-12-07
 
