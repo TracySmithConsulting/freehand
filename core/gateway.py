@@ -821,6 +821,7 @@ def get_gateway_status() -> dict:
     conn.close()
     bridge = _bridge_health()
     session_saved = (_whatsapp_auth_dir() / "creds.json").exists()
+    risk = whatsapp_risk_accepted()
 
     return {
         "tier": tier.value,
@@ -845,6 +846,8 @@ def get_gateway_status() -> dict:
             "bridge_secret_set": bool(str(settings.get("bridge_secret", "")).strip()),
             "allow_from": list(settings.get("whatsapp_allow_from", []) or []),
             "allow_self": settings.get("whatsapp_allow_self", True) is not False,
+            "risk_accepted": bool(risk),
+            "risk_accepted_at": risk.get("at", ""),
         },
         "bridge_port": BRIDGE_PORT,
     }
@@ -890,7 +893,44 @@ def update_gateway_settings(updates: dict) -> dict:
     return get_gateway_status()
 
 
-async def handle_whatsapp_pair(phone: str) -> dict:
-    """Request a WhatsApp pairing code via the bridge."""
+# Linking WhatsApp isn't an official WhatsApp connection: the bridge joins as
+# a linked device, which WhatsApp doesn't support for programs like FreeHand,
+# so WhatsApp could disconnect it or block the number. A linking code is only
+# asked for once the owner has said they understand. Who and when is kept in
+# settings under this key, which no settings form may set.
+WHATSAPP_RISK_KEY = "whatsapp_risk_accepted"
+WHATSAPP_RISK_NOT_ACCEPTED = (
+    "Linking WhatsApp isn't an official WhatsApp connection: WhatsApp could disconnect FreeHand "
+    "or block the number. In FreeHand, under Chat apps, WhatsApp, tick "
+    "\"I understand, and I want to link WhatsApp anyway\" first. No code was asked for."
+)
+
+
+def whatsapp_risk_accepted() -> dict:
+    """Who said they understand the risk of linking WhatsApp, and when
+    ({"at": ..., "by": ...}), or {} if nobody has."""
+    value = _load_settings().get(WHATSAPP_RISK_KEY)
+    return value if isinstance(value, dict) and value.get("at") else {}
+
+
+def _accept_whatsapp_risk() -> None:
+    settings = _load_settings()
+    settings[WHATSAPP_RISK_KEY] = {
+        "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "by": people.current(),
+    }
+    _save_settings(settings)
+
+
+async def handle_whatsapp_pair(phone: str, understood: bool = False) -> dict:
+    """Request a WhatsApp pairing code via the bridge.
+
+    Not before the owner has said they understand the risk (``understood``
+    is exactly True, now or on an earlier call). The first yes is kept.
+    """
+    if not whatsapp_risk_accepted():
+        if understood is not True:
+            return {"error": "risk_not_accepted", "message": WHATSAPP_RISK_NOT_ACCEPTED}
+        _accept_whatsapp_risk()
     resp = await _send_to_bridge("/pair", {"phone": phone})
     return resp

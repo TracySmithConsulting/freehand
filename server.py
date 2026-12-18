@@ -2998,7 +2998,11 @@ async def whatsapp_pair(body: dict):
     phone = body.get("phone", "").strip()
     if not phone:
         raise HTTPException(status_code=400, detail="phone number required")
-    result = await handle_whatsapp_pair(phone)
+    # Only after the owner has said they understand that this isn't an
+    # official WhatsApp connection (core/gateway.py, WHATSAPP_RISK_KEY).
+    result = await handle_whatsapp_pair(phone, understood=body.get("understood") is True)
+    if result.get("error") == "risk_not_accepted":
+        raise HTTPException(status_code=400, detail=result["message"])
     return result
 
 

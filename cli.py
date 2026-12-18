@@ -201,6 +201,15 @@ def gateway(subcommand: str = typer.Argument(help="status|start|stop|pair|secret
         import asyncio
         from core.gateway import handle_whatsapp_pair
         result = asyncio.run(handle_whatsapp_pair(phone))
+        if result.get("error") == "risk_not_accepted":
+            typer.echo("Before you link: this isn't an official WhatsApp connection.")
+            typer.echo("WhatsApp doesn't support linking programs like FreeHand, and it may be against")
+            typer.echo("WhatsApp's terms. WhatsApp could disconnect FreeHand or block the number at any")
+            typer.echo("time. If you link your own number and it's blocked, you lose your own WhatsApp.")
+            if not typer.confirm("I understand, and I want to link WhatsApp anyway"):
+                typer.echo("Nothing was linked.")
+                raise SystemExit(1)
+            result = asyncio.run(handle_whatsapp_pair(phone, understood=True))
         if "code" in result:
             typer.echo("Linking code for " + result["phone"] + ": " + result["code"])
             typer.echo("On the phone with that number, open WhatsApp, then Settings, Linked devices,")

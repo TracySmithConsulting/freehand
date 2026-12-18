@@ -250,6 +250,13 @@ container `freehand-whatsapp-<customer>`):
   pairs a number in their console: Remote Gateways, WhatsApp. That needs
   their FreeHand API key, as for every other setting. They can switch
   WhatsApp off and on there too.
+- **The customer's own choice, at their own risk.** This isn't an official
+  WhatsApp connection: WhatsApp could disconnect it or block the number.
+  Their console says so, and gives a linking code only after they tick "I
+  understand, and I want to link WhatsApp anyway". Who ticked it and when
+  is kept in their `vault/settings.json` (`whatsapp_risk_accepted`). Don't
+  link a number for a customer, and don't promise them WhatsApp will keep
+  working.
 
 ## The FreeHand Helper (help on the customer's own PC)
 
