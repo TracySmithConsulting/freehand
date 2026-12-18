@@ -273,6 +273,18 @@ whose release also carries FreeHand.msix for the Store.
   to wrap into a second column. Buttons that don't fit side by side now
   line up under each other with a gap, and keyboard shortcut hints are
   hidden where there's only a touch screen.
+- **A patchy connection no longer looks like being signed out.** When a
+  signed-in phone couldn't get through for a moment, the page showed the
+  sign-in screen. Now it says "FreeHand isn't answering right now. You're
+  still signed in", keeps trying, and carries on by itself. Lookups that
+  fail on the way (a "bad gateway" from Tailscale or a hosted FreeHand's
+  front door) are asked up to twice more, so parts of the page don't stay
+  empty. Nothing that changes something is ever sent twice. Found on a
+  real iPhone through Tailscale.
+- **The sign-in screen says what to do,** and takes a pasted sign-in link
+  ("I have a sign-in link"), for where a link can't be opened, such as
+  FreeHand's icon on an iPhone's home screen, which keeps its own sign-in.
+  "Not saved" in red no longer covers the sign-in buttons.
 - **Speak and the camera say why they can't be used** on an address that
   doesn't start with https, instead of "try another browser".
 - **A person's sign-in link from the People page** uses the address other

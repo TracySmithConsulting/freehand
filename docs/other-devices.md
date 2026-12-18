@@ -112,6 +112,14 @@ address too.
 FreeHand offers this once on a phone or tablet. **Not now** puts the offer
 away for good; the steps above still work.
 
+**On an iPhone or iPad, the home-screen icon asks you to sign in once
+more.** It keeps its own sign-in, apart from the browser's. The sign-in
+screen shows the names of the people on this FreeHand: choose yours (there's
+nothing to type), press **Send me a code**, and type in the code that
+arrives in your Telegram or WhatsApp. With no chat app linked, make a new
+link on the computer, send it to the phone, copy it there, and paste it
+under **I have a sign-in link**.
+
 It then opens from its own icon, in its own window. It's still FreeHand's
 page: when the device can't get through to FreeHand's computer, a page
 says so in plain words, keeps trying, and opens FreeHand as soon as it
@@ -150,6 +158,13 @@ key, only its own sign-in, which stops working at once.
 - **Check it answers** on the page tries the address from the device
   you're on. If that works and the phone still can't open it, the phone
   isn't on the same network, or the computer's firewall is in the way.
+- **"FreeHand isn't answering right now. You're still signed in."** The
+  device didn't get through for a moment. The page keeps trying and carries
+  on by itself; there's nothing to do.
+- **Tailscale won't install on Windows, and names a service:** Tailscale
+  needs the Windows service "IP Helper" (`iphlpsvc`). Switch it on in
+  Services (set it to Automatic and start it), then run the installer
+  again.
 - **"That sign-in link has been used or has run out":** make another.
 - **Speak says the address isn't https:** see the table above.
 

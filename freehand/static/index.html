@@ -1103,7 +1103,9 @@
     .od-qr img { display: block; width: 100%; height: auto; }
     #od-suggestions button { margin-bottom: 0.3rem; overflow-wrap: anywhere; text-align: left; }
     #od-link-text, #people-link-text { font-size: 0.95rem; }
-    #od-link { margin-top: 1rem; }
+    #od-link, #sign-in-link-step { margin-top: 1rem; }
+    #sign-in-link-use { margin-top: 0.6rem; }
+    #sign-in > .hint { margin-bottom: 0.75rem; }
     /* Room for a phone's notch and rounded corners (viewport-fit=cover),
        and for the bar at the bottom of an iPhone. */
     header, nav[aria-label="Main navigation"], main, .site-footer {
@@ -1163,6 +1165,10 @@
     <button type="button" id="install-yes" hidden>Add FreeHand to the home screen</button>
     <button type="button" class="secondary" id="install-later">Not now</button>
   </div>
+  <!-- Signed in, but FreeHand isn't answering: said here, not with the sign-in screen -->
+  <div id="cant-reach" class="update-notice" hidden>
+    <p id="cant-reach-text" role="status"></p>
+  </div>
 
   <nav aria-label="Main navigation">
     <button type="button" id="nav-toggle" class="secondary" aria-expanded="false" aria-controls="nav-list">Menu</button>
@@ -1202,6 +1208,8 @@
     <!-- Signing in as a person (core/sessions.py): a code to their own chat. -->
     <section id="sign-in" aria-labelledby="sign-in-heading" hidden>
       <h2 id="sign-in-heading" tabindex="-1">Sign in to FreeHand</h2>
+      <p class="hint">Choose your name, then press Send me a code. The code comes to your own Telegram or
+        WhatsApp, to show it's you.</p>
       <fieldset class="sign-in-people">
         <legend>Who are you?</legend>
         <div id="sign-in-people"></div>
@@ -1213,6 +1221,17 @@
         <button type="button" id="sign-in-check">Sign in</button>
       </div>
       <p id="sign-in-message" role="status" aria-live="polite"></p>
+      <!-- A link can't always be opened where it's needed: FreeHand kept on
+           an iPhone's home screen has its own sign-in, and links open in
+           the browser instead. -->
+      <details id="sign-in-link-step">
+        <summary>I have a sign-in link</summary>
+        <p class="hint">If the link opened somewhere else, such as the browser instead of FreeHand's own icon on
+          your home screen, copy it and paste it here. A link works once.</p>
+        <label for="sign-in-link">The sign-in link</label>
+        <input type="text" id="sign-in-link" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <button type="button" id="sign-in-link-use">Sign in with the link</button>
+      </details>
     </section>
 
     <p id="signed-in-as" class="signed-in-as" hidden>
@@ -2742,7 +2761,7 @@
         if (session) headers['X-FreeHand-Session'] = session;
         options.headers = headers;
         var method = (options.method || 'GET').toUpperCase();
-        return fetch(url, options).then(function(res) {
+        return fetchPatiently(url, options, method, 2).then(function(res) {
           if (res.status === 401 && session) {
             // The session ended (signed out elsewhere, or removed): sign in again.
             forgetSession();
@@ -2757,7 +2776,11 @@
             // A refused save must never look like success: the save
             // handlers used to say "saved" whatever the server answered.
             lastRefusedSaveAt = Date.now();
-            showStatus(REFUSED_SAVE_MSG, 'error');
+            // Not over the sign-in screen, though: there it covered the
+            // buttons with "Not saved", about something the page tried by
+            // itself (the time zone), before anyone had done anything.
+            var signIn = document.getElementById('sign-in');
+            if (!(signIn && signIn.hidden === false)) showStatus(REFUSED_SAVE_MSG, 'error');
             throw new Error('unauthorized');
           }
           // A stored-but-rejected key means the server key changed; say so
@@ -2767,6 +2790,29 @@
             showStatus('Stored API key was rejected (401). Update it under Settings.', 'error');
           }
           return res;
+        });
+      }
+
+      // A phone's connection drops for a moment, and whatever sits between
+      // the phone and FreeHand (Tailscale, a hosted FreeHand's front door)
+      // then answers "bad gateway" for it. Looking something up again does
+      // no harm, so a GET is asked up to twice more before giving up; part
+      // of the page used to stay empty instead (Dec 2026, a real phone).
+      // Never anything that changes something, and never FreeHand's own
+      // errors, which come as JSON.
+      function fetchPatiently(url, options, method, triesLeft) {
+        function again() {
+          return new Promise(function(done) { setTimeout(done, triesLeft > 1 ? 500 : 1500); })
+            .then(function() { return fetchPatiently(url, options, method, triesLeft - 1); });
+        }
+        var mayAskAgain = method === 'GET' && triesLeft > 0;
+        return fetch(url, options).then(function(res) {
+          var type = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+          var fromInBetween = (res.status === 502 || res.status === 504) && type.indexOf('json') === -1;
+          return fromInBetween && mayAskAgain ? again() : res;
+        }, function(err) {
+          if (mayAskAgain && !(options.signal && options.signal.aborted)) return again();
+          throw err;
         });
       }
 
@@ -8350,7 +8396,8 @@
           setTimeout(function() {
             document.getElementById('install-text').textContent = asked
               ? 'You can keep FreeHand on this device\'s home screen, and open it like an app.'
-              : 'To keep FreeHand on your home screen: press the Share button, then "Add to Home Screen".';
+              : 'To keep FreeHand on your home screen: press the Share button, then "Add to Home Screen". ' +
+                'The first time you open it from there, it asks you to sign in once more.';
           }, 200);
         }
         function install() {
@@ -8462,6 +8509,28 @@
       document.getElementById('sign-in-code').addEventListener('keydown', function(e) {
         if (e.key === 'Enter') checkCode();
       });
+      // A sign-in link, pasted: for where the link itself can't be opened
+      // (FreeHand on an iPhone's home screen keeps its own sign-in, and a
+      // link from a message or a QR code opens in the browser instead).
+      (function() {
+        var use = document.getElementById('sign-in-link-use');
+        var box = document.getElementById('sign-in-link');
+        if (!use || !box) return;
+        function signInWithPastedLink() {
+          var pasted = String(box.value || '').trim();
+          var m = /sign-in=([A-Za-z0-9_-]+)/.exec(pasted) || /^([A-Za-z0-9_-]{20,})$/.exec(pasted);
+          if (!m) { signInSay('That doesn\'t look like a sign-in link. Copy the whole link and paste it again.'); box.focus(); return; }
+          signInSay('Signing in...');
+          postJson('/api/sign-in/link', { link: m[1] }).then(function(d) {
+            storeSession(d.session);
+            signInSay('Signed in.');
+            location.reload();
+          }).catch(function(e) { signInSay(e.message); box.focus(); });
+        }
+        use.addEventListener('click', signInWithPastedLink);
+        box.addEventListener('keydown', function(e) { if (e.key === 'Enter') signInWithPastedLink(); });
+      })();
+
       document.getElementById('sign-out').addEventListener('click', function() {
         apiFetch('/api/sign-out', { method: 'POST' }).catch(function() {}).then(function() {
           forgetSession();
@@ -8484,13 +8553,42 @@
           .catch(function(e) { showSignIn(); signInSay(e.message); });
       }
 
+      // Not getting through to FreeHand isn't the same as not being signed
+      // in. One failed answer used to put the sign-in screen in front of
+      // someone who was signed in (Dec 2026, a real phone, a patchy
+      // connection). Now the page says FreeHand isn't answering, keeps
+      // asking, and carries on by itself when it does.
+      function cantReach(show) {
+        var box = document.getElementById('cant-reach');
+        if (!box) return;
+        if (!show) { box.hidden = true; return; }
+        if (!box.hidden) return;
+        box.hidden = false;
+        // Filled in after it's shown, so screen readers read it out.
+        setTimeout(function() {
+          var text = document.getElementById('cant-reach-text');
+          if (text) text.textContent = 'FreeHand isn\'t answering right now. You\'re still signed in. Trying again...';
+        }, 200);
+      }
+      function askWhoIAm() {
+        return apiFetch('/api/me').then(function(r) {
+          if (r.ok) return r.json();
+          if (r.status >= 500) throw new Error('not answering');
+          return null;  // FreeHand answered: not signed in
+        }).then(function(me) { cantReach(false); return me; }, function(e) {
+          if (e && e.message === 'signed out') return null;  // the page is loading again
+          cantReach(true);
+          return new Promise(function(done) { setTimeout(done, 5000); }).then(askWhoIAm);
+        });
+      }
+
       // Who this console is signed in as. A member sees only their own
       // screens: the owner's (settings, team, connections...) are hidden.
       function whoAmI() {
         if (!storedSession() && !storedApiKey()) return Promise.resolve(null);
         // The API key is always the owner: nothing to ask.
         if (!storedSession()) return Promise.resolve({ owner: true });
-        return apiFetch('/api/me').then(function(r) { return r.ok ? r.json() : null; })
+        return askWhoIAm()
           .then(function(me) {
             signedInAs = me;
             if (me && storedSession()) {
