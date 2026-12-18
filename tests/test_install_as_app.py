@@ -110,7 +110,8 @@ def test_the_worker_is_served_to_anyone_from_the_top(anyone):
     r = anyone.get("/sw.js")
     assert r.status_code == 200 and "javascript" in r.headers["content-type"]
     assert r.headers["cache-control"] == "no-cache"  # a newer FreeHand's worker is picked up at once
-    assert r.text == WORKER
+    # Bytes, not text: a Windows checkout may have Windows line endings.
+    assert r.content == (STATIC / "sw.js").read_bytes()
 
 
 def test_the_worker_only_steps_in_when_a_page_cant_be_opened():
