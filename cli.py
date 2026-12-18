@@ -74,14 +74,37 @@ def init():
     typer.echo("Next steps:")
     typer.echo("   - Start FreeHand: freehand start")
     typer.echo("   - Access locally: http://localhost:8000")
-    typer.echo("   - Access via Tailscale: http://100.x.y.z:8000")
+    typer.echo('   - On a phone or another device: open FreeHand, choose "Show all settings')
+    typer.echo('     and tools", then "Phones and other devices"')
 
 
 def _run_server(host: str, port: int) -> None:
     """Run the FastAPI application with the requested bind address."""
+    import os
     import uvicorn
 
+    # So FreeHand knows whether other devices can reach it, and on which
+    # port (core/other_devices.py, the "Phones and other devices" page).
+    os.environ["FREEHAND_LISTEN"] = host
+    os.environ["FREEHAND_PORT"] = str(port)
     uvicorn.run("server:app", host=host, port=port, log_level="info")
+
+
+def _say_how_other_devices_reach_it(host: str, port: int) -> None:
+    """When FreeHand listens beyond this computer: its addresses on the
+    network, and where to make a sign-in link for another device."""
+    if host in {"127.0.0.1", "localhost", "::1"}:
+        return
+    sys.path.insert(0, str(_get_project_root()))
+    from core import other_devices
+
+    addresses = other_devices.network_addresses()
+    if addresses:
+        typer.echo("Other devices on your network can open FreeHand at:")
+        for address in addresses:
+            typer.echo(f"   http://{address}:{port}")
+    typer.echo('To sign in on a phone or another device: on this computer, open FreeHand, choose '
+               '"Show all settings and tools", then "Phones and other devices".')
 
 
 @app.command()
@@ -104,6 +127,7 @@ def start(
     browser_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
     url = f"http://{browser_host}:{port}"
     typer.echo(f"Starting FreeHand at {url}")
+    _say_how_other_devices_reach_it(host, port)
     typer.echo("Press Ctrl+C to stop")
 
     if open_browser:
@@ -121,6 +145,7 @@ def serve(
 ):
     """Start only the server (advanced/headless use; does not open a browser)."""
     typer.echo(f"Starting FreeHand server on http://{host}:{port}")
+    _say_how_other_devices_reach_it(host, port)
     typer.echo("Press Ctrl+C to stop")
     _run_server(host, port)
 

@@ -408,19 +408,21 @@ async def sign_in_code(body: dict):
 
 
 @app.post("/api/sign-in/check")
-async def sign_in_check(body: dict):
+async def sign_in_check(body: dict, request: Request):
     from core import sessions
     body = body or {}
-    result = sessions.check_code(str(body.get("person") or ""), str(body.get("code") or ""))
+    result = sessions.check_code(str(body.get("person") or ""), str(body.get("code") or ""),
+                                 sessions.device_name(request.headers.get("user-agent", "")))
     if result.get("error"):
         raise HTTPException(status_code=400, detail=result["error"])
     return result
 
 
 @app.post("/api/sign-in/link")
-async def sign_in_link(body: dict):
+async def sign_in_link(body: dict, request: Request):
     from core import sessions
-    result = sessions.use_link(str((body or {}).get("link") or ""))
+    result = sessions.use_link(str((body or {}).get("link") or ""),
+                               sessions.device_name(request.headers.get("user-agent", "")))
     if result.get("error"):
         raise HTTPException(status_code=400, detail=result["error"])
     return result
@@ -704,10 +706,15 @@ async def accounts_whose(body: dict):
 @app.post("/api/people/{person_id}/sign-in-link", dependencies=[Depends(require_api_key)])
 async def people_sign_in_link(person_id: str):
     """The owner makes a one-time sign-in link for someone."""
-    from core import sessions
+    from core import other_devices, sessions
     result = sessions.make_link(person_id)
     if result.get("error"):
         raise HTTPException(status_code=404, detail=result["error"])
+    # The whole link, at the address other devices use: the console's own
+    # address on this computer (localhost) means nothing to their device.
+    address = other_devices.saved_address()
+    if address:
+        result["url"] = address + result["link"]
     return result
 
 
@@ -716,6 +723,67 @@ async def people_sign_out(person_id: str):
     """The owner signs someone out on every device."""
     from core import sessions
     return {"signed_out": sessions.end_all(person_id)}
+
+
+# ── Phones and other devices (core/other_devices.py; owner only) ─────
+
+def _console_port(request: Request) -> int:
+    """The port FreeHand answers on, on its own computer. `freehand start`
+    says (FREEHAND_PORT). Otherwise the one in the page's address, which
+    is missing when the page came through Tailscale or a hosted address."""
+    import os as _os
+    from core import other_devices
+    told = _os.environ.get("FREEHAND_PORT", "").strip()
+    if told.isdigit() and 0 < int(told) < 65536:
+        return int(told)
+    return request.url.port or other_devices.DEFAULT_PORT
+
+
+@app.get("/api/other-devices", dependencies=[Depends(require_api_key)])
+async def other_devices_page(request: Request):
+    """The address other devices use, what FreeHand can suggest, and
+    every device that's signed in."""
+    from core import other_devices
+    data = await asyncio.to_thread(other_devices.page, _console_port(request))
+    here = request.headers.get(SESSION_HEADER, "")
+    if here:
+        from core import sessions
+        mine = {d["id"] for d in sessions.devices(_request_person(request), here) if d["this_one"]}
+        for device in data["devices"]:
+            device["this_one"] = device["id"] in mine
+    return data
+
+
+@app.post("/api/other-devices/address", dependencies=[Depends(require_api_key)])
+async def other_devices_address(body: dict, request: Request):
+    from core import other_devices
+    try:
+        other_devices.save_address(str((body or {}).get("address") or ""))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return await other_devices_page(request)
+
+
+@app.post("/api/other-devices/link", dependencies=[Depends(require_api_key)])
+async def other_devices_link(body: dict):
+    """A one-time link that signs the owner in on another device, with its
+    QR code; sent to their own chat as well when asked ("send": true)."""
+    from core import other_devices, people
+    result = other_devices.link(people.OWNER_ID)
+    if result.get("error"):
+        raise HTTPException(status_code=400, detail=result["error"])
+    if (body or {}).get("send"):
+        result["sent_to"] = await other_devices.send_link(people.OWNER_ID, result["url"])
+    return result
+
+
+@app.delete("/api/other-devices/{person_id}/{device_id}", dependencies=[Depends(require_api_key)])
+async def other_devices_sign_out(person_id: str, device_id: str):
+    """The owner signs one device out."""
+    from core import sessions
+    if not sessions.end_device(person_id, device_id):
+        raise HTTPException(status_code=404, detail="That device is already signed out.")
+    return {"signed_out": True}
 
 # ── The memory service's AI model, through FreeHand ───────────────────
 # Hindsight needs an AI model to pick facts out of conversations. Rather
@@ -1230,6 +1298,7 @@ async def openrouter_callback(code: str = "", state: str = "", error: str = ""):
 
 
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_PASSED_ON_HEADERS = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip", "tailscale-user-login")
 
 
 def _console_auto_key_allowed(request: Request) -> bool:
@@ -1242,7 +1311,9 @@ def _console_auto_key_allowed(request: Request) -> bool:
       otherwise: a DNS-rebinding page keeps its own host name;
     - the browser says the request comes from the same page origin
       (Sec-Fetch-Site / Origin), so another site can't ask for it.
-      Browsers also stop other sites reading the answer (no CORS).
+      Browsers also stop other sites reading the answer (no CORS);
+    - nothing in front of FreeHand passed the request on from another
+      device (_PASSED_ON_HEADERS).
     FreeHand's port is bound to 127.0.0.1 in compose, so other machines
     can't reach it at all. Expose it further and set
     FREEHAND_CONSOLE_AUTO_KEY=0.
@@ -1256,6 +1327,12 @@ def _console_auto_key_allowed(request: Request) -> bool:
     else:
         hostname = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
     if hostname not in _LOCAL_HOSTS:
+        return False
+    # Passed on by something in front of FreeHand (Tailscale Serve, Caddy,
+    # nginx...), so the browser is on another device, even when that
+    # something rewrote the address to this computer's. Another device
+    # signs in with a link or a code (core/other_devices.py), never the key.
+    if any(request.headers.get(name) for name in _PASSED_ON_HEADERS):
         return False
     site = request.headers.get("sec-fetch-site", "").strip().lower()
     if site and site != "same-origin":
@@ -1496,6 +1573,32 @@ async def page_version():
         return {"version": _page()[1]}
     except Exception:
         raise HTTPException(status_code=404, detail="Static files not found")
+
+
+# ── FreeHand as an app on a phone or computer (docs/other-devices.md) ──
+# Nothing private in either file, so no key: a browser fetches them before
+# anyone has signed in.
+
+def _static_file(name: str, media_type: str) -> Response:
+    try:
+        data = importlib_resources.files("freehand").joinpath("static", name).read_bytes()
+    except Exception:
+        raise HTTPException(status_code=404, detail="Static files not found")
+    return Response(data, media_type=media_type, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/manifest.webmanifest")
+async def app_manifest():
+    """What a phone or computer needs to put FreeHand on the home screen:
+    its name, colours and icons."""
+    return _static_file("manifest.webmanifest", "application/manifest+json")
+
+
+@app.get("/sw.js")
+async def service_worker():
+    """The service worker (freehand/static/sw.js). Served from the top, as
+    browsers only let it look after pages at or below its own address."""
+    return _static_file("sw.js", "text/javascript")
 
 
 @app.get("/api/new-version", dependencies=[Depends(require_api_key)])

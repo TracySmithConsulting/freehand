@@ -40,6 +40,7 @@ complete setup and hosted-deployment notes.
 
 ```bash
 freehand start                    # Initialize, start, and open the local UI
+freehand start --host 0.0.0.0     # ... and let devices on your network reach it (docs/other-devices.md)
 freehand serve                    # Start the web server
 freehand init                     # Initialize database and vault
 freehand sweep                    # Process pending scribble entries
@@ -103,7 +104,9 @@ Run `freehand agents list` to detect, then `freehand agents import hermes --stat
   - `core/memory.py`: searching your notes;
   - `core/security.py`: the permission levels and approvals;
   - `core/gateway.py`: Telegram, Slack and WhatsApp;
-  - `core/scheduler.py`: scheduled jobs.
+  - `core/scheduler.py`: scheduled jobs;
+  - `core/other_devices.py`, `core/qr.py`: using FreeHand from a phone or
+    another device ([other-devices.md](other-devices.md)).
 - **Your data,** all in `vault/`:
   - `agent.db`: FreeHand's database (SQLite, with full-text search);
   - the encrypted connection keys;
@@ -126,3 +129,5 @@ apps' webhooks and the sign-in callback below, which each check something else.
 | `GET` | `/api/agents` | Detect installed agents |
 | `POST` | `/api/agents/import` | Import from agent |
 | `GET` | `/api/agents/imported` | Import history |
+| `GET` | `/api/other-devices` | The address other devices use, and devices signed in ([other-devices.md](other-devices.md)) |
+| `POST` | `/api/other-devices/link` | A one-time sign-in link for a phone or another device, with its QR code |

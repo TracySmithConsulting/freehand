@@ -2,8 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>FreeHand</title>
+  <!-- FreeHand as an app on a phone or computer (docs/other-devices.md) -->
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#FBF4E6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#221E1A" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="FreeHand">
   <style>
     *, *::before, *::after {
       box-sizing: border-box;
@@ -1088,6 +1096,40 @@
     }
     summary { min-height: 44px; padding: 0.55rem 0; cursor: pointer; }
     .approval-actions button { min-height: 44px; }
+
+    /* 8. Phones and other devices (docs/other-devices.md). */
+    /* The sign-in code: black on white whatever the theme, as readers need. */
+    .od-qr { width: 15rem; max-width: 100%; margin: 0.5rem 0 1rem; background: #fff; border-radius: 8px; overflow: hidden; }
+    .od-qr img { display: block; width: 100%; height: auto; }
+    #od-suggestions button { margin-bottom: 0.3rem; overflow-wrap: anywhere; text-align: left; }
+    #od-link-text, #people-link-text { font-size: 0.95rem; }
+    #od-link { margin-top: 1rem; }
+    /* Room for a phone's notch and rounded corners (viewport-fit=cover),
+       and for the bar at the bottom of an iPhone. */
+    header, nav[aria-label="Main navigation"], main, .site-footer {
+      padding-left: max(1rem, env(safe-area-inset-left));
+      padding-right: max(1rem, env(safe-area-inset-right));
+    }
+    header { padding-top: max(1.4rem, env(safe-area-inset-top)); }
+    main { padding-bottom: max(4rem, calc(2rem + env(safe-area-inset-bottom))); }
+    .status-region { bottom: max(1rem, env(safe-area-inset-bottom)); }
+    @media (max-width: 480px) { header { padding-top: max(1.1rem, env(safe-area-inset-top)); } }
+    @media (max-width: 600px) {
+      /* The open menu fits the screen that's really there: 100vh counts
+         the part hidden behind a phone browser's own bars. */
+      nav[aria-label="Main navigation"].open #nav-list { max-height: calc(100dvh - 5rem); }
+      /* One column that scrolls. It used to wrap into a second column on a
+         short screen, with the longer names cut off at the edge. */
+      nav[aria-label="Main navigation"].open #nav-list { flex-wrap: nowrap; }
+      /* Buttons that don't fit side by side go under each other, lined up
+         on the left, with a gap between the rows. */
+      main button + button { margin-left: 0; }
+      main button { margin-right: 0.5rem; margin-bottom: 0.5rem; }
+      main [class*="actions"] > button, main .task-item > button,
+      main .oc-service-list button, main .add-account-btn { margin-right: 0; margin-bottom: 0; }
+    }
+    /* Keyboard shortcuts mean nothing where there's only a touch screen. */
+    @media (hover: none) and (pointer: coarse) { .hotkey-hint { display: none; } }
   </style>
 </head>
 <body>
@@ -1115,6 +1157,12 @@
       rel="noopener">What's new in this version (opens in a new tab)</a></p>
     <button type="button" class="secondary" id="new-version-later">Not now</button>
   </div>
+  <!-- On a phone or tablet: keep FreeHand on the home screen (docs/other-devices.md) -->
+  <div id="install-notice" class="update-notice" hidden>
+    <p id="install-text" role="status"></p>
+    <button type="button" id="install-yes" hidden>Add FreeHand to the home screen</button>
+    <button type="button" class="secondary" id="install-later">Not now</button>
+  </div>
 
   <nav aria-label="Main navigation">
     <button type="button" id="nav-toggle" class="secondary" aria-expanded="false" aria-controls="nav-list">Menu</button>
@@ -1132,6 +1180,7 @@
         <li data-advanced data-owner-only><a href="#skills">Skills</a></li>
           <li data-advanced><a href="#connections">Connections</a></li>
           <li data-advanced data-owner-only><a href="#computer-help">Computer help</a></li>
+          <li data-advanced data-owner-only><a href="#other-devices">Phones and other devices</a></li>
           <li data-advanced data-owner-only><a href="#agents">Agents</a></li>
           <li data-advanced data-owner-only><a href="#settings">Settings</a></li>
           <li data-advanced data-owner-only><a href="#ai-model">AI model</a></li>
@@ -1872,6 +1921,9 @@
       <div id="people-link" class="stack-top" hidden>
         <h3 id="people-link-heading" tabindex="-1"></h3>
         <p>Send this link to them. It signs them in once, within a day, and then stops working.</p>
+        <p id="people-link-only-here" class="runner-alert" hidden>This link only opens on this computer. For a link
+          that works on their own phone or computer, first save FreeHand's address under
+          <a href="#other-devices">Phones and other devices</a>, then make the link again.</p>
         <input type="text" id="people-link-text" readonly aria-labelledby="people-link-heading">
         <button type="button" id="people-link-copy">Copy the link</button>
       </div>
@@ -2139,6 +2191,85 @@
       <p id="helper-code" aria-live="polite" class="stack-top"></p>
       <h3>Your computers</h3>
       <div id="helper-list" aria-live="polite"><p class="empty-state">Loading...</p></div>
+    </section>
+
+    <!-- Phones and other devices (core/other_devices.py, docs/other-devices.md) -->
+    <section id="other-devices" data-page data-advanced data-owner-only aria-labelledby="od-heading">
+      <h2 id="od-heading">Phones and other devices</h2>
+      <p class="hint">
+        Use FreeHand on your phone, your tablet or another computer. FreeHand stays on the computer it runs on,
+        which must be switched on. The other device opens FreeHand's page in its browser, and can keep it on
+        its home screen like an app.
+      </p>
+      <button type="button" class="secondary" id="od-install" hidden>Keep FreeHand as an app on this device</button>
+
+      <h3 class="stack-top">Step 1: the address other devices use</h3>
+      <p id="od-address-now" role="status"></p>
+      <div id="od-suggestions"></div>
+      <p id="od-tailscale" class="hint"></p>
+      <div class="form-group">
+        <label for="od-address">FreeHand's address for other devices</label>
+        <input type="url" id="od-address" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false"
+          placeholder="https://" aria-describedby="od-address-hint od-address-error">
+        <p class="hint" id="od-address-hint">For example https://my-computer.example.ts.net (through Tailscale),
+          or http://192.168.1.20:8000 (on the same Wi-Fi).</p>
+        <p class="error" id="od-address-error" role="alert"></p>
+      </div>
+      <button type="button" id="od-save">Save the address</button>
+      <button type="button" class="secondary" id="od-check">Check it answers</button>
+      <button type="button" class="secondary" id="od-refresh">Look again</button>
+      <p id="od-check-result" role="status"></p>
+      <details>
+        <summary>How do I get an address?</summary>
+        <p><strong>From anywhere, and private (best for phones): Tailscale.</strong> Tailscale is a free app that
+          joins your own devices into a private network that nobody else can reach.</p>
+        <ol>
+          <li>Install Tailscale on the computer FreeHand runs on, and on your phone, and sign in to both with
+            the same account.</li>
+          <li>On the computer FreeHand runs on, open a terminal and run this once:
+            <code>tailscale serve --bg <span id="od-port">8000</span></code></li>
+          <li>It shows an address that starts with https. Save that address above.</li>
+        </ol>
+        <p>With an https address, speaking to FreeHand and the camera work on the phone too.</p>
+        <p><strong>At home, on the same Wi-Fi.</strong> FreeHand only listens to its own computer until you
+          choose otherwise. To let devices on your network reach it, start it with
+          <code>freehand start --host 0.0.0.0</code>, or, when it was set up with the one-line install on Linux,
+          add the line <code>FREEHAND_LISTEN=0.0.0.0</code> to the file <code>.env</code> in FreeHand's folder
+          and start FreeHand again. The address is then http://, this computer's address on your network, and
+          :<span id="od-port-2">8000</span>. This way is for typing only: phones don't allow the microphone or
+          the camera on an address like this, and anyone on the same Wi-Fi can open FreeHand's sign-in page.
+          With the FreeHand app for Windows, use Tailscale instead: Windows keeps the app's FreeHand to this
+          computer.</p>
+        <p><a href="https://github.com/TracySmithConsulting/freehand/blob/main/docs/other-devices.md" target="_blank"
+          rel="noopener">The full guide (opens in a new tab)</a></p>
+      </details>
+
+      <div class="stack-top">
+        <h3>Step 2: add a device</h3>
+        <p class="hint">FreeHand makes a link that signs you in on the other device. It works once, within
+          <span id="od-minutes">15</span> minutes. Keep it to yourself: whoever opens it is signed in as you.</p>
+        <button type="button" id="od-add">Make a sign-in link</button>
+        <button type="button" class="secondary" id="od-send" hidden></button>
+        <p id="od-link-result" role="status"></p>
+        <div id="od-link" hidden>
+          <h4 id="od-link-heading" tabindex="-1">Your sign-in link</h4>
+          <p>On the other device, scan this code with the camera, or open the link below in its browser.</p>
+          <div id="od-qr" class="od-qr"></div>
+          <div class="form-group">
+            <label for="od-link-text">The link</label>
+            <input type="text" id="od-link-text" readonly>
+          </div>
+          <button type="button" id="od-link-copy">Copy the link</button>
+          <button type="button" class="secondary" id="od-link-hide">Hide the link</button>
+        </div>
+      </div>
+
+      <div class="stack-top">
+        <h3>Devices that are signed in</h3>
+        <p class="hint">The computer FreeHand runs on signs itself in, so it isn't listed. A device is signed
+          out by itself after 30 days without use.</p>
+        <div id="od-devices" aria-live="polite"><p class="empty-state">Loading...</p></div>
+      </div>
     </section>
 
     <!-- Agents Import Panel -->
@@ -2813,6 +2944,17 @@
           .catch(function() {});
       };
 
+      // Browsers only allow the microphone and the camera on a secure
+      // address: https, or this computer itself. On a phone that reaches
+      // FreeHand at a plain http address they're simply missing, and "try
+      // another browser" would send people the wrong way.
+      function notSecureHelp(what) {
+        if (window.isSecureContext !== false) return '';
+        return what + ' only works at a secure address, one that starts with https. This device reaches ' +
+          'FreeHand at an address that doesn\'t, so type instead. Whoever set up FreeHand can change that ' +
+          'under "Phones and other devices".';
+      }
+
       // ---- Status Region ----
       const statusRegion = document.getElementById('status-region');
       let statusTimeout = null;
@@ -3346,7 +3488,7 @@
 
         function start() {
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            tell('This browser can\'t use a camera. Try Chrome or Edge.');
+            tell(notSecureHelp('The camera') || 'This browser can\'t use a camera. Try Chrome or Edge.');
             return;
           }
           apiFetch('/api/camera/status').then(function(r) {
@@ -3410,7 +3552,7 @@
         function grabPicture() {
           if (coach.stream && video.videoWidth) return Promise.resolve(drawFrame(1280));
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            return Promise.reject(new Error('This browser can\'t use a camera. Try Chrome or Edge.'));
+            return Promise.reject(new Error(notSecureHelp('The camera') || 'This browser can\'t use a camera. Try Chrome or Edge.'));
           }
           var wanted = choice.value ? { deviceId: { exact: choice.value } } : {};
           wanted.width = { ideal: 1280 }; wanted.height = { ideal: 720 };
@@ -3902,7 +4044,7 @@
       function startRecording() {
         if (voice.recorder || voice.busy || voice.asking) return;
         if (!navigator.mediaDevices || !window.MediaRecorder) {
-          voiceStatus('This browser can\'t record sound. Try Chrome, Edge or Firefox.');
+          voiceStatus(notSecureHelp('Speaking') || 'This browser can\'t record sound. Try Chrome, Edge or Firefox.');
           return;
         }
         if (window.speechSynthesis) window.speechSynthesis.cancel();
@@ -7683,10 +7825,16 @@
           el('person-cancel').hidden = true;
           el('person-form-error').textContent = '';
         }
-        function showLink(name, link) {
+        function showLink(name, link, url) {
           el('people-link').hidden = false;
           el('people-link-heading').textContent = 'Sign-in link for ' + name;
-          el('people-link-text').value = location.origin + link;
+          // The address other devices use, when one is saved ("Phones and
+          // other devices"): this page's own address on this computer
+          // (localhost) would open nothing on their device.
+          el('people-link-text').value = url || location.origin + link;
+          var onlyHere = false;
+          try { onlyHere = !url && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname); } catch (e) {}
+          el('people-link-only-here').hidden = !onlyHere;
           el('people-link-heading').focus();
         }
         function renderNewcomers(list) {
@@ -7864,7 +8012,7 @@
               }],
              ['Make a sign-in link', 'Make a sign-in link for ' + p.name, 'secondary', function() {
                 send('POST', '/api/people/' + encodeURIComponent(p.id) + '/sign-in-link')
-                  .then(function(r) { showLink(p.name, r.link); })
+                  .then(function(r) { showLink(p.name, r.link, r.url); })
                   .catch(function(e) { showStatus(e.message, 'error'); });
               }],
              ['Sign out everywhere', 'Sign out everywhere: ' + p.name, 'secondary', function() {
@@ -7972,6 +8120,289 @@
           apiFetch('/api/people').then(function(r) { return r.ok ? r.json() : null; })
             .then(function(d) { if (d) render(d); }).catch(function() {});
         };
+      })();
+
+      // ---- Phones and other devices (core/other_devices.py) ----
+      // The owner saves the address other devices use, makes a one-time
+      // sign-in link (a QR code, text to copy, or a message to their own
+      // chat), and sees every device that's signed in.
+      var loadOtherDevices = (function() {
+        function el(id) { return document.getElementById(id) || {}; }
+        if (!document.getElementById('other-devices')) return function() {};
+        var linkTimer = null;
+        function say(id, text) { el(id).textContent = text; }
+        function send(method, url, body) {
+          return apiFetch(url, { method: method, headers: { 'Content-Type': 'application/json' },
+                                 body: body ? JSON.stringify(body) : undefined })
+            .then(function(r) { return r.json().then(function(d) { if (!r.ok) throw new Error(d.detail || 'That did not work.'); return d; }); });
+        }
+        function typedAddress() {
+          var address = String(el('od-address').value || '').trim().replace(/\/+$/, '');
+          if (address && !/^https?:\/\//i.test(address)) address = 'http://' + address;
+          return address;
+        }
+        function save(address) {
+          clearError('od-address-error');
+          return send('POST', '/api/other-devices/address', { address: address }).then(function(d) {
+            render(d);
+            showStatus(d.address ? 'Address saved.' : 'Address removed.', 'success');
+          }).catch(function(e) {
+            showError('od-address-error', e.message);
+            if (el('od-address').focus) el('od-address').focus();
+          });
+        }
+        function renderSuggestions(d) {
+          var box = el('od-suggestions');
+          box.textContent = '';
+          var list = (d.suggestions || []).slice();
+          // The address this page is open at, when that isn't this computer
+          // itself, is one that's known to work.
+          var here = '';
+          try { if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) here = location.origin; } catch (e) {}
+          var known = list.some(function(s) { return s.address === here; });
+          if (here && here !== d.address && !known) {
+            list.unshift({ address: here, about: 'The address this page is open at now.' });
+          }
+          list.forEach(function(s) {
+            var p = document.createElement('p');
+            var use = document.createElement('button');
+            use.type = 'button';
+            use.textContent = 'Use ' + s.address;
+            use.onclick = function() { save(s.address); };
+            var about = document.createElement('span');
+            about.className = 'hint';
+            about.textContent = ' ' + s.about;
+            p.appendChild(use);
+            p.appendChild(about);
+            box.appendChild(p);
+          });
+        }
+        function renderDevices(list) {
+          var box = el('od-devices');
+          box.textContent = '';
+          if (!list.length) {
+            var none = document.createElement('p');
+            none.className = 'empty-state';
+            none.textContent = 'No other devices are signed in.';
+            box.appendChild(none);
+            return;
+          }
+          list.forEach(function(dev) {
+            var row = document.createElement('div');
+            row.className = 'task-item';
+            var info = document.createElement('div');
+            info.className = 'task-info';
+            var title = document.createElement('div');
+            title.className = 'task-title';
+            title.textContent = dev.name + ': ' + dev.device + (dev.this_one ? ' (this device)' : '');
+            var meta = document.createElement('div');
+            meta.className = 'task-meta';
+            meta.textContent = 'Signed in ' + niceDate(dev.signed_in) + '. Last used ' + niceDate(dev.last_used) + '.';
+            info.appendChild(title);
+            info.appendChild(meta);
+            var out = document.createElement('button');
+            out.type = 'button';
+            out.className = 'secondary';
+            out.textContent = 'Sign out';
+            out.setAttribute('aria-label', 'Sign out ' + dev.name + ', ' + dev.device);
+            out.onclick = function() {
+              send('DELETE', '/api/other-devices/' + encodeURIComponent(dev.person) + '/' + encodeURIComponent(dev.id))
+                .then(function() { showStatus(dev.device + ' signed out.', 'success'); })
+                .catch(function(e) { showStatus(e.message, 'error'); })
+                .then(function() { load(); if (el('od-add').focus) el('od-add').focus(); });
+            };
+            row.appendChild(info);
+            row.appendChild(out);
+            box.appendChild(row);
+          });
+        }
+        function render(d) {
+          el('od-address').value = d.address || '';
+          say('od-port', d.port);
+          say('od-port-2', d.port);
+          say('od-minutes', d.link_minutes);
+          say('od-address-now', d.address
+            ? 'Other devices reach FreeHand at ' + d.address + '.' + (d.secure ? '' :
+              ' That address doesn\'t start with https, so typing works there, but phones won\'t allow speaking or the camera.')
+            : 'No address is saved yet, so FreeHand can only be used on this computer.');
+          renderSuggestions(d);
+          var ts = d.tailscale, tip = '';
+          if (ts && ts.running && !ts.serving && !(d.address && d.secure)) {
+            tip = 'Tailscale is on this computer' + (ts.name ? ' (' + ts.name + ')' : '') + '. To let your devices reach ' +
+              'FreeHand through it, run this once in a terminal on this computer: tailscale serve --bg ' + d.port +
+              '. Then press Look again.';
+          } else if (ts && !ts.running) {
+            tip = 'Tailscale is installed on this computer, but it isn\'t switched on or signed in.';
+          } else if (d.in_container && !d.address) {
+            tip = 'FreeHand runs in its own sealed box on this computer, so it can\'t see the computer\'s addresses ' +
+              'by itself. "How do I get an address?" below says where to find one.';
+          }
+          say('od-tailscale', tip);
+          var sendBtn = el('od-send');
+          sendBtn.hidden = !d.send_by;
+          sendBtn.textContent = d.send_by ? 'Send a link to my ' + d.send_by : '';
+          renderDevices(d.devices || []);
+        }
+        function hideLink() {
+          clearTimeout(linkTimer);
+          el('od-link').hidden = true;
+          el('od-qr').textContent = '';
+          el('od-link-text').value = '';
+        }
+        function makeLink(sendToo) {
+          hideLink();
+          say('od-link-result', 'Making a link...');
+          send('POST', '/api/other-devices/link', { send: !!sendToo }).then(function(d) {
+            if (sendToo && d.sent_to) {
+              say('od-link-result', 'Sent to your ' + d.sent_to + '. On the other device, open that message and ' +
+                'press the link, within ' + d.minutes + ' minutes.');
+              return;
+            }
+            say('od-link-result', sendToo ? 'FreeHand couldn\'t send it, so here is the link instead.' : '');
+            // The code as a picture, never as markup of its own.
+            var code = document.createElement('img');
+            code.alt = 'QR code of the sign-in link. Scan it with the other device\'s camera.';
+            code.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(d.qr);
+            el('od-qr').appendChild(code);
+            el('od-link-text').value = d.url;
+            el('od-link').hidden = false;
+            el('od-link-heading').focus();
+            linkTimer = setTimeout(function() {
+              hideLink();
+              say('od-link-result', 'That link has run out. Make a new one when you need it.');
+            }, d.minutes * 60000);
+          }).catch(function(e) {
+            say('od-link-result', e.message);
+            if (el('od-address').focus) el('od-address').focus();
+          });
+        }
+        function load() {
+          return apiFetch('/api/other-devices').then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(d) { if (d) render(d); }).catch(function() {});
+        }
+        el('od-save').onclick = function() { save(typedAddress()); };
+        el('od-refresh').onclick = function() {
+          say('od-check-result', 'Looking...');
+          load().then(function() { say('od-check-result', 'Looked again.'); });
+        };
+        el('od-check').onclick = function() {
+          var address = typedAddress();
+          if (!address) { say('od-check-result', 'Type or choose an address first.'); return; }
+          var page = '';
+          try { page = location.protocol; } catch (e) {}
+          if (page === 'https:' && /^http:/i.test(address)) {
+            say('od-check-result', 'This page is open at a secure (https) address, and browsers don\'t let it ' +
+              'check one that isn\'t. Try the address on the other device itself.');
+            return;
+          }
+          say('od-check-result', 'Checking...');
+          var timer = null;
+          var gaveUp = new Promise(function(yes, no) { timer = setTimeout(no, 8000); });
+          Promise.race([fetch(address + '/api/page-version', { mode: 'no-cors', cache: 'no-store' }), gaveUp]).then(function() {
+            clearTimeout(timer);
+            say('od-check-result', 'Something answers at ' + address + ' from this device. If another device still ' +
+              'can\'t open it, check that it\'s on the same network (or has Tailscale switched on), and that this ' +
+              'computer\'s firewall lets FreeHand through.');
+          }, function() {
+            clearTimeout(timer);
+            say('od-check-result', 'Nothing answers at ' + address + ' from this device. Check the address. If it\'s ' +
+              'this computer\'s address on your network, FreeHand may still be listening only to this computer: ' +
+              'see "How do I get an address?" below.');
+          });
+        };
+        el('od-add').onclick = function() { makeLink(false); };
+        el('od-send').onclick = function() { makeLink(true); };
+        el('od-link-hide').onclick = function() { hideLink(); if (el('od-add').focus) el('od-add').focus(); };
+        el('od-link-copy').onclick = function() {
+          var text = el('od-link-text').value;
+          (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+            .then(function() { showStatus('Link copied.', 'success'); })
+            .catch(function() { el('od-link-text').select(); showStatus('Press Control C to copy the link, which is selected.', 'success'); });
+        };
+        return load;
+      })();
+
+      // ---- Keeping FreeHand on the home screen (docs/other-devices.md) ----
+      // On a phone or tablet, offered once after signing in. Chrome, Edge
+      // and Samsung's browser ask through a button; an iPhone or iPad never
+      // asks, so the words say how. On a computer there's a button on the
+      // "Phones and other devices" page instead of a notice.
+      window.offerInstall = (function() {
+        var notice = document.getElementById('install-notice');
+        var yes = document.getElementById('install-yes');
+        var pageBtn = document.getElementById('od-install');
+        if (!notice || !yes || !window.addEventListener) return function() {};
+        var asked = null;   // the browser's own "install?" question, kept for the button
+        var signedIn = false;
+        function matches(query) { try { return !!(window.matchMedia && window.matchMedia(query).matches); } catch (e) { return false; } }
+        function alreadyAnApp() { return matches('(display-mode: standalone)') || navigator.standalone === true; }
+        function saidLater() { try { return localStorage.getItem('freehand_install_later') === '1'; } catch (e) { return false; } }
+        function apple() {
+          var ua = navigator.userAgent || '';
+          return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+        }
+        function offer() {
+          if (!signedIn || saidLater() || alreadyAnApp() || !matches('(pointer: coarse)')) return;
+          if (!asked && !apple()) return;
+          yes.hidden = !asked;
+          notice.hidden = false;
+          // Filled in after it's shown, so screen readers read it out.
+          setTimeout(function() {
+            document.getElementById('install-text').textContent = asked
+              ? 'You can keep FreeHand on this device\'s home screen, and open it like an app.'
+              : 'To keep FreeHand on your home screen: press the Share button, then "Add to Home Screen".';
+          }, 200);
+        }
+        function install() {
+          if (!asked) return;
+          var question = asked;
+          asked = null;
+          notice.hidden = true;
+          if (pageBtn) pageBtn.hidden = true;
+          question.prompt();
+          if (question.userChoice && question.userChoice.then) {
+            question.userChoice.then(function(choice) {
+              if (choice && choice.outcome === 'accepted') showStatus('FreeHand now has its own icon on this device.', 'success');
+            });
+          }
+        }
+        window.addEventListener('beforeinstallprompt', function(e) {
+          e.preventDefault();
+          asked = e;
+          if (pageBtn) pageBtn.hidden = false;
+          offer();
+        });
+        window.addEventListener('appinstalled', function() {
+          asked = null;
+          notice.hidden = true;
+          if (pageBtn) pageBtn.hidden = true;
+        });
+        yes.addEventListener('click', install);
+        if (pageBtn) pageBtn.addEventListener('click', install);
+        document.getElementById('install-later').addEventListener('click', function() {
+          try { localStorage.setItem('freehand_install_later', '1'); } catch (e) {}
+          notice.hidden = true;
+          var next = document.getElementById('command-input');
+          if (next) next.focus();
+        });
+        return function() { signedIn = true; offer(); };
+      })();
+
+      // ---- When FreeHand can't be reached (freehand/static/sw.js) ----
+      // A small worker shows FreeHand's own "can't be reached" page instead
+      // of the browser's error. Not where a password sits at the front door
+      // (a hosted FreeHand): the browser's password box can't be shown
+      // through a worker. /health answers anyone unless something is in front.
+      (function() {
+        try {
+          if (!navigator.serviceWorker || window.isSecureContext === false || !window.fetch) return;
+          fetch('/health', { credentials: 'omit', cache: 'no-store' }).then(function(r) {
+            if (r.ok) return navigator.serviceWorker.register('/sw.js');
+            return navigator.serviceWorker.getRegistrations().then(function(all) {
+              all.forEach(function(registration) { registration.unregister(); });
+            });
+          }).catch(function() {});
+        } catch (e) {}
       })();
 
       // ---- Signing in as a person ----
@@ -8095,6 +8526,7 @@
           return;
         }
         refreshKeyButtons();
+        if (window.offerInstall) window.offerInstall();
         if (me.owner && window.checkWelcome) window.checkWelcome();
         if (me.owner && window.checkNewVersion) window.checkNewVersion();
         loadTasks();
@@ -8110,6 +8542,7 @@
         loadBrushStrokes();
         if (me.owner) {
           loadPeople();
+          loadOtherDevices();
           loadGatewayStatus();
           loadAgents();
           loadSkills();

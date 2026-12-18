@@ -44,7 +44,19 @@ def test_freehand_gets_everything_it_needs():
 def test_only_this_computer_can_reach_it():
     for name, service in INSTALL["services"].items():
         for port in service.get("ports", []):
+            if name == "freehand":
+                continue  # the next test
             assert str(port).startswith("127.0.0.1:"), (name, port)
+
+
+def test_freehand_listens_to_this_computer_only_until_the_owner_chooses_otherwise():
+    """FREEHAND_LISTEN in .env is the owner's choice to use FreeHand from
+    other devices on their network (docs/other-devices.md). Without it,
+    only this computer, in both setups; and FreeHand is told which."""
+    for setup in (INSTALL, DEV):
+        freehand = setup["services"]["freehand"]
+        assert freehand["ports"] == ["${FREEHAND_LISTEN:-127.0.0.1}:8000:8000"]
+        assert "FREEHAND_LISTEN=${FREEHAND_LISTEN:-127.0.0.1}" in freehand["environment"]
 
 
 def test_the_published_images_leave_out_private_files():

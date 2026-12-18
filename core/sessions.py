@@ -16,7 +16,12 @@ on this FreeHand, so removing someone from settings signs them out.
 
 Codes and links are kept only as hashes too, and each works once. A code
 lasts 10 minutes and allows 5 tries; a new code can be asked for once a
-minute. A link lasts 24 hours.
+minute, and after 20 wrong codes in a day no more are sent to that person
+until tomorrow (a link still works). A link lasts 24 hours; one made to
+add a phone or another device (core/other_devices.py) lasts 15 minutes.
+
+Each session remembers what kind of device it's on ("iPhone, Safari"), so
+people can see where they're signed in and sign one device out.
 """
 from __future__ import annotations
 
@@ -34,12 +39,20 @@ SESSION_DAYS = 30
 CODE_MINUTES = 10
 CODE_TRIES = 5
 CODE_EVERY_SECONDS = 60
+# Wrong codes for one person in a day before no more codes are sent. Five
+# tries a code, a code a minute, would otherwise be thousands of guesses a
+# day for anyone who can reach the sign-in screen.
+WRONG_CODES_A_DAY = 20
 LINK_HOURS = 24
 
 _lock = threading.Lock()
 # Codes waiting to be typed in: person -> {"hash", "expires", "tries", "sent"}.
 # In memory on purpose: a restart just means asking for a new code.
 _codes: dict[str, dict] = {}
+# Wrong codes today: person -> (day, how many). In memory like the codes.
+_wrong: dict[str, tuple] = {}
+# Databases whose sessions table already has its newer columns.
+_checked_tables: set = set()
 
 
 def _hash(secret: str) -> str:
@@ -63,7 +76,8 @@ def _conn() -> sqlite3.Connection:
         " token_hash TEXT PRIMARY KEY,"
         " person TEXT NOT NULL,"
         " created_at TEXT NOT NULL,"
-        " expires_at TEXT NOT NULL)"
+        " expires_at TEXT NOT NULL,"
+        " device TEXT NOT NULL DEFAULT '')"
     )
     conn.execute(
         "CREATE TABLE IF NOT EXISTS sign_in_links ("
@@ -71,24 +85,110 @@ def _conn() -> sqlite3.Connection:
         " person TEXT NOT NULL,"
         " expires_at TEXT NOT NULL)"
     )
+    if str(database.DB_PATH) not in _checked_tables:
+        # A table from before sessions remembered their device.
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(person_sessions)")}
+        if "device" not in columns:
+            conn.execute("ALTER TABLE person_sessions ADD COLUMN device TEXT NOT NULL DEFAULT ''")
+            conn.commit()
+        _checked_tables.add(str(database.DB_PATH))
     return conn
 
 
 # ── Sessions ─────────────────────────────────────────────────────────
 
-def start(person_id: str) -> str:
-    """A new session for this person. Returns the token for the browser."""
+def device_name(user_agent: str) -> str:
+    """What kind of device a browser says it is, in plain words, for the
+    list of devices: "iPhone, Safari", "Android phone, Chrome". A guess
+    from what the browser sends, to tell devices apart, never to trust."""
+    ua = str(user_agent or "")
+    low = ua.lower()
+    if not low:
+        return ""
+    if "iphone" in low:
+        device = "iPhone"
+    elif "ipad" in low:
+        device = "iPad"
+    elif "android" in low:
+        device = "Android phone" if "mobile" in low else "Android tablet"
+    elif "cros" in low:
+        device = "Chromebook"
+    elif "windows" in low:
+        device = "Windows computer"
+    elif "macintosh" in low or "mac os" in low:
+        device = "Mac"
+    elif "linux" in low or "x11" in low:
+        device = "Linux computer"
+    else:
+        device = "Device"
+    if "edg" in low:
+        browser = "Edge"
+    elif "firefox" in low or "fxios" in low:
+        browser = "Firefox"
+    elif "samsungbrowser" in low:
+        browser = "Samsung Internet"
+    elif "opr/" in low or "opera" in low:
+        browser = "Opera"
+    elif "chrome" in low or "crios" in low:
+        browser = "Chrome"
+    elif "safari" in low:
+        browser = "Safari"
+    else:
+        browser = ""
+    return f"{device}, {browser}" if browser else device
+
+
+def start(person_id: str, device: str = "") -> str:
+    """A new session for this person. Returns the token for the browser.
+    `device` is the kind of device it's on (see device_name)."""
     token = secrets.token_urlsafe(32)
     conn = _conn()
     try:
         conn.execute(
-            "INSERT INTO person_sessions (token_hash, person, created_at, expires_at) VALUES (?, ?, ?, ?)",
-            (_hash(token), person_id, _iso(_now()), _iso(_now() + timedelta(days=SESSION_DAYS))),
+            "INSERT INTO person_sessions (token_hash, person, created_at, expires_at, device) VALUES (?, ?, ?, ?, ?)",
+            (_hash(token), person_id, _iso(_now()), _iso(_now() + timedelta(days=SESSION_DAYS)),
+             str(device or "")[:80]),
         )
         conn.commit()
     finally:
         conn.close()
     return token
+
+
+def devices(person_id: str, current_token: str = "") -> list[dict]:
+    """Where this person is signed in, newest first. `id` names a session
+    without being its key: the start of the key's hash."""
+    here = _hash(current_token) if current_token else ""
+    conn = _conn()
+    try:
+        rows = conn.execute(
+            "SELECT token_hash, created_at, expires_at, device FROM person_sessions "
+            "WHERE person = ? AND expires_at > ? ORDER BY created_at DESC",
+            (person_id, _iso(_now()))).fetchall()
+    finally:
+        conn.close()
+    out = []
+    for row in rows:
+        last_used = datetime.strptime(row["expires_at"], "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=SESSION_DAYS)
+        out.append({"id": row["token_hash"][:16], "device": row["device"] or "A device",
+                    "signed_in": row["created_at"], "last_used": _iso(last_used),
+                    "this_one": bool(here) and row["token_hash"] == here})
+    return out
+
+
+def end_device(person_id: str, device_id: str) -> bool:
+    """Sign this person out on one device, named as in devices()."""
+    device_id = str(device_id or "")
+    if len(device_id) != 16 or not all(ch in "0123456789abcdef" for ch in device_id):
+        return False
+    conn = _conn()
+    try:
+        cur = conn.execute("DELETE FROM person_sessions WHERE person = ? AND substr(token_hash, 1, 16) = ?",
+                           (person_id, device_id))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
 
 
 def person_for(token: str) -> Optional[str]:
@@ -182,12 +282,29 @@ def who_can_sign_in() -> list[dict]:
 
 # ── Codes ────────────────────────────────────────────────────────────
 
+def _wrong_key(person_id: str) -> str:
+    from core import database
+    return f"{database.DB_PATH}|{person_id}"  # this FreeHand's person
+
+
+def _wrong_today(person_id: str) -> int:
+    day, count = _wrong.get(_wrong_key(person_id), ("", 0))
+    return count if day == _now().strftime("%Y-%m-%d") else 0
+
+
+def _count_wrong(person_id: str) -> None:
+    _wrong[_wrong_key(person_id)] = (_now().strftime("%Y-%m-%d"), _wrong_today(person_id) + 1)
+
+
 async def send_code(person_id: str) -> dict:
     """Make a code and send it to the person's chat."""
     where = code_destination(person_id)
     if where is None:
         return {"error": "There's no Telegram or WhatsApp linked for you. Ask the owner for a sign-in link."}
     with _lock:
+        if _wrong_today(person_id) >= WRONG_CODES_A_DAY:
+            return {"error": "Too many wrong codes were typed for you today, so FreeHand has stopped sending "
+                             "codes until tomorrow. Ask the owner for a sign-in link instead."}
         waiting = _codes.get(person_id)
         if waiting and time.time() - waiting["sent"] < CODE_EVERY_SECONDS:
             return {"error": "A code was just sent. Wait a minute before asking for another."}
@@ -208,7 +325,7 @@ async def send_code(person_id: str) -> dict:
     return {"sent_to": CHANNEL_NAMES[where[0]]}
 
 
-def check_code(person_id: str, code: str) -> dict:
+def check_code(person_id: str, code: str, device: str = "") -> dict:
     """Swap a right code for a session. Each code works once."""
     code = "".join(ch for ch in str(code or "") if ch.isdigit())
     with _lock:
@@ -218,6 +335,7 @@ def check_code(person_id: str, code: str) -> dict:
             return {"error": "That code has run out. Ask for a new one."}
         waiting["tries"] += 1
         if not secrets.compare_digest(_hash(code), waiting["hash"]):
+            _count_wrong(person_id)
             if waiting["tries"] >= CODE_TRIES:
                 _codes.pop(person_id, None)
                 return {"error": "That's not the code, and that was the last try. Ask for a new one."}
@@ -225,17 +343,19 @@ def check_code(person_id: str, code: str) -> dict:
         _codes.pop(person_id, None)
     if people.get(person_id) is None:
         return {"error": "You're not on this FreeHand any more."}
-    return {"session": start(person_id), "person": person_id}
+    return {"session": start(person_id, device), "person": person_id}
 
 
 # ── One-time links the owner makes ───────────────────────────────────
 
-def make_link(person_id: str) -> dict:
-    """A one-time sign-in link for this person (the owner gives it to them)."""
+def make_link(person_id: str, minutes: Optional[int] = None) -> dict:
+    """A one-time sign-in link for this person (the owner gives it to them).
+    It lasts a day, or `minutes` when given (a link shown on a screen to
+    add a device is used straight away, so it's kept short)."""
     if people.get(person_id) is None:
         return {"error": "There's nobody with that id on this FreeHand."}
     token = secrets.token_urlsafe(32)
-    expires = _now() + timedelta(hours=LINK_HOURS)
+    expires = _now() + (timedelta(minutes=minutes) if minutes else timedelta(hours=LINK_HOURS))
     conn = _conn()
     try:
         conn.execute("INSERT INTO sign_in_links (token_hash, person, expires_at) VALUES (?, ?, ?)",
@@ -243,10 +363,11 @@ def make_link(person_id: str) -> dict:
         conn.commit()
     finally:
         conn.close()
-    return {"link": f"/#sign-in={token}", "expires": _iso(expires), "hours": LINK_HOURS}
+    return {"link": f"/#sign-in={token}", "expires": _iso(expires),
+            **({"minutes": minutes} if minutes else {"hours": LINK_HOURS})}
 
 
-def use_link(token: str) -> dict:
+def use_link(token: str, device: str = "") -> dict:
     """Swap a one-time link for a session. The link then stops working."""
     conn = _conn()
     try:
@@ -260,4 +381,4 @@ def use_link(token: str) -> dict:
         return {"error": "That sign-in link has been used or has run out. Ask the owner for a new one."}
     if people.get(row["person"]) is None:
         return {"error": "You're not on this FreeHand any more."}
-    return {"session": start(row["person"]), "person": row["person"]}
+    return {"session": start(row["person"], device), "person": row["person"]}

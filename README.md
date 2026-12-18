@@ -28,6 +28,8 @@ middle.
   and add from others.
 - **People:** your family or office can each have their own FreeHand
   space, with children's settings for parents.
+- **Your phone and other devices:** use FreeHand from a phone, a tablet
+  or another computer, and keep it on the home screen like an app (below).
 - **Your computer:** the FreeHand Helper for Windows (below).
 - **Any AI model:** a model service you choose, or a model on your own
   computer with Ollama.
@@ -106,6 +108,28 @@ cd freehand
 pip install -e ".[all]"
 freehand start
 ```
+
+## Phones and other devices
+
+FreeHand runs on one computer, and its page works in the browser of any
+phone, tablet or computer: iPhone, iPad, Android, Windows, Mac, Linux and
+Chromebooks. Nothing comes from an app store.
+
+1. **Give other devices an address.** The private way is
+   [Tailscale](https://tailscale.com): install it on both devices, then
+   run `tailscale serve --bg 8000` once on FreeHand's computer. Or use
+   your home Wi-Fi, for typing only.
+2. **Add the device.** In FreeHand, choose Show all settings and tools,
+   then Phones and other devices, and press Make a sign-in link. Scan the
+   QR code with the phone, or send the link to your own Telegram or
+   WhatsApp. It works once, within 15 minutes.
+3. **Keep it on the home screen.** On iPhone: Share, then Add to Home
+   Screen. On Android, FreeHand offers a button.
+
+The phone never holds FreeHand's key, and you can see every device that's
+signed in and sign one out. A Mac can use FreeHand this way today (the
+one-line install for Mac comes later). More in
+[FreeHand on your phone and other devices](docs/other-devices.md).
 
 ## Safety and privacy
 
