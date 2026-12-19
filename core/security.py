@@ -1,4 +1,5 @@
 import json
+import logging
 import sqlite3
 import threading
 from enum import Enum
@@ -14,6 +15,8 @@ except ImportError:
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from core import database
+
+log = logging.getLogger(__name__)
 
 
 class PermissionTier(Enum):
@@ -172,6 +175,8 @@ def intercept_action(
             action_type, description, approval_id, source,
             caller_id=caller_id, payload=payload,
         )
+    else:
+        _notify_devices()
 
     return {
         "allowed": False,
@@ -179,6 +184,23 @@ def intercept_action(
         "tier": tier.value,
         "status": "pending",
     }
+
+
+def _notify_devices() -> None:
+    """Tell the person's phone (or any device they switched notifications
+    on for) that something is waiting for their yes. Not what: it shows on
+    a locked screen. Not a child: their parents are the ones who say yes.
+    Never in the way of the approval itself."""
+    try:
+        from core import children, people, web_push
+        person = people.current()
+        if children.is_child(person):
+            return
+        # One tag for them all: three things waiting is one notification, not three alike.
+        web_push.send_soon(person, "FreeHand needs your yes", "Open FreeHand to see what it's asking.",
+                           url="/#command", tag="approval", urgent=True)
+    except Exception:
+        log.exception("Could not notify a device about an approval")
 
 
 def _notify_subscribers(event_data: dict) -> None:

@@ -308,6 +308,9 @@ MEMBER_ROUTES = frozenset({
     # A parent's own children: what they chose to see (core/children.py).
     ("GET", "/api/children"),
     ("POST", "/api/timezone"),  # kept as theirs (see set_timezone)
+    # Notifications on the device they're using (core/web_push.py).
+    ("GET", "/api/push/key"), ("POST", "/api/push/subscribe"),
+    ("POST", "/api/push/unsubscribe"), ("POST", "/api/push/test"),
 })
 
 SESSION_HEADER = "X-FreeHand-Session"
@@ -784,6 +787,58 @@ async def other_devices_sign_out(person_id: str, device_id: str):
     if not sessions.end_device(person_id, device_id):
         raise HTTPException(status_code=404, detail="That device is already signed out.")
     return {"signed_out": True}
+
+
+# ── Notifications on this device (core/web_push.py) ──────────────────
+# Anyone signed in may switch them on for the device they're using. They're
+# that person's, tied to that sign-in, and say nothing private.
+
+def _push_session(request: Request) -> str:
+    from core import sessions
+    token = request.headers.get(SESSION_HEADER, "")
+    return sessions.name_of(token) if token else ""
+
+
+@app.get("/api/push/key", dependencies=[Depends(require_api_key)])
+async def push_key():
+    """What a browser needs to switch notifications on for this FreeHand."""
+    from core import web_push
+    return {"key": web_push.public_key()}
+
+
+@app.post("/api/push/subscribe", dependencies=[Depends(require_api_key)])
+async def push_subscribe(body: dict, request: Request):
+    """Switch notifications on for this device, or say it's still on (the
+    page does that each time it opens, so they carry on after signing in again)."""
+    from core import children, sessions, web_push
+    if children.is_child(_request_person(request)):
+        # Their parents haven't been asked about this yet (it tells Google
+        # or Apple that this device uses FreeHand), so not for now.
+        raise HTTPException(status_code=400, detail="Notifications aren't available on a child's sign-in yet.")
+    try:
+        web_push.subscribe(_request_person(request), (body or {}).get("subscription"),
+                           session=_push_session(request),
+                           device=sessions.device_name(request.headers.get("user-agent", "")))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"on": True}
+
+
+@app.post("/api/push/unsubscribe", dependencies=[Depends(require_api_key)])
+async def push_unsubscribe(body: dict, request: Request):
+    from core import web_push
+    web_push.unsubscribe(_request_person(request), str((body or {}).get("endpoint") or ""))
+    return {"on": False}
+
+
+@app.post("/api/push/test", dependencies=[Depends(require_api_key)])
+async def push_test(request: Request):
+    """Send this person a notification now, so they can see (or hear) that it works."""
+    from core import web_push
+    result = await asyncio.to_thread(
+        web_push.send, _request_person(request), "FreeHand can notify this device",
+        "This is what it looks like when FreeHand needs you.", "/", "freehand-test")
+    return result
 
 # ── The memory service's AI model, through FreeHand ───────────────────
 # Hindsight needs an AI model to pick facts out of conversations. Rather

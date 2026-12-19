@@ -1,6 +1,6 @@
 # FreeHand privacy policy
 
-Last updated: 10 December 2026
+Last updated: 19 December 2026
 
 FreeHand is made by Tracy Smith Consulting. This policy covers FreeHand
 itself and the FreeHand app for Windows, including the copy in the
@@ -42,6 +42,14 @@ whether to keep a copy in your Documents folder first.
   wait for your yes. Those services' own privacy policies apply.
 - **Websites.** When you ask FreeHand to look something up or use a
   website, it visits that website, as your own browser would.
+- **Notifications, if you switch them on.** FreeHand can notify a phone or
+  another device when it needs you. A device can only be woken through its
+  own maker's notification service (Google's, Apple's, Mozilla's or
+  Microsoft's), so FreeHand hands each notification to that service. It's
+  locked so that only your device can open it: the service can see that
+  your FreeHand sent your device something, and when, but can't read it.
+  Notifications are off until you switch them on for a device, and you can
+  switch them off again there. That service's own privacy policy applies.
 - **Checking for updates.** Once a day FreeHand asks GitHub which version
   is the newest, so it can tell you about an update. That sends nothing
   about you. You can switch it off by adding `FREEHAND_UPDATE_CHECK=off`

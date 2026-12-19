@@ -125,6 +125,54 @@ page: when the device can't get through to FreeHand's computer, a page
 says so in plain words, keeps trying, and opens FreeHand as soon as it
 answers.
 
+## Notifications: FreeHand tells the device when it needs you
+
+A device can be notified, even with FreeHand closed, when:
+
+- **FreeHand needs your yes** before it does something.
+- **A reminder is due, or a scheduled job has its result.**
+
+**To switch it on:** on that device, go to the bottom of FreeHand's page and
+press **Notify me on this device**. The device asks whether to allow
+notifications from FreeHand; say yes. **Send a test notification** then
+shows you what one looks and sounds like. **Stop notifying this device**
+switches it off again. Opened from its home-screen icon, FreeHand offers
+this once by itself.
+
+Each person switches on their own devices, and is told only about their
+own things. A child's sign-in can't have notifications yet.
+
+**A notification is brief on purpose**, because it shows on a locked
+screen. It says "FreeHand needs your yes", never what for. For a reminder
+or a job it shows the name you gave it and nothing else. Press it to open
+FreeHand and see the rest.
+
+What it needs:
+
+- **An https address** (Tailscale, as in step 1). Not the same-Wi-Fi
+  address.
+- **On an iPhone or iPad: the home-screen icon.** Apple only allows
+  notifications for a page kept on the home screen. Add it as above, open
+  FreeHand from the icon, and switch notifications on there.
+- **FreeHand's computer must be on.** It's the one that sends them. The
+  phone needn't have Tailscale switched on to *get* a notification, only to
+  open FreeHand afterwards.
+- **Not on a hosted FreeHand yet.** That comes with a later change to how a
+  hosted FreeHand is signed in to.
+
+If you're asked for a yes in Telegram, Slack or WhatsApp, or a job's result
+is sent there, the device isn't notified as well: you've been told once.
+
+Signing a device out ends its notifications. Signing in again on the same
+device carries on where it left off.
+
+**How it gets there.** A phone can only be woken by its own maker's
+notification service: Google's for Chrome on Android, Apple's for an iPhone
+or iPad, Mozilla's for Firefox, Microsoft's for Edge on Windows. FreeHand
+locks each notification so that only your device can open it, then hands it
+to that service. The service can see that FreeHand sent your device
+something, and when. It can't read it.
+
 ## What works where
 
 | | An https address (Tailscale, hosted) | An http address (same Wi-Fi) |
@@ -135,6 +183,7 @@ answers.
 | The camera | Yes | No |
 | Keeping it as an app | Yes | A plain shortcut only |
 | The "can't be reached" page | Yes | No, the browser's own error |
+| Notifications | Yes with Tailscale; not hosted yet | No |
 
 ## See where you're signed in, and sign a device out
 
@@ -166,6 +215,14 @@ key, only its own sign-in, which stops working at once.
   Services (set it to Automatic and start it), then run the installer
   again.
 - **"That sign-in link has been used or has run out":** make another.
+- **No notifications arrive:** press **Send a test notification** at the
+  bottom of FreeHand's page on that device. If nothing comes, check that
+  the device's own settings allow notifications for FreeHand (or for the
+  browser), and that Do Not Disturb or a battery saver isn't holding them
+  back. Then press **Stop notifying this device** and switch it on again.
+- **"Notifications from FreeHand are blocked in this browser's settings":**
+  the device was once told not to allow them. Allow them in the browser's
+  or the phone's settings for FreeHand, then open FreeHand again.
 - **Speak says the address isn't https:** see the table above.
 
 ## Staying safe
@@ -190,10 +247,20 @@ key, only its own sign-in, which stops working at once.
   15), with no extra library.
 - `freehand/static/manifest.webmanifest`, `sw.js`, `offline.html` and
   `icons/` (made by `scripts/make_app_icons.py`): what makes the page
-  installable. The service worker keeps only the "can't be reached" page
-  and never touches `/api/`. It isn't switched on where a password sits in
+  installable. The service worker keeps only the "can't be reached" page,
+  never touches `/api/`, and shows notifications. It isn't switched on where a password sits in
   front of FreeHand (hosted tenants), because a browser can't show its
   password box through a worker.
+- `core/web_push.py`: notifications, by the web's own standard (Web Push),
+  with no extra library. Each message is encrypted for one device
+  (RFC 8291, checked against the standard's worked example in
+  `tests/test_web_push.py`) and signed with FreeHand's own key (RFC 8292,
+  "VAPID"; made once, kept in the vault as `web_push_key.json`). A device's
+  address is only accepted over https at one of four known notification
+  services, so it can't be used to reach other computers. Devices are kept
+  in the `push_devices` table, tied to the sign-in they were switched on
+  with. `core/security.py` (a yes is needed) and `core/notices.py`
+  (`deliver`) are where notifications are asked for. `sw.js` shows them.
 - `FREEHAND_LISTEN`: the address FreeHand's port is published on in
   `compose.yml` and `install/compose.yml` (default `127.0.0.1`), also set
   by `freehand start --host`. FreeHand reads it to know whether devices on
@@ -213,3 +280,7 @@ key, only its own sign-in, which stops working at once.
 | `POST` | `/api/other-devices/link` | A 15-minute, one-time sign-in link with its QR code; `{"send": true}` also sends it to the owner's own chat (owner) |
 | `DELETE` | `/api/other-devices/{person}/{device}` | Sign one device out (owner) |
 | `GET` | `/manifest.webmanifest`, `/sw.js` | For installing as an app (no key: nothing private) |
+| `GET` | `/api/push/key` | FreeHand's public key, which a browser needs to switch notifications on (anyone signed in) |
+| `POST` | `/api/push/subscribe` | Switch notifications on for this device, or say they're still on: `{"subscription": ...}` as the browser gives it |
+| `POST` | `/api/push/unsubscribe` | Switch them off for this device: `{"endpoint": ...}` |
+| `POST` | `/api/push/test` | Send yourself a test notification |
