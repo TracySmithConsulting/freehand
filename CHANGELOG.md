@@ -291,6 +291,13 @@ whose release also carries FreeHand.msix for the Store.
   devices reach FreeHand at, once one is saved. It used to start with
   localhost, which opens nothing on their own device; the page now says so
   when no address is saved.
+- **Linking WhatsApp says plainly that it isn't an official connection.**
+  FreeHand joins WhatsApp as a linked device, which WhatsApp doesn't
+  support for programs like FreeHand, so WhatsApp could disconnect it or
+  block the number. The WhatsApp settings now say so, and a linking code
+  is only given after ticking "I understand, and I want to link WhatsApp
+  anyway" (`freehand gateway pair` asks the same). FreeHand keeps who
+  ticked it and when. A number that's already linked carries on as before.
 
 ## [0.1.44] — 2026-12-07
 

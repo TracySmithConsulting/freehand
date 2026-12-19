@@ -8,11 +8,26 @@ come back the same way.
 Only one-to-one chats are handled. Group chats, broadcast lists, status
 updates and channels are ignored.
 
+## This isn't an official WhatsApp connection
+
+The bridge joins WhatsApp as a linked device, the way WhatsApp Web does.
+WhatsApp doesn't support that for programs like FreeHand, and it may be
+against WhatsApp's terms. WhatsApp could disconnect FreeHand or block the
+number at any time, and FreeHand can't undo that. Linking is your own
+choice, at your own risk.
+
+FreeHand says this before it gives a linking code, and only gives one
+after you tick "I understand, and I want to link WhatsApp anyway" (or
+answer yes to `freehand gateway pair`). It keeps who said so and when, in
+its settings (`whatsapp_risk_accepted`). A number that was linked before
+this was added carries on as before.
+
 ## Which number to use
 
 We recommend a separate WhatsApp number for FreeHand, such as a spare SIM
 or a WhatsApp Business number. It keeps FreeHand's chats apart from your
-own, so it's cleaner.
+own, so it's cleaner. And if WhatsApp ever blocks the linked number, it
+isn't your own WhatsApp that's lost.
 
 No second number? That's fine. Link your own number, and talk to FreeHand
 in your "Message yourself" chat. To find that chat, start a new chat in
@@ -21,7 +36,7 @@ chats are never sent to FreeHand.
 
 ## Set up
 
-The web console walks you through steps 3 and 5, under Remote Gateways,
+The web console walks you through steps 3 and 5, under Chat apps,
 WhatsApp.
 
 1. The bridge runs in Docker with FreeHand (the `whatsapp-bridge` service
@@ -42,8 +57,8 @@ WhatsApp.
    docker compose up -d whatsapp-bridge
    ```
 
-3. Say who may talk to FreeHand. In the web console, under Remote
-   Gateways, WhatsApp, step 3, list the phone numbers, one per line, with
+3. Say who may talk to FreeHand. In the web console, under Chat apps,
+   WhatsApp, step 3, list the phone numbers, one per line, with
    country code. Spaces and the plus sign don't matter. (This is the
    `whatsapp_allow_from` setting.)
 
@@ -52,7 +67,7 @@ WhatsApp.
      the linked number talk to FreeHand" switched on, and use your
      "Message yourself" chat.
 
-4. Check the bridge is running: in the web console, Remote Gateways,
+4. Check the bridge is running: in the web console, Chat apps,
    WhatsApp should say the bridge is running. The **WhatsApp on** switch
    there turns WhatsApp off and on. Off keeps your number linked, so
    switching back on needs no new code.
@@ -63,7 +78,8 @@ WhatsApp.
    freehand gateway pair 27821234567
    ```
 
-   On your phone, open WhatsApp, then go to Settings, Linked devices, Link a
+   The first time, it asks whether you understand that this isn't an
+   official WhatsApp connection (see above). On your phone, open WhatsApp, then go to Settings, Linked devices, Link a
    device, and choose to link with a phone number instead. Enter the code.
 
 Check the result with `freehand gateway status`.

@@ -2555,7 +2555,7 @@
           deletes or can't be undone is approved here, on FreeHand's page.
         </p>
         <div id="gateway-status" aria-live="polite">
-          <p class="empty-state">Loading gateway status...</p>
+          <p class="empty-state">Loading your chat apps...</p>
         </div>
 
         <fieldset>
@@ -2616,6 +2616,22 @@
           </p>
 
           <h3 class="wa-step">Step 2: Link that number</h3>
+          <div class="form-group">
+            <p class="hint" id="wa-risk">
+              <strong>Before you link: this isn't an official WhatsApp connection.</strong>
+              FreeHand joins WhatsApp as a linked device, the way WhatsApp Web does.
+              WhatsApp doesn't support that for programs like FreeHand, and it may be
+              against WhatsApp's terms. WhatsApp could disconnect FreeHand or block the
+              number at any time, and FreeHand can't undo that. If you link your own
+              number and it's blocked, you lose your own WhatsApp: one more reason to
+              use a separate number.
+            </p>
+            <label>
+              <input type="checkbox" id="wa-understood" aria-describedby="wa-risk wa-understood-when">
+              I understand, and I want to link WhatsApp anyway
+            </label>
+            <p class="hint" id="wa-understood-when"></p>
+          </div>
           <div class="form-group">
             <label for="wa-phone">The number FreeHand will use, with country code</label>
             <input type="tel" id="wa-phone" placeholder="+27 82 123 4567" autocomplete="tel" aria-describedby="wa-phone-hint">
@@ -6258,6 +6274,13 @@
             }
             document.getElementById('wa-allow').value = (wa.allow_from || []).join('\n');
             document.getElementById('wa-allow-self').checked = wa.allow_self !== false;
+            // Ticked once, it stays ticked. Never unticked from here: the
+            // person may have just ticked it and not asked for a code yet.
+            var understood = document.getElementById('wa-understood');
+            if (understood && wa.risk_accepted) {
+              understood.checked = true;
+              document.getElementById('wa-understood-when').textContent = 'You ticked this on ' + niceDate(wa.risk_accepted_at) + '.';
+            }
 
             // Populate form fields
             apiFetch('/api/settings')
@@ -6271,7 +6294,7 @@
               .catch(function() {});
           })
           .catch(function() {
-            document.getElementById('gateway-status').innerHTML = '<p class="empty-state">Failed to load gateway status</p>';
+            document.getElementById('gateway-status').innerHTML = '<p class="empty-state">Couldn\'t load your chat apps.</p>';
           });
       }
 
@@ -6294,11 +6317,11 @@
           return res.json();
         })
         .then(function() {
-          showStatus('Gateway settings saved.', 'success');
+          showStatus('Chat app settings saved.', 'success');
           loadGatewayStatus();
         })
         .catch(function() {
-          showStatus('Failed to save gateway settings.', 'error');
+          showStatus('Chat app settings were not saved.', 'error');
         });
       });
 
@@ -6309,17 +6332,29 @@
           return;
         }
         var hint = document.getElementById('wa-code-hint');
+        // Not an official WhatsApp connection: no code until they've said
+        // they understand. FreeHand checks this too.
+        var understood = document.getElementById('wa-understood');
+        if (understood && !understood.checked) {
+          hint.textContent = 'Tick "I understand, and I want to link WhatsApp anyway" first. No code was asked for.';
+          hint.style.color = 'var(--red-text)';
+          understood.focus();
+          return;
+        }
         hint.textContent = 'Generating pairing code...';
         apiFetch('/api/gateway/whatsapp/pair', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phone: phone })
+          body: JSON.stringify({ phone: phone, understood: true })
         })
         .then(function(res) { return res.json(); })
         .then(function(data) {
           if (data.code) {
             hint.textContent = 'Your linking code is ' + data.code + '. Type it into WhatsApp on that phone, as described below. It works for a few minutes.';
             hint.style.color = 'var(--teal)';
+          } else if (data.detail) {
+            hint.textContent = data.detail;
+            hint.style.color = 'var(--red-text)';
           } else {
             hint.textContent = (data.error === 'Bridge unavailable')
               ? 'The WhatsApp bridge is not running. It starts with FreeHand in Docker: check that Docker Desktop is running, then try again.'
