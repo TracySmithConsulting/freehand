@@ -128,4 +128,20 @@ async def deliver(text: str, title: str = "", target=None, person: Optional[str]
         except Exception:
             log.exception("Could not send a notice to %s", channel)
             result["sent"] = False
+    if not result["sent"]:
+        _notify_devices(title, person, result["web"])
     return result
+
+
+def _notify_devices(title: str, person: Optional[str], notice_id: Optional[int] = None) -> None:
+    """Tell the person's phone (or any device they switched notifications
+    on for) that FreeHand has something for them, when it didn't reach
+    their chat app. The title only (what they called the job or reminder):
+    it shows on a locked screen. The rest is in FreeHand."""
+    try:
+        from core import web_push
+        web_push.send_soon(_person(person), title or "FreeHand has something for you",
+                           "Open FreeHand to read it.", url="/#command",
+                           tag=f"notice-{notice_id}" if notice_id else "")
+    except Exception:
+        log.exception("Could not notify a device about a notice")

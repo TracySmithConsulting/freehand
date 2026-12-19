@@ -1165,6 +1165,12 @@
     <button type="button" id="install-yes" hidden>Add FreeHand to the home screen</button>
     <button type="button" class="secondary" id="install-later">Not now</button>
   </div>
+  <!-- Opened from the home screen: offer notifications once (core/web_push.py) -->
+  <div id="notify-notice" class="update-notice" hidden>
+    <p id="notify-notice-text" role="status"></p>
+    <button type="button" id="notify-yes">Yes, notify me on this device</button>
+    <button type="button" class="secondary" id="notify-later">Not now</button>
+  </div>
   <!-- Signed in, but FreeHand isn't answering: said here, not with the sign-in screen -->
   <div id="cant-reach" class="update-notice" hidden>
     <p id="cant-reach-text" role="status"></p>
@@ -2221,6 +2227,11 @@
         its home screen like an app.
       </p>
       <button type="button" class="secondary" id="od-install" hidden>Keep FreeHand as an app on this device</button>
+      <p class="hint">
+        A device can also be told when FreeHand needs your yes, or has a reminder or a job's result for you.
+        Each device switches that on for itself: at the bottom of FreeHand's page on that device, press
+        "Notify me on this device".
+      </p>
 
       <h3 class="stack-top">Step 1: the address other devices use</h3>
       <p id="od-address-now" role="status"></p>
@@ -2673,6 +2684,13 @@
        network to offer them the changed code. If you run a changed version,
        point this link at your code. See docs/LICENSING.md. -->
   <footer class="site-footer">
+    <!-- Notifications on this device (core/web_push.py): each person switches
+         their own on, on the device they're using. -->
+    <p id="notify-here" hidden>
+      <span id="notify-state" tabindex="-1"></span>
+      <button type="button" class="secondary" id="notify-toggle" hidden></button>
+      <button type="button" class="secondary" id="notify-test" hidden>Send a test notification</button>
+    </p>
     <p>FreeHand is free and open source, under the GNU AGPL.
       <a href="https://github.com/TracySmithConsulting/freehand">FreeHand's code</a></p>
   </footer>
@@ -8408,6 +8426,12 @@
       // and Samsung's browser ask through a button; an iPhone or iPad never
       // asks, so the words say how. On a computer there's a button on the
       // "Phones and other devices" page instead of a notice.
+      function matches(query) { try { return !!(window.matchMedia && window.matchMedia(query).matches); } catch (e) { return false; } }
+      function alreadyAnApp() { return matches('(display-mode: standalone)') || navigator.standalone === true; }
+      function apple() {
+        var ua = navigator.userAgent || '';
+        return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+      }
       window.offerInstall = (function() {
         var notice = document.getElementById('install-notice');
         var yes = document.getElementById('install-yes');
@@ -8415,13 +8439,7 @@
         if (!notice || !yes || !window.addEventListener) return function() {};
         var asked = null;   // the browser's own "install?" question, kept for the button
         var signedIn = false;
-        function matches(query) { try { return !!(window.matchMedia && window.matchMedia(query).matches); } catch (e) { return false; } }
-        function alreadyAnApp() { return matches('(display-mode: standalone)') || navigator.standalone === true; }
         function saidLater() { try { return localStorage.getItem('freehand_install_later') === '1'; } catch (e) { return false; } }
-        function apple() {
-          var ua = navigator.userAgent || '';
-          return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-        }
         function offer() {
           if (!signedIn || saidLater() || alreadyAnApp() || !matches('(pointer: coarse)')) return;
           if (!asked && !apple()) return;
@@ -8475,16 +8493,209 @@
       // of the browser's error. Not where a password sits at the front door
       // (a hosted FreeHand): the browser's password box can't be shown
       // through a worker. /health answers anyone unless something is in front.
-      (function() {
+      // Ends as the worker once it's ready, or as nothing where there's none
+      // (notifications, below, need it).
+      var freehandWorker = (function() {
+        var none = Promise.resolve(null);
         try {
-          if (!navigator.serviceWorker || window.isSecureContext === false || !window.fetch) return;
-          fetch('/health', { credentials: 'omit', cache: 'no-store' }).then(function(r) {
+          if (!navigator.serviceWorker || window.isSecureContext === false || !window.fetch) return none;
+          return fetch('/health', { credentials: 'omit', cache: 'no-store' }).then(function(r) {
             if (r.ok) return navigator.serviceWorker.register('/sw.js');
             return navigator.serviceWorker.getRegistrations().then(function(all) {
               all.forEach(function(registration) { registration.unregister(); });
+              return null;
+            });
+          }).then(function(registration) {
+            if (!registration) return null;
+            // Ready, or given up on after 15 seconds.
+            return Promise.race([navigator.serviceWorker.ready,
+                                 new Promise(function(done) { setTimeout(function() { done(null); }, 15000); })]);
+          }).catch(function() { return null; });
+        } catch (e) { return none; }
+      })();
+
+      // ---- Notifications on this device (core/web_push.py) ----
+      // FreeHand can tell this device when it needs a yes, or has a reminder
+      // or a job's result, even with FreeHand closed. Each person switches it
+      // on for the device they're using, at the bottom of the page. Opened
+      // from the home screen, FreeHand offers it once. Where it can't work,
+      // the page says why instead of showing a button that does nothing.
+      window.setUpNotifications = (function() {
+        var here = document.getElementById('notify-here');
+        var state = document.getElementById('notify-state');
+        var toggle = document.getElementById('notify-toggle');
+        var test = document.getElementById('notify-test');
+        var notice = document.getElementById('notify-notice');
+        if (!here || !state || !toggle || !test || !notice) return function() {};
+        var BLOCKED = 'Notifications from FreeHand are blocked in this browser\'s settings. Allow them there, then open FreeHand again.';
+        var me = null, worker = null, on = false;
+
+        function who() { return (me && me.id) || 'owner'; }
+        // Whoever switched it on. Someone else signing in on a shared tablet isn't notified until they ask.
+        function mine() { try { return localStorage.getItem('freehand_notify_person') === who(); } catch (e) { return false; } }
+        function remember(yes) {
+          try {
+            if (yes) localStorage.setItem('freehand_notify_person', who());
+            else localStorage.removeItem('freehand_notify_person');
+          } catch (e) {}
+        }
+        function saidLater() { try { return localStorage.getItem('freehand_notify_later') === '1'; } catch (e) { return false; } }
+        function bytes(text) {
+          var raw = atob(String(text).replace(/-/g, '+').replace(/_/g, '/'));
+          var out = new Uint8Array(raw.length);
+          for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+          return out;
+        }
+        // Was this device's subscription made for this FreeHand's key? Not after its vault was started afresh.
+        function madeFor(sub, key) {
+          var theirs = sub.options && sub.options.applicationServerKey;
+          if (!theirs) return true;  // the browser doesn't say: assume so
+          var a = new Uint8Array(theirs), b = bytes(key);
+          if (a.length !== b.length) return false;
+          for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+          return true;
+        }
+
+        function show(text, button) {
+          var hadFocus = document.activeElement === toggle || document.activeElement === test;
+          state.textContent = text;
+          toggle.textContent = button || '';
+          toggle.hidden = !button;
+          test.hidden = !on;
+          here.hidden = false;
+          // A button that was just pressed and is now gone: keep the place.
+          if (hadFocus && document.activeElement !== toggle && document.activeElement !== test) {
+            (button ? toggle : state).focus();
+          }
+        }
+        function showState() {
+          if (on) show('FreeHand notifies this device when it needs you.', 'Stop notifying this device');
+          else show('FreeHand can notify this device when it needs your yes, or has a reminder or a job\'s result for you.',
+                    'Notify me on this device');
+        }
+        function whyNot() {
+          if (window.isSecureContext === false) {
+            return 'FreeHand can\'t notify this device at this address. It needs an address that starts with https.';
+          }
+          if (apple() && !alreadyAnApp()) {
+            return 'To be notified on this iPhone or iPad, first add FreeHand to the home screen (press the Share ' +
+              'button, then "Add to Home Screen") and open it from there.';
+          }
+          if (!navigator.serviceWorker || !window.PushManager || !window.Notification) {
+            return 'This browser can\'t show FreeHand\'s notifications.';
+          }
+          return '';
+        }
+
+        function answer(r) {
+          return r.json().catch(function() { return {}; }).then(function(d) {
+            if (!r.ok) throw new Error(d.detail || '');
+            return d;
+          });
+        }
+        function post(url, body) {
+          return apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                 body: JSON.stringify(body || {}) }).then(answer);
+        }
+        // This device's subscription, made anew if it was for another key, then told to FreeHand.
+        function keepOn() {
+          return apiFetch('/api/push/key').then(answer).then(function(d) {
+            return worker.pushManager.getSubscription().then(function(sub) {
+              if (sub && madeFor(sub, d.key)) return sub;
+              return (sub ? sub.unsubscribe() : Promise.resolve()).then(function() {
+                return worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(d.key) });
+              });
+            });
+          }).then(function(sub) { return post('/api/push/subscribe', { subscription: sub.toJSON() }); });
+        }
+        function switchOn() {
+          // Asked for straight from the press: an iPhone only lets a press ask.
+          return Promise.resolve(Notification.requestPermission()).then(function(allowed) {
+            if (allowed !== 'granted') { var e = new Error(''); e.notAllowed = true; throw e; }
+            return keepOn();
+          }).then(function() {
+            on = true;
+            remember(true);
+            showState();
+            showStatus('FreeHand will notify this device when it needs you.', 'success');
+          }, function(e) {
+            on = false;
+            if (Notification.permission === 'denied') show(BLOCKED, '');
+            else showState();
+            showStatus(e && e.notAllowed
+              ? 'Notifications weren\'t switched on: the browser wasn\'t given permission.'
+              : 'Notifications couldn\'t be switched on. ' + ((e && e.message) || 'Try again in a moment.'), 'error');
+          });
+        }
+        function switchOff() {
+          return worker.pushManager.getSubscription().then(function(sub) {
+            if (!sub) return null;
+            return post('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(function() {})
+              .then(function() { return sub.unsubscribe(); });
+          }).catch(function() {}).then(function() {
+            on = false;
+            remember(false);
+            showState();
+            showStatus('FreeHand won\'t notify this device any more.', 'success');
+          });
+        }
+        function offerOnce() {
+          if (!alreadyAnApp() || Notification.permission !== 'default' || saidLater()) return;
+          notice.hidden = false;
+          // Filled in after it's shown, so screen readers read it out.
+          setTimeout(function() {
+            document.getElementById('notify-notice-text').textContent =
+              'FreeHand can notify this device when it needs your yes, or has a reminder or a job\'s result for you. ' +
+              'A notification is brief. The details stay in FreeHand.';
+          }, 200);
+        }
+        function putAway() {
+          notice.hidden = true;
+          var next = document.getElementById('command-input');
+          if (next) next.focus();
+        }
+
+        toggle.addEventListener('click', function() { if (worker) (on ? switchOff : switchOn)(); });
+        test.addEventListener('click', function() {
+          post('/api/push/test').then(function(d) {
+            if (d.sent) showStatus('Sent. It should arrive in a moment.', 'success');
+            else showStatus('FreeHand couldn\'t send it just now. Stop notifying this device, then switch it on again.', 'error');
+          }).catch(function() { showStatus('FreeHand couldn\'t send it just now. Try again in a moment.', 'error'); });
+        });
+        document.getElementById('notify-yes').addEventListener('click', function() {
+          putAway();
+          if (worker) switchOn();
+        });
+        document.getElementById('notify-later').addEventListener('click', function() {
+          try { localStorage.setItem('freehand_notify_later', '1'); } catch (e) {}
+          putAway();
+        });
+        // A notification was pressed while FreeHand was open: go to what it's about.
+        if (navigator.serviceWorker && navigator.serviceWorker.addEventListener) {
+          navigator.serviceWorker.addEventListener('message', function(e) {
+            if (!e.data || e.data.freehand !== 'notification-pressed') return;
+            if (/^#[a-z-]+$/.test(e.data.page || '') && location.hash !== e.data.page) location.hash = e.data.page;
+            loadApprovals();
+            loadNotices();
+          });
+        }
+
+        return function(person) {
+          me = person;
+          if (me.child) return;  // not on a child's sign-in yet
+          var why = whyNot();
+          if (why) { show(why, ''); return; }
+          freehandWorker.then(function(registration) {
+            worker = registration && registration.pushManager ? registration : null;
+            if (!worker) { show('This FreeHand can\'t notify devices yet.', ''); return null; }
+            if (Notification.permission === 'denied') { show(BLOCKED, ''); return null; }
+            return worker.pushManager.getSubscription().then(function(sub) {
+              if (!sub || Notification.permission !== 'granted' || !mine()) { showState(); offerOnce(); return null; }
+              // Still on: say so to FreeHand again, so it carries on after signing in again.
+              return keepOn().then(function() { on = true; }, function() { on = false; }).then(showState);
             });
           }).catch(function() {});
-        } catch (e) {}
+        };
       })();
 
       // ---- Signing in as a person ----
@@ -8660,6 +8871,7 @@
         }
         refreshKeyButtons();
         if (window.offerInstall) window.offerInstall();
+        if (window.setUpNotifications) window.setUpNotifications(me);
         if (me.owner && window.checkWelcome) window.checkWelcome();
         if (me.owner && window.checkNewVersion) window.checkNewVersion();
         loadTasks();

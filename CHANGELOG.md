@@ -119,6 +119,20 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   and window. Phones and tablets are offered it once after signing in.
   When the device can't get through to FreeHand's computer, FreeHand's own
   page says so in plain words and opens FreeHand as soon as it answers.
+- **Notifications on your phone and other devices.** A device can be told,
+  even with FreeHand closed, when FreeHand needs your yes, a reminder is
+  due, or a scheduled job has its result. Each person switches it on for
+  the device they're using: **Notify me on this device**, at the bottom of
+  FreeHand's page, with a test notification to try it. A notification is
+  brief on purpose, because it shows on a locked screen: "FreeHand needs
+  your yes", or the name of the reminder or job, and nothing more until
+  you open FreeHand. It needs an https address (Tailscale); on an iPhone
+  or iPad, FreeHand must be opened from its home-screen icon. Each
+  notification is locked for the one device and passed through that
+  device's own notification service (Google's, Apple's, Mozilla's or
+  Microsoft's), which can't read it. Not yet on a hosted FreeHand or a
+  child's sign-in. See [docs/other-devices.md](docs/other-devices.md) and
+  the [privacy policy](PRIVACY.md).
 - **Devices on your network, if you choose.** `FREEHAND_LISTEN=0.0.0.0` in
   `.env` (Docker installs) or `freehand start --host 0.0.0.0` lets other
   devices on your network reach FreeHand, and FreeHand says which

@@ -1,0 +1,379 @@
+"""Notifications on a phone or another device (docs/other-devices.md).
+
+When FreeHand needs a yes, or has a reminder or a job's result, it can tell
+a device that has asked for notifications, even with FreeHand closed. This
+is the web's own standard for it (Web Push): FreeHand sends a short message
+to the notification service of that device's browser (Google's, Apple's,
+Mozilla's or Microsoft's), and the service wakes the device.
+
+- **Nothing readable leaves FreeHand.** Each message is encrypted for that
+  one device (RFC 8291). The service sees that a message came and when,
+  never what it says.
+- **Brief on purpose.** A notification shows on a locked screen, so it says
+  "FreeHand needs your yes", never what for. The details are in FreeHand.
+- **Only known notification services.** A device says where its
+  notifications go. That address is only accepted over https and when it
+  belongs to one of SERVICES, so nobody who's signed in can make FreeHand
+  send requests to another computer on its own network.
+- **A device's notifications end with its sign-in.** Each is tied to the
+  sign-in it was switched on with; signed out or expired, it's forgotten
+  the next time FreeHand would have used it. So is one the service says
+  no longer exists.
+- **No extra library.** `cryptography` and `httpx` are already FreeHand's.
+  The encryption is checked against the standard's own worked example
+  (tests/test_web_push.py).
+
+FreeHand's key for this (RFC 8292, "VAPID") is made once and kept in the
+vault (web_push_key.json). It only proves to the service that a message is
+from this FreeHand; it protects nothing else.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+import sqlite3
+import struct
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Optional
+from urllib.parse import urlsplit
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+log = logging.getLogger(__name__)
+
+# Whose notification services FreeHand will send to: Chrome, Edge and
+# Samsung's browser on Android (Google), Safari (Apple), Firefox (Mozilla)
+# and Edge on Windows (Microsoft). A host must be one of these or end with
+# a dot and one of these.
+SERVICES = ("fcm.googleapis.com", "push.apple.com", "push.services.mozilla.com", "notify.windows.com")
+
+KEY_FILE = "web_push_key.json"
+RECORD_SIZE = 4096
+# A service needn't take more than 4096 bytes in all; this leaves room for
+# the 86-byte header, the padding mark and the seal (RFC 8291, section 4).
+MAX_MESSAGE = 3000
+KEEP_SECONDS = 24 * 60 * 60     # how long a service keeps trying a device that's off
+PROOF_SECONDS = 12 * 60 * 60    # how long each proof of who's sending lasts (at most 24 hours)
+TIMEOUT_SECONDS = 10
+CONTACT = "https://github.com/TracySmithConsulting/freehand"
+
+_lock = threading.Lock()
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _unb64(text: str) -> bytes:
+    text = str(text or "").strip()
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def _point(key: ec.EllipticCurvePublicKey) -> bytes:
+    return key.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+
+
+# ── FreeHand's own key ───────────────────────────────────────────────
+
+def _key_path():
+    from core import database
+    return database.VAULT_DIR / KEY_FILE
+
+
+def _key() -> ec.EllipticCurvePrivateKey:
+    """FreeHand's key for notifications, made the first time it's needed."""
+    path = _key_path()
+    with _lock:
+        try:
+            number = int.from_bytes(_unb64(json.loads(path.read_text(encoding="utf-8"))["private"]), "big")
+            return ec.derive_private_key(number, ec.SECP256R1())
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        key = ec.generate_private_key(ec.SECP256R1())
+        private = key.private_numbers().private_value.to_bytes(32, "big")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Owner-only from the moment it exists, not after a chmod.
+        handle = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(handle, "w", encoding="utf-8") as f:
+            json.dump({"private": _b64(private)}, f)
+        return key
+
+
+def public_key() -> str:
+    """What a browser needs to switch notifications on for this FreeHand."""
+    return _b64(_point(_key().public_key()))
+
+
+def _contact() -> str:
+    """Who a notification service can reach about this FreeHand: its own
+    https address when it has one, else FreeHand's home on GitHub."""
+    try:
+        from core import agent_config, other_devices
+        settings = agent_config._load_settings()
+        for address in (other_devices.saved_address(settings), agent_config.resolve_public_base_url(settings)):
+            if str(address or "").startswith("https://"):
+                return str(address)
+    except Exception:
+        log.debug("No address of FreeHand's own for notifications", exc_info=True)
+    return CONTACT
+
+
+def _proof(endpoint: str) -> str:
+    """The Authorization header: a short-lived, signed note saying this
+    FreeHand is sending to that service (RFC 8292)."""
+    parts = urlsplit(endpoint)
+
+    def part(value: dict) -> str:
+        return _b64(json.dumps(value, separators=(",", ":")).encode("utf-8"))
+
+    unsigned = part({"typ": "JWT", "alg": "ES256"}) + "." + part({
+        "aud": f"{parts.scheme}://{parts.netloc}",
+        "exp": int(time.time()) + PROOF_SECONDS,
+        "sub": _contact(),
+    })
+    r, s = decode_dss_signature(_key().sign(unsigned.encode("ascii"), ec.ECDSA(hashes.SHA256())))
+    signature = r.to_bytes(32, "big") + s.to_bytes(32, "big")
+    return f"vapid t={unsigned}.{_b64(signature)}, k={public_key()}"
+
+
+# ── Encrypting for one device (RFC 8291) ─────────────────────────────
+
+def encrypt(message: bytes, p256dh: str, auth: str, _sender=None, _salt: Optional[bytes] = None) -> bytes:
+    """`message`, sealed so that only the device that gave `p256dh` (its
+    public key) and `auth` (its secret) can read it. `_sender` and `_salt`
+    are new and random every time; they're only passed in by the test that
+    checks this against the standard's worked example."""
+    device_point, secret = _unb64(p256dh), _unb64(auth)
+    if len(device_point) != 65 or len(secret) != 16:
+        raise ValueError("Not a device's notification keys")
+    if len(message) > MAX_MESSAGE:
+        raise ValueError("Too long for a notification")
+    device = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), device_point)  # checks it's on the curve
+    sender = _sender or ec.generate_private_key(ec.SECP256R1())
+    salt = _salt or os.urandom(16)
+    sender_point = _point(sender.public_key())
+
+    def derive(length: int, salt_: bytes, info: bytes, material: bytes) -> bytes:
+        return HKDF(algorithm=hashes.SHA256(), length=length, salt=salt_, info=info).derive(material)
+
+    shared = sender.exchange(ec.ECDH(), device)
+    material = derive(32, secret, b"WebPush: info\x00" + device_point + sender_point, shared)
+    key = derive(16, salt, b"Content-Encoding: aes128gcm\x00", material)
+    nonce = derive(12, salt, b"Content-Encoding: nonce\x00", material)
+    sealed = AESGCM(key).encrypt(nonce, message + b"\x02", None)   # \x02: the last (and only) record
+    return salt + struct.pack(">IB", RECORD_SIZE, len(sender_point)) + sender_point + sealed
+
+
+# ── Which devices want notifications ─────────────────────────────────
+
+def allowed_endpoint(url: str) -> bool:
+    """Is this address one of the notification services', over https?"""
+    url = str(url or "")
+    if not url or len(url) > 2000 or any(ch.isspace() for ch in url):
+        return False
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or port not in (None, 443) or parts.username or parts.password:
+        return False
+    return any(host == service or host.endswith("." + service) for service in SERVICES)
+
+
+def _conn() -> sqlite3.Connection:
+    from core import database
+    conn = sqlite3.connect(str(database.DB_PATH), timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS push_devices ("
+        " endpoint TEXT PRIMARY KEY,"
+        " person TEXT NOT NULL,"
+        " session TEXT NOT NULL DEFAULT '',"    # the sign-in it was switched on with; '' is FreeHand's own key
+        " p256dh TEXT NOT NULL,"
+        " auth TEXT NOT NULL,"
+        " device TEXT NOT NULL DEFAULT '',"
+        " created_at TEXT NOT NULL)"
+    )
+    return conn
+
+
+def subscribe(person_id: str, subscription: dict, session: str = "", device: str = "") -> None:
+    """Switch notifications on for the device that sent `subscription`
+    (what its browser gave it: endpoint, keys.p256dh, keys.auth). `session`
+    is the hash of the sign-in it's using, or "" for FreeHand's own key.
+    Raises ValueError, in plain words, when it can't be used."""
+    subscription = subscription if isinstance(subscription, dict) else {}
+    keys = subscription.get("keys") if isinstance(subscription.get("keys"), dict) else {}
+    endpoint = str(subscription.get("endpoint") or "").strip()
+    p256dh, auth = str(keys.get("p256dh") or "").strip(), str(keys.get("auth") or "").strip()
+    if not allowed_endpoint(endpoint):
+        raise ValueError("FreeHand doesn't know this browser's notification service, so it can't notify this device.")
+    try:
+        encrypt(b"{}", p256dh, auth)
+    except (ValueError, TypeError):
+        raise ValueError("This browser's notification details aren't complete. Switch notifications on again.") from None
+    conn = _conn()
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO push_devices (endpoint, person, session, p256dh, auth, device, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (endpoint, person_id, str(session or ""), p256dh, auth, str(device or "")[:80],
+             datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def unsubscribe(person_id: str, endpoint: str) -> bool:
+    """Switch notifications off for one of this person's devices."""
+    conn = _conn()
+    try:
+        cur = conn.execute("DELETE FROM push_devices WHERE person = ? AND endpoint = ?",
+                           (person_id, str(endpoint or "").strip()))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def is_on(person_id: str, endpoint: str) -> bool:
+    conn = _conn()
+    try:
+        return conn.execute("SELECT 1 FROM push_devices WHERE person = ? AND endpoint = ?",
+                            (person_id, str(endpoint or "").strip())).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def _forget(endpoints: list) -> None:
+    if not endpoints:
+        return
+    conn = _conn()
+    try:
+        conn.executemany("DELETE FROM push_devices WHERE endpoint = ?", [(e,) for e in endpoints])
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _sorted(rows: list) -> list[dict]:
+    """The rows whose sign-in is still good. The rest are forgotten."""
+    from core import people, sessions
+    keep, gone = [], []
+    for row in rows:
+        person = row["person"]
+        signed_in = (person == people.OWNER_ID) if not row["session"] else sessions.signed_in(row["session"], person)
+        (keep if signed_in else gone).append(row)
+    _forget([row["endpoint"] for row in gone])
+    return keep
+
+
+def _devices(person_id: str) -> list[dict]:
+    """This person's devices that are still signed in."""
+    conn = _conn()
+    try:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT endpoint, person, session, p256dh, auth FROM push_devices WHERE person = ?", (person_id,))]
+    finally:
+        conn.close()
+    return _sorted(rows)
+
+
+def forget_signed_out() -> None:
+    """Forget every device whose sign-in has ended. Called when someone
+    signs out, so nothing about their device is kept waiting for the next
+    notification to find it gone."""
+    try:
+        conn = _conn()
+        try:
+            rows = [dict(r) for r in conn.execute("SELECT endpoint, person, session FROM push_devices")]
+        finally:
+            conn.close()
+        _sorted(rows)
+    except Exception:
+        log.exception("Could not forget the notifications of a device that signed out")
+
+
+# ── Sending ──────────────────────────────────────────────────────────
+
+def _post(endpoint: str, body: bytes, headers: dict) -> int:
+    """Hand one sealed message to a notification service. Returns its answer's status."""
+    import httpx
+    return httpx.post(endpoint, content=body, headers=headers, timeout=TIMEOUT_SECONDS,
+                      follow_redirects=False).status_code
+
+
+def _ready(person_id: str, title: str, body: str, url: str, tag: str) -> tuple:
+    """Who to tell and what to say: (devices, message). No devices, if
+    anything goes wrong: a notification is a courtesy, and what it's about
+    is waiting in FreeHand either way."""
+    try:
+        message = json.dumps({"title": str(title)[:120], "body": str(body or "")[:300],
+                              "url": str(url or "/")[:300], "tag": str(tag or "")[:60]},
+                             ensure_ascii=False).encode("utf-8")
+        return _devices(person_id), message
+    except Exception:
+        log.exception("Could not get a notification ready")
+        return [], b""
+
+
+def _deliver(devices: list, message: bytes, urgent: bool) -> dict:
+    result = {"sent": 0, "gone": 0, "failed": 0}
+    gone = []
+    for device in devices:
+        try:
+            if not allowed_endpoint(device["endpoint"]):
+                raise ValueError("not a notification service")
+            status = _post(device["endpoint"], encrypt(message, device["p256dh"], device["auth"]), {
+                "Authorization": _proof(device["endpoint"]),
+                "Content-Encoding": "aes128gcm",
+                "Content-Type": "application/octet-stream",
+                "TTL": str(KEEP_SECONDS),
+                "Urgency": "high" if urgent else "normal",
+            })
+        except Exception as e:
+            log.warning("A notification wasn't sent: %s", type(e).__name__)
+            result["failed"] += 1
+            continue
+        if 200 <= status < 300:
+            result["sent"] += 1
+        elif status in (404, 410):      # the service says this device's notifications no longer exist
+            gone.append(device["endpoint"])
+            result["gone"] += 1
+        else:
+            log.warning("A notification service answered %s", status)
+            result["failed"] += 1
+    try:
+        _forget(gone)
+    except sqlite3.Error:
+        log.exception("Could not forget a device whose notifications ended")
+    return result
+
+
+def send(person_id: str, title: str, body: str = "", url: str = "/", tag: str = "", urgent: bool = False) -> dict:
+    """Notify every device this person switched notifications on for.
+    Returns how many were sent, were gone (and are now forgotten) or
+    failed. Never raises."""
+    devices, message = _ready(person_id, title, body, url, tag)
+    return _deliver(devices, message, urgent)
+
+
+def send_soon(person_id: str, title: str, body: str = "", url: str = "/", tag: str = "", urgent: bool = False) -> None:
+    """send(), without making whoever asked wait for the notification
+    services. Who to tell is looked up now; only the sending waits. With
+    nobody to tell, nothing is started."""
+    devices, message = _ready(person_id, title, body, url, tag)
+    if devices:
+        threading.Thread(target=_deliver, args=(devices, message, urgent),
+                         name="freehand-notify", daemon=True).start()

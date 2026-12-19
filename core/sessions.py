@@ -186,9 +186,16 @@ def end_device(person_id: str, device_id: str) -> bool:
         cur = conn.execute("DELETE FROM person_sessions WHERE person = ? AND substr(token_hash, 1, 16) = ?",
                            (person_id, device_id))
         conn.commit()
-        return cur.rowcount > 0
     finally:
         conn.close()
+    _signed_out()
+    return cur.rowcount > 0
+
+
+def _signed_out() -> None:
+    """A device's notifications end with its sign-in (core/web_push.py)."""
+    from core import web_push
+    web_push.forget_signed_out()
 
 
 def person_for(token: str) -> Optional[str]:
@@ -215,6 +222,24 @@ def person_for(token: str) -> Optional[str]:
         conn.close()
 
 
+def name_of(token: str) -> str:
+    """What a session is kept as here (its hash), for things that end with
+    it, such as a device's notifications (core/web_push.py)."""
+    return _hash((token or "").strip())
+
+
+def signed_in(session_name: str, person_id: str) -> bool:
+    """Is this session (named as in name_of) still this person's sign-in?
+    Unlike person_for, looking doesn't extend it."""
+    conn = _conn()
+    try:
+        row = conn.execute("SELECT 1 FROM person_sessions WHERE token_hash = ? AND person = ? AND expires_at > ?",
+                           (str(session_name or ""), person_id, _iso(_now()))).fetchone()
+    finally:
+        conn.close()
+    return row is not None and people.get(person_id) is not None
+
+
 def end(token: str) -> None:
     """Sign out this one device."""
     conn = _conn()
@@ -223,6 +248,7 @@ def end(token: str) -> None:
         conn.commit()
     finally:
         conn.close()
+    _signed_out()
 
 
 def end_all(person_id: str) -> int:
@@ -234,9 +260,10 @@ def end_all(person_id: str) -> int:
         cur = conn.execute("DELETE FROM person_sessions WHERE person = ?", (person_id,))
         conn.execute("DELETE FROM sign_in_links WHERE person = ?", (person_id,))
         conn.commit()
-        return cur.rowcount
     finally:
         conn.close()
+    _signed_out()
+    return cur.rowcount
 
 
 # ── Where a code can be sent ─────────────────────────────────────────
