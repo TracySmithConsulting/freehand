@@ -231,7 +231,7 @@ def test_a_worry_is_told_to_each_parent(family, phoned):
     assert phoned and "someone at school hits her" in phoned[0][2]
     # Parents see it in every view, alerts only too.
     _set(family, oversight="alerts")
-    assert children.activity("lerato")["alerts"][0]["worry"] == "She said someone at school hits her."
+    assert children.activity("lerato", NOW)["alerts"][0]["worry"] == "She said someone at school hits her."
 
 
 @pytest.mark.parametrize("about_a_parent", [True, None, "yes"])
