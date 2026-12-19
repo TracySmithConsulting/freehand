@@ -2555,7 +2555,7 @@
           deletes or can't be undone is approved here, on FreeHand's page.
         </p>
         <div id="gateway-status" aria-live="polite">
-          <p class="empty-state">Loading gateway status...</p>
+          <p class="empty-state">Loading your chat apps...</p>
         </div>
 
         <fieldset>
@@ -6294,7 +6294,7 @@
               .catch(function() {});
           })
           .catch(function() {
-            document.getElementById('gateway-status').innerHTML = '<p class="empty-state">Failed to load gateway status</p>';
+            document.getElementById('gateway-status').innerHTML = '<p class="empty-state">Couldn\'t load your chat apps.</p>';
           });
       }
 
@@ -6317,11 +6317,11 @@
           return res.json();
         })
         .then(function() {
-          showStatus('Gateway settings saved.', 'success');
+          showStatus('Chat app settings saved.', 'success');
           loadGatewayStatus();
         })
         .catch(function() {
-          showStatus('Failed to save gateway settings.', 'error');
+          showStatus('Chat app settings were not saved.', 'error');
         });
       });
 

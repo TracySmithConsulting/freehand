@@ -247,7 +247,7 @@ container `freehand-whatsapp-<customer>`):
   customer's WhatsApp messages, so it's never copied into backups by the
   script. `--destroy` removes it.
 - **Set up by the customer.** The bridge sits unlinked until the customer
-  pairs a number in their console: Remote Gateways, WhatsApp. That needs
+  pairs a number in their console: Chat apps, WhatsApp. That needs
   their FreeHand API key, as for every other setting. They can switch
   WhatsApp off and on there too.
 - **The customer's own choice, at their own risk.** This isn't an official

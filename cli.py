@@ -217,7 +217,7 @@ def gateway(subcommand: str = typer.Argument(help="status|start|stop|pair|secret
             typer.echo("")
             typer.echo("Linked your own number? Talk to FreeHand in your 'Message yourself' chat.")
             typer.echo("Linked a separate number? Add your own number to whatsapp_allow_from,")
-            typer.echo("in the web console under Remote Gateways, WhatsApp, step 3.")
+            typer.echo("in the web console under Chat apps, WhatsApp, step 3.")
         elif result.get("error") == "Bridge unavailable":
             typer.echo("The WhatsApp bridge is not running. In the freehand/bridge folder, run: npm start")
         else:

@@ -472,7 +472,7 @@ services:
     # This customer's WhatsApp link (freehand/bridge). No host ports: only
     # this tenant's FreeHand can reach it, and WhatsApp messages never come
     # in through Caddy. It sits unlinked until the customer pairs a number
-    # in their console (Remote Gateways, WhatsApp).
+    # in their console (Chat apps, WhatsApp).
     {bridge_source}
     container_name: freehand-whatsapp-{safe}
     restart: unless-stopped

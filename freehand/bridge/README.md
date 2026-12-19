@@ -36,7 +36,7 @@ chats are never sent to FreeHand.
 
 ## Set up
 
-The web console walks you through steps 3 and 5, under Remote Gateways,
+The web console walks you through steps 3 and 5, under Chat apps,
 WhatsApp.
 
 1. The bridge runs in Docker with FreeHand (the `whatsapp-bridge` service
@@ -57,8 +57,8 @@ WhatsApp.
    docker compose up -d whatsapp-bridge
    ```
 
-3. Say who may talk to FreeHand. In the web console, under Remote
-   Gateways, WhatsApp, step 3, list the phone numbers, one per line, with
+3. Say who may talk to FreeHand. In the web console, under Chat apps,
+   WhatsApp, step 3, list the phone numbers, one per line, with
    country code. Spaces and the plus sign don't matter. (This is the
    `whatsapp_allow_from` setting.)
 
@@ -67,7 +67,7 @@ WhatsApp.
      the linked number talk to FreeHand" switched on, and use your
      "Message yourself" chat.
 
-4. Check the bridge is running: in the web console, Remote Gateways,
+4. Check the bridge is running: in the web console, Chat apps,
    WhatsApp should say the bridge is running. The **WhatsApp on** switch
    there turns WhatsApp off and on. Off keeps your number linked, so
    switching back on needs no new code.
