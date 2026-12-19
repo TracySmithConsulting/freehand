@@ -19,7 +19,8 @@ Mozilla's or Microsoft's), and the service wakes the device.
   sign-in it was switched on with; signed out or expired, it's forgotten
   the next time FreeHand would have used it. So is one the service says
   no longer exists.
-- **No extra library.** `cryptography` and `httpx` are already FreeHand's.
+- **No extra library.** `cryptography` is already FreeHand's; the sending
+  is Python's own.
   The encryption is checked against the standard's own worked example
   (tests/test_web_push.py).
 
@@ -37,6 +38,8 @@ import sqlite3
 import struct
 import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import urlsplit
@@ -307,11 +310,24 @@ def forget_signed_out() -> None:
 
 # ── Sending ──────────────────────────────────────────────────────────
 
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """A notification service has no business sending FreeHand elsewhere."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def _post(endpoint: str, body: bytes, headers: dict) -> int:
-    """Hand one sealed message to a notification service. Returns its answer's status."""
-    import httpx
-    return httpx.post(endpoint, content=body, headers=headers, timeout=TIMEOUT_SECONDS,
-                      follow_redirects=False).status_code
+    """Hand one sealed message to a notification service. Returns its
+    answer's status. With Python's own tools: the first version used a
+    library (httpx) that FreeHand in Docker doesn't have, so there every
+    notification failed (Dec 2026)."""
+    request = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.build_opener(_NoRedirects).open(request, timeout=TIMEOUT_SECONDS) as answer:
+            return answer.status
+    except urllib.error.HTTPError as e:     # an answer all the same: 404, 410, 429...
+        return e.code
 
 
 def _ready(person_id: str, title: str, body: str, url: str, tag: str) -> tuple:
