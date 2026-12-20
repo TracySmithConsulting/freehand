@@ -313,3 +313,72 @@ def test_send_soon_doesnt_wait_for_the_service(service):
         if thread.name == "freehand-notify":
             thread.join(timeout=10)
     assert len(service["posts"]) == 1
+
+
+# ── The sending itself, with nothing faked ───────────────────────────
+# Everything above fakes _post. The first version of it used a library that
+# FreeHand in Docker doesn't have, and no test noticed (Dec 2026).
+
+@pytest.fixture
+def local_service():
+    """A stand-in notification service on this computer: answers what it's told to."""
+    import http.server
+    import threading
+    record = {"answer": 201, "got": []}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            record["got"].append({"path": self.path, "body": body, "headers": {k.lower(): v for k, v in self.headers.items()}})
+            self.send_response(record["answer"])
+            if record["answer"] in (301, 302, 307, 308):
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/elsewhere")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    record["url"] = f"http://127.0.0.1:{server.server_port}/send/abc"
+    yield record
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_message_really_is_handed_over_with_its_headers(local_service):
+    headers = {"Authorization": "vapid t=x, k=y", "Content-Encoding": "aes128gcm",
+               "Content-Type": "application/octet-stream", "TTL": "86400", "Urgency": "high"}
+    assert web_push._post(local_service["url"], b"\x00sealed\xff", headers) == 201
+    (got,) = local_service["got"]
+    assert got["path"] == "/send/abc" and got["body"] == b"\x00sealed\xff"
+    for name, value in headers.items():
+        assert got["headers"][name.lower()] == value, name
+
+
+@pytest.mark.parametrize("answer", [404, 410, 429, 500])
+def test_a_services_no_comes_back_as_its_number_not_an_error(local_service, answer):
+    local_service["answer"] = answer
+    assert web_push._post(local_service["url"], b"x", {}) == answer
+
+
+@pytest.mark.parametrize("answer", [301, 302, 307, 308])
+def test_being_sent_elsewhere_is_never_followed(local_service, answer):
+    local_service["answer"] = answer
+    assert web_push._post(local_service["url"], b"x", {}) == answer
+    assert [got["path"] for got in local_service["got"]] == ["/send/abc"]
+
+
+def test_sending_needs_nothing_freehand_in_docker_doesnt_have():
+    """Only Python's own modules, `cryptography` and FreeHand's own code."""
+    import ast
+    from pathlib import Path
+    tree = ast.parse(Path(web_push.__file__).read_text(encoding="utf-8"))
+    used = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            used.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            used.add(node.module.split(".")[0])
+    assert used - set(sys.stdlib_module_names) == {"cryptography", "core"}
