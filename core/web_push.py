@@ -393,14 +393,29 @@ def subscribe(person_id: str, subscription: dict, session: str = "", device: str
     device = str(device or "")[:80]
     conn = _conn()
     try:
-        before = conn.execute("SELECT person FROM push_devices WHERE endpoint = ?", (endpoint,)).fetchone()
+        session = str(session or "")
+        before = conn.execute("SELECT person, created_at FROM push_devices WHERE endpoint = ?", (endpoint,)).fetchone()
+        mine = before is not None and before["person"] == person_id
+        # One browser, one address at its service. "Notify me" pressed twice
+        # in a hurry left FreeHand with two for one browser (Dec 2026). So an
+        # older one that's plainly this browser's own is replaced, not kept
+        # beside the new one: one from the same sign-in, or, on FreeHand's
+        # own computer (no sign-in), from the same kind of browser.
+        older = 0
+        if session:
+            older = conn.execute("DELETE FROM push_devices WHERE person = ? AND session = ? AND endpoint != ?",
+                                 (person_id, session, endpoint)).rowcount
+        elif device:
+            older = conn.execute("DELETE FROM push_devices WHERE person = ? AND session = '' AND device = ? AND endpoint != ?",
+                                 (person_id, device, endpoint)).rowcount
         conn.execute(
             "INSERT OR REPLACE INTO push_devices (endpoint, person, session, p256dh, auth, device, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (endpoint, person_id, str(session or ""), p256dh, auth, device, _stamp()),
+            # "Still on" keeps the day it was switched on.
+            (endpoint, person_id, session, p256dh, auth, device, before["created_at"] if mine else _stamp()),
         )
         # Not each time the page opens and says "still on": only when it's new, or now someone else's.
-        if before is None or before["person"] != person_id:
+        if not mine and not older:
             _note(conn, {"person": person_id, "device": device, "endpoint": endpoint}, ON)
         conn.commit()
     finally:

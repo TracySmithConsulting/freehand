@@ -490,3 +490,64 @@ def test_noting_going_wrong_never_stops_a_notification(service, monkeypatch):
     assert web_push.send("owner", "x") == {"sent": 0, "gone": 0, "failed": 1}
     service["answer"] = 410
     assert web_push.send("owner", "x") == {"sent": 0, "gone": 1, "failed": 0}
+
+
+# ── One browser is one device ────────────────────────────────────────
+# "Notify me on this device" pressed twice in a hurry left FreeHand with
+# two addresses for one browser (Dec 2026, Tracy's own computer).
+
+def on_for(person):
+    return [row["endpoint"] for row in web_push._devices(person)]
+
+
+def test_a_new_address_from_the_same_sign_in_replaces_the_old_one(service):
+    thandi = people.add_person("Thandi")["id"]
+    session = sessions.name_of(sessions.start(thandi, "Android phone, Chrome"))
+    first, second = Device(endpoint="https://fcm.googleapis.com/fcm/send/first"), Device(endpoint="https://fcm.googleapis.com/fcm/send/second")
+    web_push.subscribe(thandi, first.subscription, session=session, device="Android phone, Chrome")
+    web_push.subscribe(thandi, second.subscription, session=session, device="Android phone, Chrome")
+    assert on_for(thandi) == [second.endpoint]
+    assert web_push.send(thandi, "x")["sent"] == 1 and len(service["posts"]) == 1      # told once, not twice
+    assert whats(thandi) == ["Notifications switched on."]                             # and noted once
+
+
+def test_on_freehands_own_computer_the_same_kind_of_browser_replaces_itself(service):
+    first, second = Device(endpoint="https://fcm.googleapis.com/fcm/send/first"), Device(endpoint="https://fcm.googleapis.com/fcm/send/second")
+    edge = Device(endpoint="https://wns2-db5p.notify.windows.com/w/?token=abc")
+    web_push.subscribe("owner", first.subscription, device="Windows computer, Chrome")
+    web_push.subscribe("owner", edge.subscription, device="Windows computer, Edge")
+    web_push.subscribe("owner", second.subscription, device="Windows computer, Chrome")
+    assert sorted(on_for("owner")) == sorted([second.endpoint, edge.endpoint])          # another browser is another device
+
+
+def test_devices_that_cant_be_told_apart_are_all_kept(service):
+    web_push.subscribe("owner", Device(endpoint="https://fcm.googleapis.com/fcm/send/one").subscription)
+    web_push.subscribe("owner", Device(endpoint="https://fcm.googleapis.com/fcm/send/two").subscription)
+    assert len(on_for("owner")) == 2
+
+
+def test_replacing_never_touches_another_sign_in_or_another_person(service):
+    thandi, sam = people.add_person("Thandi")["id"], people.add_person("Sam")["id"]
+    phone = sessions.name_of(sessions.start(thandi, "Android phone, Chrome"))
+    tablet = sessions.name_of(sessions.start(thandi, "Android phone, Chrome"))        # the same kind of device
+    sams = sessions.name_of(sessions.start(sam, "Android phone, Chrome"))
+    web_push.subscribe(thandi, Device(endpoint="https://fcm.googleapis.com/fcm/send/phone").subscription, session=phone, device="Android phone, Chrome")
+    web_push.subscribe(thandi, Device(endpoint="https://fcm.googleapis.com/fcm/send/tablet").subscription, session=tablet, device="Android phone, Chrome")
+    web_push.subscribe(sam, Device(endpoint="https://fcm.googleapis.com/fcm/send/sams").subscription, session=sams, device="Android phone, Chrome")
+    web_push.subscribe("owner", Device(endpoint="https://fcm.googleapis.com/fcm/send/owners").subscription, device="Android phone, Chrome")
+    web_push.subscribe(thandi, Device(endpoint="https://fcm.googleapis.com/fcm/send/phone-again").subscription, session=phone, device="Android phone, Chrome")
+    assert sorted(e.rsplit("/", 1)[1] for e in on_for(thandi)) == ["phone-again", "tablet"]
+    assert len(on_for(sam)) == 1 and len(on_for("owner")) == 1
+
+
+def test_saying_still_on_keeps_the_day_it_was_switched_on(service):
+    import sqlite3
+    from core import database
+    phone = Device()
+    web_push.subscribe("owner", phone.subscription)
+    conn = sqlite3.connect(str(database.DB_PATH))
+    conn.execute("UPDATE push_devices SET created_at = '2026-12-01T08:00:00Z'")
+    conn.commit()
+    web_push.subscribe("owner", phone.subscription)
+    assert conn.execute("SELECT created_at FROM push_devices").fetchone()[0] == "2026-12-01T08:00:00Z"
+    conn.close()
