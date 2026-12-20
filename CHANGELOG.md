@@ -130,8 +130,12 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   or iPad, FreeHand must be opened from its home-screen icon. Each
   notification is locked for the one device and passed through that
   device's own notification service (Google's, Apple's, Mozilla's or
-  Microsoft's), which can't read it. Not yet on a hosted FreeHand or a
-  child's sign-in. The Phones and other devices page says which devices
+  Microsoft's), which can't read it. Not yet on a hosted FreeHand. Each
+  person chooses which kinds they want. A parent's device is told when
+  their child is waiting for a yes, and, as "Please open FreeHand about
+  Lerato", when FreeHand is worried about the child. A child's own device
+  can have notifications only if a parent ticks a box on the People page,
+  and never in the child's quiet hours. The Phones and other devices page says which devices
   have notifications on, and, under "What happened with notifications
   lately", when a device's were switched on, switched off or ended, and
   why. See [docs/other-devices.md](docs/other-devices.md) and

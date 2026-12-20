@@ -142,6 +142,6 @@ def _notify_devices(title: str, person: Optional[str], notice_id: Optional[int] 
         from core import web_push
         web_push.send_soon(_person(person), title or "FreeHand has something for you",
                            "Open FreeHand to read it.", url="/#command",
-                           tag=f"notice-{notice_id}" if notice_id else "")
+                           tag=f"notice-{notice_id}" if notice_id else "", kind="notices")
     except Exception:
         log.exception("Could not notify a device about a notice")

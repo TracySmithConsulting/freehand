@@ -57,8 +57,9 @@ def told(monkeypatch):
     """Every notification FreeHand asks for, instead of sending it."""
     asked = []
     monkeypatch.setattr(web_push, "send_soon",
-                        lambda person, title, body="", url="/", tag="", urgent=False: asked.append(
-                            {"person": person, "title": title, "body": body, "url": url, "tag": tag, "urgent": urgent}))
+                        lambda person, title, body="", url="/", tag="", urgent=False, kind="": asked.append(
+                            {"person": person, "title": title, "body": body, "url": url, "tag": tag,
+                             "urgent": urgent, "kind": kind}))
     return asked
 
 
@@ -231,11 +232,12 @@ def test_an_address_that_isnt_a_notification_service_is_refused_in_plain_words(o
     assert owner.post("/api/push/subscribe", json={}).status_code == 400
 
 
-def test_a_childs_sign_in_cant_have_notifications_yet(owner):
+def test_a_childs_sign_in_cant_have_notifications_unless_a_parent_allowed_it(owner):
     assert owner.post("/api/people", json=CHILD).status_code == 200
     client, _ = signed_in("lerato")
+    assert client.get("/api/me").json()["may_notify"] is False
     r = client.post("/api/push/subscribe", json={"subscription": subscription("hers")})
-    assert r.status_code == 400 and "child's sign-in" in r.json()["detail"]
+    assert r.status_code == 400 and r.json()["detail"] == "A parent hasn't allowed notifications for your sign-in. Ask them."
     assert not web_push.is_on("lerato", "https://fcm.googleapis.com/fcm/send/hers")
 
 
@@ -320,7 +322,7 @@ def test_where_it_cant_work_the_page_says_why_and_shows_no_dead_button():
         assert why in code, why
     assert "disabled" not in code                      # nothing greyed out that can't explain itself
     assert "show(why, '')" in code and "show(BLOCKED, '')" in code
-    assert "if (me.child) return;" in code
+    assert "if (me.child && !me.may_notify) return;" in code
 
 
 def test_the_page_asks_permission_only_from_a_press():

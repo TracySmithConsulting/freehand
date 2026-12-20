@@ -2023,6 +2023,15 @@
               told, and FreeHand tells a parent if they seem to be in danger (unless they say a parent is hurting them: then
               only Childline). That depends on the AI noticing, so it can miss things.</p>
           </div>
+          <div class="form-group">
+            <label><input type="checkbox" id="person-notifications" aria-describedby="person-notifications-hint">
+              Their own phone or tablet may get notifications from FreeHand</label>
+            <p class="hint" id="person-notifications-hint">Off unless you tick this. With it ticked, they can switch notifications on
+              at the bottom of FreeHand's page on their own device. They're told when a reminder of theirs is due and when a
+              parent has answered a request, in a few words and never in their quiet hours. To do this, Google's or Apple's
+              notification service will know that their device uses FreeHand. It can't read what FreeHand sends. Untick this
+              and their devices stop being notified at once.</p>
+          </div>
           <div id="person-child-consent">
             <p class="hint">Before you add a child: many AI services only allow people from 13, or 18, in their terms,
               so check your AI service allows children. And a child's personal information has extra protection by law
@@ -2698,6 +2707,15 @@
       <button type="button" class="secondary" id="notify-toggle" hidden></button>
       <button type="button" class="secondary" id="notify-test" hidden>Send a test notification</button>
     </p>
+    <!-- Which kinds this person wants, on all their devices. Shown while this device's are on. -->
+    <details id="notify-kinds" hidden>
+      <summary>What FreeHand notifies me about</summary>
+      <fieldset>
+        <legend>Notify me, on all my devices:</legend>
+        <div id="notify-kinds-list"></div>
+      </fieldset>
+      <p class="hint" id="notify-kinds-worry" hidden>If FreeHand is ever worried about your child, you're always notified.</p>
+    </details>
     <p>FreeHand is free and open source, under the GNU AGPL.
       <a href="https://github.com/TracySmithConsulting/freehand">FreeHand's code</a></p>
   </footer>
@@ -7877,7 +7895,8 @@
             (c.quiet_hours ? ' Quiet ' + c.quiet_hours.from + ' to ' + c.quiet_hours.to + '.' : '') +
             ' ' + c.messages_today + ' of ' + c.daily_messages + ' messages today.' +
             (c.allowance_used === null || c.allowance_used === undefined ? '' : ' ' + c.allowance_used + '% of today\'s AI allowance used.') +
-            ' ' + (seen[c.oversight] || '');
+            ' ' + (seen[c.oversight] || '') +
+            (c.notifications ? ' Their own devices may get notifications.' : '');
         }
         function fillChild(c) {
           el('person-role').value = c ? 'child' : 'member';
@@ -7891,6 +7910,7 @@
           var sizes = { 100000: 'small', 300000: 'medium', 1000000: 'large' };
           el('person-allowance').value = (c && sizes[c.daily_ai]) || 'none';
           el('person-oversight').value = (c && c.oversight) || (el('person-age').value === 'under_13' ? 'full' : 'summary');
+          el('person-notifications').checked = !!(c && c.notifications);
           oversightChosen = !!(c && c.oversight && editing);
           var box = el('person-parents');
           box.textContent = '';
@@ -8158,6 +8178,7 @@
               body.daily_messages = el('person-daily').value;
               body.daily_ai = el('person-allowance').value;
               body.oversight = el('person-oversight').value;
+              body.notifications = !!el('person-notifications').checked;
               body.consent = !!el('person-consent').checked;
             }
             var was = editing;
@@ -8442,6 +8463,8 @@
             .then(function() { showStatus('Link copied.', 'success'); })
             .catch(function() { el('od-link-text').select(); showStatus('Press Control C to copy the link, which is selected.', 'success'); });
         };
+        // Coming to this page again shows who's signed in and what's happened with notifications as of now.
+        window.addEventListener('hashchange', function() { if (location.hash === '#other-devices') load(); });
         return load;
       })();
 
@@ -8550,6 +8573,7 @@
         var toggle = document.getElementById('notify-toggle');
         var test = document.getElementById('notify-test');
         var notice = document.getElementById('notify-notice');
+        var kinds = document.getElementById('notify-kinds');
         if (!here || !state || !toggle || !test || !notice) return function() {};
         var BLOCKED = 'Notifications from FreeHand are blocked in this browser\'s settings. Allow them there, then open FreeHand again.';
         var me = null, worker = null, on = false;
@@ -8587,6 +8611,10 @@
           toggle.hidden = !button;
           test.hidden = !on;
           here.hidden = false;
+          if (kinds) {
+            if (on && kinds.hidden) loadKinds();
+            kinds.hidden = !on;
+          }
           // A button that was just pressed and is now gone: keep the place.
           if (hadFocus && document.activeElement !== toggle && document.activeElement !== test) {
             (button ? toggle : state).focus();
@@ -8631,6 +8659,35 @@
               });
             });
           }).then(function(sub) { return post('/api/push/subscribe', { subscription: sub.toJSON() }); });
+        }
+        // Which kinds this person wants (core/web_push.py, KINDS). Each tick is saved as it's made.
+        function loadKinds() {
+          apiFetch('/api/push/choices').then(answer).then(function(d) {
+            var list = document.getElementById('notify-kinds-list');
+            if (!list) return;
+            list.textContent = '';
+            (d.kinds || []).forEach(function(kind) {
+              var line = document.createElement('p');
+              var label = document.createElement('label');
+              var box = document.createElement('input');
+              box.type = 'checkbox';
+              box.checked = !!kind.on;
+              box.addEventListener('change', function() {
+                post('/api/push/choices', { kind: kind.id, on: box.checked }).then(function() {
+                  showStatus('Saved.', 'success');
+                }).catch(function() {
+                  box.checked = !box.checked;
+                  showStatus('Not saved. Try again in a moment.', 'error');
+                });
+              });
+              label.appendChild(box);
+              label.appendChild(document.createTextNode(' ' + kind.label));
+              line.appendChild(label);
+              list.appendChild(line);
+            });
+            var worry = document.getElementById('notify-kinds-worry');
+            if (worry) worry.hidden = !(d.kinds || []).some(function(kind) { return kind.id === 'children'; });
+          }).catch(function() {});
         }
         function switchOn() {
           // Asked for straight from the press: an iPhone only lets a press ask.
@@ -8706,7 +8763,7 @@
 
         return function(person) {
           me = person;
-          if (me.child) return;  // not on a child's sign-in yet
+          if (me.child && !me.may_notify) return;  // a child's sign-in: only if a parent allowed it (the People page)
           var why = whyNot();
           if (why) { show(why, ''); return; }
           freehandWorker.then(function(registration) {

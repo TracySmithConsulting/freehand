@@ -1,6 +1,6 @@
 # FreeHand privacy policy
 
-Last updated: 19 December 2026
+Last updated: 20 December 2026
 
 FreeHand is made by Tracy Smith Consulting. This policy covers FreeHand
 itself and the FreeHand app for Windows, including the copy in the
@@ -79,7 +79,9 @@ Before you use someone else's FreeHand, ask them how they've set it up.
 ## Children
 
 FreeHand isn't made for children to use on their own. A parent who runs
-FreeHand can add a child, with limits the parent sets. Tracy Smith
+FreeHand can add a child, with limits the parent sets. A child's own
+device gets no notifications unless a parent allows it, because that lets
+Google's or Apple's notification service know the device uses FreeHand. Tracy Smith
 Consulting doesn't collect anything about children, or anyone else.
 
 ## Changes

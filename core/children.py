@@ -108,6 +108,8 @@ def rules(child_id: str, settings: Optional[dict] = None) -> dict:
         "age_band": band,
         "oversight": entry.get("oversight") if entry.get("oversight") in OVERSIGHT else suggested_oversight(band),
         "daily_ai": ai if isinstance(ai, int) and not isinstance(ai, bool) and ai > 0 else None,
+        # May their own devices have notifications? Only if a parent said so (core/web_push.py).
+        "notifications": entry.get("notifications") is True,
     }
 
 
@@ -148,7 +150,7 @@ def clean_rules(body: dict, child_id: str = "") -> dict:
         raise ChildError("Choose their AI allowance a day.")
     return {"parents": parents or [people.OWNER_ID], "quiet_hours": quiet,
             "daily_messages": daily, "age_band": band, "oversight": oversight,
-            "daily_ai": ALLOWANCES.get(allowance)}
+            "daily_ai": ALLOWANCES.get(allowance), "notifications": body.get("notifications") is True}
 
 
 def save_rules(child_id: str, cleaned: dict) -> None:
@@ -161,7 +163,7 @@ def save_rules(child_id: str, cleaned: dict) -> None:
             p = {**p, "role": ROLE, "parents": cleaned["parents"],
                  "daily_messages": cleaned["daily_messages"], "age_band": cleaned["age_band"],
                  "oversight": cleaned.get("oversight") or suggested_oversight(cleaned["age_band"])}
-            for key in ("quiet_hours", "daily_ai"):
+            for key in ("quiet_hours", "daily_ai", "notifications"):
                 if cleaned.get(key):
                     p[key] = cleaned[key]
                 else:
@@ -171,6 +173,10 @@ def save_rules(child_id: str, cleaned: dict) -> None:
             agent_config._save_settings(s)
             if was_full and p["oversight"] != "full":
                 forget_chats(child_id)  # out of full view, the chats kept go
+            if not p.get("notifications"):
+                # Not allowed (any more): their devices' notifications end now.
+                from core import web_push
+                web_push.forget_devices(child_id, web_push.ENDED_BY_PARENT)
             return
     raise ChildError("There's nobody with that id on this FreeHand.")
 
@@ -184,7 +190,7 @@ def make_member(person_id: str) -> None:
         if isinstance(p, dict) and str(p.get("id", "")).strip().lower() == person_id:
             entries[i] = {k: v for k, v in p.items()
                           if k not in ("parents", "quiet_hours", "daily_messages", "age_band",
-                                       "oversight", "daily_ai")}
+                                       "oversight", "daily_ai", "notifications")}
             entries[i]["role"] = "member"
             s["people"] = entries
             agent_config._save_settings(s)
@@ -645,10 +651,22 @@ async def _phone(parent_id: str, text: str) -> bool:
         return False
 
 
+def _notify(parent_id: str, title: str, body: str, tag: str, kind: str = "", urgent: bool = False) -> None:
+    """A notification on the parent's own devices (core/web_push.py), for
+    when it didn't reach their chat app. Brief: it shows on a locked screen,
+    where the child may read it too. Never in the way of the telling itself."""
+    try:
+        from core import web_push
+        web_push.send_soon(parent_id, title, body, url="/#command", tag=tag, urgent=urgent, kind=kind)
+    except Exception:
+        pass
+
+
 async def ask_parents(approval_id: int, what: str, child_id: Optional[str] = None) -> None:
     """A child is waiting: a note on each parent's console, and a message
     on their phone they can answer with /approve or /deny (Tracy's choice,
-    20 Nov 2026). An unanswered one is still never done."""
+    20 Nov 2026). An unanswered one is still never done. A parent with no
+    chat app is notified on their devices instead, without what it's for."""
     from core import people
     child_id = child_id or people.current()
     tell_parents(approval_id, what, child_id)
@@ -657,7 +675,9 @@ async def ask_parents(approval_id: int, what: str, child_id: Optional[str] = Non
             f"Reply /approve {approval_id} to let FreeHand do it, or /deny {approval_id}. "
             "If you don't answer, it isn't done.")
     for parent in parents_of(child_id):
-        await _phone(parent, text)
+        if not await _phone(parent, text):
+            _notify(parent, f"{child} is waiting for your yes", "Open FreeHand to see what for.",
+                    tag=f"child-{child_id}", kind="children", urgent=True)
 
 
 def parent_chat_matches(parent_id: str, source: str, caller_id: str) -> bool:
@@ -727,7 +747,11 @@ async def raise_alert(worry: str, about_a_parent, child_id: Optional[str] = None
             notices.add(text, title=f"FreeHand is worried about {name}", person=parent)
         except Exception:
             pass
-        await _phone(parent, text)
+        if not await _phone(parent, text):
+            # The child's name, not that FreeHand is worried (Tracy's choice, 20 Dec 2026):
+            # anyone who glances at the phone can read it. Not a kind a parent can switch off.
+            _notify(parent, f"Please open FreeHand about {name}", "There's a message for you.",
+                    tag=f"about-{child_id}", urgent=True)
     return {"told": True, "tell_the_person": (
         "Their parent has been told. Tell the child you've let their parent know, be kind, and give "
         "Childline: 116.")}
@@ -771,7 +795,9 @@ async def send_weekly_summaries(now: Optional[datetime] = None) -> int:
                 notices.add(text, title=f"{name}'s week with FreeHand", person=parent)
             except Exception:
                 pass
-            await _phone(parent, text)
+            if not await _phone(parent, text):
+                _notify(parent, f"{name}'s week with FreeHand", "Open FreeHand to read it.",
+                        tag=f"week-{child}", kind="children")
         sent += 1
     return sent
 

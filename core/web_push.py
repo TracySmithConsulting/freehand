@@ -216,6 +216,8 @@ def _conn() -> sqlite3.Connection:
         " service TEXT NOT NULL DEFAULT '',"
         " what TEXT NOT NULL)"
     )
+    # The kinds of notification a person has switched off (KINDS, below).
+    conn.execute("CREATE TABLE IF NOT EXISTS push_off (person TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (person, kind))")
     return conn
 
 
@@ -293,9 +295,84 @@ def forget_person(person_id: str) -> None:
     try:
         conn.execute("DELETE FROM push_devices WHERE person = ?", (person_id,))
         conn.execute("DELETE FROM push_record WHERE person = ?", (person_id,))
+        conn.execute("DELETE FROM push_off WHERE person = ?", (person_id,))
         conn.commit()
     finally:
         conn.close()
+
+
+def forget_devices(person_id: str, why: str) -> None:
+    """Switch notifications off on all of this person's devices, and note why."""
+    conn = _conn()
+    try:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT endpoint, person, device FROM push_devices WHERE person = ?", (person_id,))]
+    finally:
+        conn.close()
+    _forget(rows, why)
+
+
+# ── What each person wants to be notified about ──────────────────────
+# Everything, until they say otherwise. Their choice goes for all their
+# devices. A worry about a child isn't a kind: a parent with notifications
+# on is always told (core/children.py).
+
+KINDS = {
+    "yes": "When FreeHand needs my yes",
+    "notices": "A reminder, or a job's result",
+    "children": "When my child is waiting for my yes, and their weekly summary",
+    "answered": "When a parent has answered my request",
+}
+ENDED_BY_PARENT = "Notifications ended, because a parent switched them off."
+
+
+def kinds_for(person_id: str) -> list:
+    """The kinds that can reach this person: a child's own, or a grown-up's
+    (with their children's, if they're a parent)."""
+    from core import children
+    if children.is_child(person_id):
+        return ["notices", "answered"]
+    return ["yes", "notices"] + (["children"] if children.children_for(person_id) else [])
+
+
+def _off(person_id: str) -> set:
+    conn = _conn()
+    try:
+        return {r["kind"] for r in conn.execute("SELECT kind FROM push_off WHERE person = ?", (person_id,))}
+    finally:
+        conn.close()
+
+
+def choices(person_id: str) -> list[dict]:
+    """What this person can be notified about, and whether they want each."""
+    off = _off(person_id)
+    return [{"id": kind, "label": KINDS[kind], "on": kind not in off} for kind in kinds_for(person_id)]
+
+
+def choose(person_id: str, kind: str, on: bool) -> None:
+    """Switch one kind of notification on or off for this person."""
+    if kind not in kinds_for(person_id):
+        raise ValueError("FreeHand doesn't know that kind of notification.")
+    conn = _conn()
+    try:
+        if on:
+            conn.execute("DELETE FROM push_off WHERE person = ? AND kind = ?", (person_id, kind))
+        else:
+            conn.execute("INSERT OR IGNORE INTO push_off (person, kind) VALUES (?, ?)", (person_id, kind))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _may_tell(person_id: str, kind: str) -> bool:
+    """May this person be notified about this, now? A child only if a
+    parent has allowed it, and never in their quiet hours. Anyone, only
+    the kinds they haven't switched off."""
+    from core import children
+    if children.is_child(person_id):
+        if not children.rules(person_id)["notifications"] or children.in_quiet_hours(person_id):
+            return False
+    return not kind or kind not in KINDS or kind not in _off(person_id)
 
 
 def subscribe(person_id: str, subscription: dict, session: str = "", device: str = "") -> None:
@@ -444,11 +521,14 @@ def _post(endpoint: str, body: bytes, headers: dict) -> int:
         return e.code
 
 
-def _ready(person_id: str, title: str, body: str, url: str, tag: str) -> tuple:
+def _ready(person_id: str, title: str, body: str, url: str, tag: str, kind: str = "") -> tuple:
     """Who to tell and what to say: (devices, message). No devices, if
-    anything goes wrong: a notification is a courtesy, and what it's about
-    is waiting in FreeHand either way."""
+    this person isn't to be told about this (_may_tell), or if anything
+    goes wrong: a notification is a courtesy, and what it's about is
+    waiting in FreeHand either way."""
     try:
+        if not _may_tell(person_id, kind):
+            return [], b""
         message = json.dumps({"title": str(title)[:120], "body": str(body or "")[:300],
                               "url": str(url or "/")[:300], "tag": str(tag or "")[:60]},
                              ensure_ascii=False).encode("utf-8")
@@ -496,19 +576,22 @@ def _deliver(devices: list, message: bytes, urgent: bool) -> dict:
     return result
 
 
-def send(person_id: str, title: str, body: str = "", url: str = "/", tag: str = "", urgent: bool = False) -> dict:
+def send(person_id: str, title: str, body: str = "", url: str = "/", tag: str = "", urgent: bool = False,
+         kind: str = "") -> dict:
     """Notify every device this person switched notifications on for.
-    Returns how many were sent, were gone (and are now forgotten) or
-    failed. Never raises."""
-    devices, message = _ready(person_id, title, body, url, tag)
+    `kind` is one of KINDS, so a kind they've switched off isn't sent; ""
+    is always sent. Returns how many were sent, were gone (and are now
+    forgotten) or failed. Never raises."""
+    devices, message = _ready(person_id, title, body, url, tag, kind)
     return _deliver(devices, message, urgent)
 
 
-def send_soon(person_id: str, title: str, body: str = "", url: str = "/", tag: str = "", urgent: bool = False) -> None:
+def send_soon(person_id: str, title: str, body: str = "", url: str = "/", tag: str = "", urgent: bool = False,
+              kind: str = "") -> None:
     """send(), without making whoever asked wait for the notification
     services. Who to tell is looked up now; only the sending waits. With
     nobody to tell, nothing is started."""
-    devices, message = _ready(person_id, title, body, url, tag)
+    devices, message = _ready(person_id, title, body, url, tag, kind)
     if devices:
         threading.Thread(target=_deliver, args=(devices, message, urgent),
                          name="freehand-notify", daemon=True).start()
