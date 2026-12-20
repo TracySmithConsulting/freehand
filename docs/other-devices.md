@@ -195,6 +195,14 @@ is signed out by itself after 30 days without use.
 If you lose a phone, sign it out there. The phone never holds FreeHand's
 key, only its own sign-in, which stops working at once.
 
+The list also says which devices have **notifications on**. Under it,
+**What happened with notifications lately** shows when a device's
+notifications were switched on, switched off or ended, and why, and when
+one couldn't be sent. For example: "Notifications ended, because the device
+was signed out or its sign-in ran out." It never shows what a notification
+said. FreeHand keeps the latest 200 lines, and nothing about someone who
+has left.
+
 ## If it doesn't open
 
 - **The computer FreeHand runs on must be on and awake**, with FreeHand
@@ -215,6 +223,9 @@ key, only its own sign-in, which stops working at once.
   Services (set it to Automatic and start it), then run the installer
   again.
 - **"That sign-in link has been used or has run out":** make another.
+- **Notifications stopped on a device:** on the computer, open Phones and
+  other devices and look under **What happened with notifications lately**.
+  It says when they ended and why.
 - **No notifications arrive:** press **Send a test notification** at the
   bottom of FreeHand's page on that device. If nothing comes, check that
   the device's own settings allow notifications for FreeHand (or for the
@@ -261,6 +272,9 @@ key, only its own sign-in, which stops working at once.
   in the `push_devices` table, tied to the sign-in they were switched on
   with. `core/security.py` (a yes is needed) and `core/notices.py`
   (`deliver`) are where notifications are asked for. `sw.js` shows them.
+  The `push_record` table is the short record of what happened (`record()`;
+  the latest 200 lines; person, kind of device, whose service and what
+  happened, never the device's address at the service).
 - `FREEHAND_LISTEN`: the address FreeHand's port is published on in
   `compose.yml` and `install/compose.yml` (default `127.0.0.1`), also set
   by `freehand start --host`. FreeHand reads it to know whether devices on
@@ -275,7 +289,7 @@ key, only its own sign-in, which stops working at once.
 
 | Method | Path | What it does |
 |--------|------|--------------|
-| `GET` | `/api/other-devices` | The address, suggestions, and devices signed in (owner) |
+| `GET` | `/api/other-devices` | The address, suggestions, devices signed in (and whether each has notifications on), and what happened with notifications lately (owner) |
 | `POST` | `/api/other-devices/address` | Save or forget the address (owner) |
 | `POST` | `/api/other-devices/link` | A 15-minute, one-time sign-in link with its QR code; `{"send": true}` also sends it to the owner's own chat (owner) |
 | `DELETE` | `/api/other-devices/{person}/{device}` | Sign one device out (owner) |

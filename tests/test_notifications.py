@@ -376,3 +376,43 @@ def test_the_worker_still_keeps_nothing_of_what_it_shows():
     code = WORKER[WORKER.index("self.addEventListener('push'"):]
     for keeps in ("caches.", "indexedDB", "fetch("):
         assert keeps not in code, keeps
+
+
+# ── What the owner sees of it (Phones and other devices) ─────────────
+
+def test_the_owners_page_says_which_devices_have_notifications_on(owner):
+    thandi = people.add_person("Thandi")["id"]
+    phone, _ = signed_in(thandi, "iPhone, Safari")
+    tablet, _ = signed_in(thandi, "iPad, Safari")
+    phone.post("/api/push/subscribe", json={"subscription": subscription("phone")})
+    devices = {d["device"]: d["notifies"] for d in owner.get("/api/other-devices").json()["devices"]}
+    assert devices == {"iPhone, Safari": True, "iPad, Safari": False}
+    assert "(dev.notifies ? ' Notifications are on.' : '')" in PAGE
+
+
+def test_the_owners_page_says_what_happened_lately_newest_first_in_plain_words(owner):
+    thandi = people.add_person("Thandi")["id"]
+    phone, _ = signed_in(thandi)
+    mine = subscription("phone")
+    phone.post("/api/push/subscribe", json={"subscription": mine}, headers={"user-agent": "Mozilla/5.0 (Linux; Android 14) Chrome/130 Mobile"})
+    phone.post("/api/push/unsubscribe", json={"endpoint": mine["endpoint"]})
+    lately = owner.get("/api/other-devices").json()["notifications"]
+    assert [line["what"] for line in lately] == ["Notifications switched off on the device.", "Notifications switched on."]
+    assert set(lately[0]) == {"at", "name", "device", "what"} and lately[0]["name"] == "Thandi"
+    assert "Android" in lately[0]["device"]
+    assert "phone" not in str(lately).replace("Android phone", "") and "fcm" not in str(lately)   # never the device's address
+
+
+def test_only_the_owner_sees_the_record():
+    thandi = people.add_person("Thandi")["id"]
+    client, _ = signed_in(thandi)
+    assert client.get("/api/other-devices").status_code == 403
+
+
+def test_the_record_is_a_plain_list_tucked_away_on_the_owners_page():
+    section = PAGE[PAGE.index('<section id="other-devices"'):]
+    section = section[:section.index("</section>")]
+    assert "<summary>What happened with notifications lately</summary>" in section
+    assert '<ul id="od-notify-record"></ul>' in section and '<p id="od-notify-none" class="empty-state">Nothing yet.</p>' in section
+    assert "Never what a notification said." in section
+    assert "item.textContent = when + ': ' + line.name + ', ' + line.device + '. ' + line.what;" in PAGE   # text, never markup

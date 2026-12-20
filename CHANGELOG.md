@@ -131,7 +131,10 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   notification is locked for the one device and passed through that
   device's own notification service (Google's, Apple's, Mozilla's or
   Microsoft's), which can't read it. Not yet on a hosted FreeHand or a
-  child's sign-in. See [docs/other-devices.md](docs/other-devices.md) and
+  child's sign-in. The Phones and other devices page says which devices
+  have notifications on, and, under "What happened with notifications
+  lately", when a device's were switched on, switched off or ended, and
+  why. See [docs/other-devices.md](docs/other-devices.md) and
   the [privacy policy](PRIVACY.md).
 - **Devices on your network, if you choose.** `FREEHAND_LISTEN=0.0.0.0` in
   `.env` (Docker installs) or `freehand start --host 0.0.0.0` lets other

@@ -382,3 +382,111 @@ def test_sending_needs_nothing_freehand_in_docker_doesnt_have():
         elif isinstance(node, ast.ImportFrom) and node.module:
             used.add(node.module.split(".")[0])
     assert used - set(sys.stdlib_module_names) == {"cryptography", "core"}
+
+
+# ── A short record of what happened ──────────────────────────────────
+# A phone's notifications once stopped and nothing said why (Dec 2026).
+
+def whats(person=None):
+    return [line["what"] for line in web_push.record() if person in (None, line["person"])]
+
+
+def test_switching_on_and_off_is_noted_with_whose_device_and_never_its_address(service):
+    phone = Device()
+    web_push.subscribe("owner", phone.subscription, device="Android phone, Chrome")
+    web_push.unsubscribe("owner", phone.endpoint)
+    off, on = web_push.record()
+    assert (on["what"], off["what"]) == ("Notifications switched on.", "Notifications switched off on the device.")
+    assert on["person"] == "owner" and on["device"] == "Android phone, Chrome" and on["at"].endswith("Z")
+    kept = str(web_push.record())
+    assert "abc123" not in kept and "fcm.googleapis.com" not in kept and b64(phone.point) not in kept
+
+
+def test_the_page_saying_still_on_isnt_noted_each_time(service):
+    phone = Device()
+    for _ in range(5):
+        web_push.subscribe("owner", phone.subscription)
+    assert whats() == ["Notifications switched on."]
+
+
+def test_a_device_passing_to_someone_else_is_noted_as_theirs(service):
+    thandi = people.add_person("Thandi")["id"]
+    tablet = Device()
+    web_push.subscribe("owner", tablet.subscription)
+    web_push.subscribe(thandi, tablet.subscription, session=sessions.name_of(sessions.start(thandi, "iPad, Safari")))
+    assert whats(thandi) == ["Notifications switched on."]
+
+
+def test_a_service_saying_gone_is_noted_by_whose_service_it_was(service):
+    web_push.subscribe("owner", Device().subscription)
+    web_push.subscribe("owner", Device(endpoint="https://web.push.apple.com/abc").subscription)
+    service["answer"] = 410
+    web_push.send("owner", "x")
+    said = whats()
+    for whose in ("Google", "Apple"):
+        assert (f"Notifications ended, because {whose}'s notification service said this device "
+                "no longer has them.") in said
+
+
+def test_signing_out_is_noted_as_why_notifications_ended(service):
+    thandi = people.add_person("Thandi")["id"]
+    token = sessions.start(thandi, "iPhone, Safari")
+    web_push.subscribe(thandi, Device().subscription, session=sessions.name_of(token), device="iPhone, Safari")
+    sessions.end(token)
+    assert whats(thandi)[0] == "Notifications ended, because the device was signed out or its sign-in ran out."
+
+
+@pytest.mark.parametrize("answer, noted", [
+    (403, "A notification wasn't sent: Google's notification service answered 403."),
+    (500, "A notification wasn't sent: Google's notification service answered 500."),
+    (OSError("no internet"), "A notification wasn't sent: Google's notification service couldn't be reached."),
+    (RuntimeError("x"), "A notification wasn't sent: something went wrong in FreeHand (RuntimeError)."),
+])
+def test_a_notification_that_wasnt_sent_is_noted_with_why(service, answer, noted):
+    web_push.subscribe("owner", Device().subscription)
+    service["answer"] = answer
+    web_push.send("owner", "Phone the doctor", "a private line")
+    assert whats()[0] == noted
+    assert "doctor" not in str(web_push.record()) and "private" not in str(web_push.record())
+
+
+def test_a_service_down_all_afternoon_is_noted_once_not_every_time(service):
+    web_push.subscribe("owner", Device().subscription)
+    service["answer"] = 503
+    for _ in range(6):
+        web_push.send("owner", "x")
+    assert whats().count("A notification wasn't sent: Google's notification service answered 503.") == 1
+    service["answer"] = 201
+    assert web_push.send("owner", "x")["sent"] == 1 and len(whats()) == 2      # a notification that arrives isn't noted
+
+
+def test_the_record_keeps_only_the_latest(service, monkeypatch):
+    monkeypatch.setattr(web_push, "RECORD_KEPT", 6)
+    phone = Device()
+    for _ in range(5):
+        web_push.subscribe("owner", phone.subscription)
+        web_push.unsubscribe("owner", phone.endpoint)
+    assert len(web_push.record(100)) == 6 and whats()[0] == "Notifications switched off on the device."
+
+
+def test_nothing_about_someone_who_has_left_is_kept(service):
+    thandi = people.add_person("Thandi")["id"]
+    phone = Device()
+    web_push.subscribe(thandi, phone.subscription, session=sessions.name_of(sessions.start(thandi, "iPhone, Safari")))
+    web_push.subscribe("owner", Device(endpoint="https://fcm.googleapis.com/fcm/send/mine").subscription)
+    people.remove_person(thandi)
+    assert whats(thandi) == [] and not web_push.is_on(thandi, phone.endpoint)
+    assert whats("owner") == ["Notifications switched on."]
+
+
+def test_noting_going_wrong_never_stops_a_notification(service, monkeypatch):
+    import sqlite3
+
+    def broken(*a, **k):
+        raise sqlite3.OperationalError("disk full")
+    web_push.subscribe("owner", Device().subscription)
+    monkeypatch.setattr(web_push, "_note", broken)
+    service["answer"] = 500
+    assert web_push.send("owner", "x") == {"sent": 0, "gone": 0, "failed": 1}
+    service["answer"] = 410
+    assert web_push.send("owner", "x") == {"sent": 0, "gone": 1, "failed": 0}

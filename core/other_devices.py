@@ -252,15 +252,19 @@ async def send_link(person_id: str, url: str) -> Optional[str]:
 
 def page(port: int = DEFAULT_PORT) -> dict:
     """Everything the "Phones and other devices" page shows."""
-    from core import people, sessions
+    from core import people, sessions, web_push
     address = saved_address()
     where = sessions.code_destination(people.OWNER_ID)
     names = {p["id"]: p["name"] for p in people.list_people()}
+    # A device is named here by the start of its sign-in's name (sessions.devices).
+    notified = {name[:16] for name in web_push.sessions_on()}
     signed_in = []
     for person_id, name in names.items():
         for device in sessions.devices(person_id):
-            signed_in.append({**device, "person": person_id, "name": name})
+            signed_in.append({**device, "person": person_id, "name": name, "notifies": device["id"] in notified})
     signed_in.sort(key=lambda d: d["last_used"], reverse=True)
+    lately = [{"at": line["at"], "name": names.get(line["person"], "Someone"), "device": line["device"] or "A device",
+               "what": line["what"]} for line in web_push.record()]
     ts = tailscale(port)
     return {
         "address": address,
@@ -273,4 +277,5 @@ def page(port: int = DEFAULT_PORT) -> dict:
         "send_by": sessions.CHANNEL_NAMES[where[0]] if where else None,
         "link_minutes": LINK_MINUTES,
         "devices": signed_in,
+        "notifications": lately,
     }
