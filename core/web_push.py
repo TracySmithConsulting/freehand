@@ -207,7 +207,95 @@ def _conn() -> sqlite3.Connection:
         " device TEXT NOT NULL DEFAULT '',"
         " created_at TEXT NOT NULL)"
     )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS push_record ("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " at TEXT NOT NULL,"
+        " person TEXT NOT NULL,"
+        " device TEXT NOT NULL DEFAULT '',"
+        " service TEXT NOT NULL DEFAULT '',"
+        " what TEXT NOT NULL)"
+    )
     return conn
+
+
+# ── A short record of what happened ──────────────────────────────────
+# A phone's notifications once stopped and nothing said why (Dec 2026).
+# So FreeHand notes when a device's notifications are switched on, switched
+# off or ended, and when one couldn't be sent: when, whose device, what
+# kind of device, whose notification service, and what happened. Never the
+# device's address at the service, and never what a notification said.
+
+RECORD_KEPT = 200
+ON = "Notifications switched on."
+OFF = "Notifications switched off on the device."
+SIGNED_OUT = "Notifications ended, because the device was signed out or its sign-in ran out."
+GONE = "Notifications ended, because {service}'s notification service said this device no longer has them."
+REFUSED = "A notification wasn't sent: {service}'s notification service answered {status}."
+UNREACHED = "A notification wasn't sent: {service}'s notification service couldn't be reached."
+BROKE = "A notification wasn't sent: something went wrong in FreeHand ({error})."
+_WHOSE = (("googleapis.com", "Google"), ("apple.com", "Apple"), ("mozilla.com", "Mozilla"), ("windows.com", "Microsoft"))
+
+
+def _whose(endpoint: str) -> str:
+    """Whose notification service an address belongs to, by name."""
+    try:
+        host = (urlsplit(str(endpoint or "")).hostname or "").lower()
+    except ValueError:
+        host = ""
+    return next((name for end, name in _WHOSE if host == end or host.endswith("." + end)), "the browser")
+
+
+def _stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _note(conn: sqlite3.Connection, row, what: str, **details) -> None:
+    """Add a line to the record, on a connection the caller commits. `row`
+    is the device (person, device, endpoint). The same thing about the same
+    device, with nothing else in between, is noted once a day, so a service
+    that's down for an afternoon doesn't push everything else out."""
+    service = _whose(row["endpoint"])
+    what = what.format(service=service, **details)
+    person, device = row["person"], str(row["device"] or "")
+    last = conn.execute("SELECT what, at FROM push_record WHERE person = ? AND device = ? AND service = ? "
+                        "ORDER BY id DESC LIMIT 1", (person, device, service)).fetchone()
+    now = _stamp()
+    if last is not None and last["what"] == what and last["at"][:10] == now[:10]:
+        return
+    conn.execute("INSERT INTO push_record (at, person, device, service, what) VALUES (?, ?, ?, ?, ?)",
+                 (now, person, device, service, what))
+    conn.execute("DELETE FROM push_record WHERE id <= (SELECT MAX(id) FROM push_record) - ?", (RECORD_KEPT,))
+
+
+def record(limit: int = 30) -> list[dict]:
+    """What happened with notifications lately, newest first."""
+    conn = _conn()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT at, person, device, what FROM push_record ORDER BY id DESC LIMIT ?", (int(limit),))]
+    finally:
+        conn.close()
+
+
+def sessions_on() -> set:
+    """The sign-ins (named as in sessions.name_of) whose device has notifications on."""
+    conn = _conn()
+    try:
+        return {r["session"] for r in conn.execute("SELECT session FROM push_devices WHERE session != ''")}
+    finally:
+        conn.close()
+
+
+def forget_person(person_id: str) -> None:
+    """Someone has left this FreeHand: nothing about their devices is kept."""
+    conn = _conn()
+    try:
+        conn.execute("DELETE FROM push_devices WHERE person = ?", (person_id,))
+        conn.execute("DELETE FROM push_record WHERE person = ?", (person_id,))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def subscribe(person_id: str, subscription: dict, session: str = "", device: str = "") -> None:
@@ -225,14 +313,18 @@ def subscribe(person_id: str, subscription: dict, session: str = "", device: str
         encrypt(b"{}", p256dh, auth)
     except (ValueError, TypeError):
         raise ValueError("This browser's notification details aren't complete. Switch notifications on again.") from None
+    device = str(device or "")[:80]
     conn = _conn()
     try:
+        before = conn.execute("SELECT person FROM push_devices WHERE endpoint = ?", (endpoint,)).fetchone()
         conn.execute(
             "INSERT OR REPLACE INTO push_devices (endpoint, person, session, p256dh, auth, device, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (endpoint, person_id, str(session or ""), p256dh, auth, str(device or "")[:80],
-             datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")),
+            (endpoint, person_id, str(session or ""), p256dh, auth, device, _stamp()),
         )
+        # Not each time the page opens and says "still on": only when it's new, or now someone else's.
+        if before is None or before["person"] != person_id:
+            _note(conn, {"person": person_id, "device": device, "endpoint": endpoint}, ON)
         conn.commit()
     finally:
         conn.close()
@@ -240,12 +332,17 @@ def subscribe(person_id: str, subscription: dict, session: str = "", device: str
 
 def unsubscribe(person_id: str, endpoint: str) -> bool:
     """Switch notifications off for one of this person's devices."""
+    endpoint = str(endpoint or "").strip()
     conn = _conn()
     try:
-        cur = conn.execute("DELETE FROM push_devices WHERE person = ? AND endpoint = ?",
-                           (person_id, str(endpoint or "").strip()))
+        row = conn.execute("SELECT person, device, endpoint FROM push_devices WHERE person = ? AND endpoint = ?",
+                           (person_id, endpoint)).fetchone()
+        if row is None:
+            return False
+        conn.execute("DELETE FROM push_devices WHERE person = ? AND endpoint = ?", (person_id, endpoint))
+        _note(conn, row, OFF)
         conn.commit()
-        return cur.rowcount > 0
+        return True
     finally:
         conn.close()
 
@@ -259,15 +356,32 @@ def is_on(person_id: str, endpoint: str) -> bool:
         conn.close()
 
 
-def _forget(endpoints: list) -> None:
-    if not endpoints:
+def _forget(rows: list, why: str, **details) -> None:
+    """Forget these devices, and note why."""
+    if not rows:
         return
     conn = _conn()
     try:
-        conn.executemany("DELETE FROM push_devices WHERE endpoint = ?", [(e,) for e in endpoints])
+        for row in rows:
+            conn.execute("DELETE FROM push_devices WHERE endpoint = ?", (row["endpoint"],))
+            _note(conn, row, why, **details)
         conn.commit()
     finally:
         conn.close()
+
+
+def _noted(rows: list, what: str, **details) -> None:
+    """Note something about these devices, without ever being in the way."""
+    try:
+        conn = _conn()
+        try:
+            for row in rows:
+                _note(conn, row, what, **details)
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        log.exception("Could not note what happened with a notification")
 
 
 def _sorted(rows: list) -> list[dict]:
@@ -278,7 +392,7 @@ def _sorted(rows: list) -> list[dict]:
         person = row["person"]
         signed_in = (person == people.OWNER_ID) if not row["session"] else sessions.signed_in(row["session"], person)
         (keep if signed_in else gone).append(row)
-    _forget([row["endpoint"] for row in gone])
+    _forget(gone, SIGNED_OUT)
     return keep
 
 
@@ -287,7 +401,7 @@ def _devices(person_id: str) -> list[dict]:
     conn = _conn()
     try:
         rows = [dict(r) for r in conn.execute(
-            "SELECT endpoint, person, session, p256dh, auth FROM push_devices WHERE person = ?", (person_id,))]
+            "SELECT endpoint, person, session, p256dh, auth, device FROM push_devices WHERE person = ?", (person_id,))]
     finally:
         conn.close()
     return _sorted(rows)
@@ -300,7 +414,7 @@ def forget_signed_out() -> None:
     try:
         conn = _conn()
         try:
-            rows = [dict(r) for r in conn.execute("SELECT endpoint, person, session FROM push_devices")]
+            rows = [dict(r) for r in conn.execute("SELECT endpoint, person, session, device FROM push_devices")]
         finally:
             conn.close()
         _sorted(rows)
@@ -361,17 +475,22 @@ def _deliver(devices: list, message: bytes, urgent: bool) -> dict:
         except Exception as e:
             log.warning("A notification wasn't sent: %s", type(e).__name__)
             result["failed"] += 1
+            if isinstance(e, OSError):      # no internet, no answer in time, a name that can't be found
+                _noted([device], UNREACHED)
+            else:
+                _noted([device], BROKE, error=type(e).__name__)
             continue
         if 200 <= status < 300:
             result["sent"] += 1
         elif status in (404, 410):      # the service says this device's notifications no longer exist
-            gone.append(device["endpoint"])
+            gone.append(device)
             result["gone"] += 1
         else:
             log.warning("A notification service answered %s", status)
             result["failed"] += 1
+            _noted([device], REFUSED, status=status)
     try:
-        _forget(gone)
+        _forget(gone, GONE)
     except sqlite3.Error:
         log.exception("Could not forget a device whose notifications ended")
     return result

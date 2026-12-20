@@ -2299,6 +2299,13 @@
         <p class="hint">The computer FreeHand runs on signs itself in, so it isn't listed. A device is signed
           out by itself after 30 days without use.</p>
         <div id="od-devices" aria-live="polite"><p class="empty-state">Loading...</p></div>
+        <details class="stack-top">
+          <summary>What happened with notifications lately</summary>
+          <p class="hint">When a device's notifications were switched on, switched off or ended, and why, and when
+            one couldn't be sent. Newest first. Never what a notification said.</p>
+          <p id="od-notify-none" class="empty-state">Nothing yet.</p>
+          <ul id="od-notify-record"></ul>
+        </details>
       </div>
     </section>
 
@@ -8296,7 +8303,8 @@
             title.textContent = dev.name + ': ' + dev.device + (dev.this_one ? ' (this device)' : '');
             var meta = document.createElement('div');
             meta.className = 'task-meta';
-            meta.textContent = 'Signed in ' + niceDate(dev.signed_in) + '. Last used ' + niceDate(dev.last_used) + '.';
+            meta.textContent = 'Signed in ' + niceDate(dev.signed_in) + '. Last used ' + niceDate(dev.last_used) + '.' +
+              (dev.notifies ? ' Notifications are on.' : '');
             info.appendChild(title);
             info.appendChild(meta);
             var out = document.createElement('button');
@@ -8313,6 +8321,21 @@
             row.appendChild(info);
             row.appendChild(out);
             box.appendChild(row);
+          });
+        }
+        // What happened with notifications lately (core/web_push.py): when a
+        // device's were switched on, switched off or ended, and why.
+        function renderNotifications(lines) {
+          var list = el('od-notify-record');
+          list.textContent = '';
+          el('od-notify-none').hidden = lines.length > 0;
+          lines.forEach(function(line) {
+            var item = document.createElement('li');
+            var at = new Date(line.at);
+            var when = isNaN(at.getTime()) ? line.at
+              : at.toLocaleString(undefined, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+            item.textContent = when + ': ' + line.name + ', ' + line.device + '. ' + line.what;
+            list.appendChild(item);
           });
         }
         function render(d) {
@@ -8341,6 +8364,7 @@
           sendBtn.hidden = !d.send_by;
           sendBtn.textContent = d.send_by ? 'Send a link to my ' + d.send_by : '';
           renderDevices(d.devices || []);
+          renderNotifications(d.notifications || []);
         }
         function hideLink() {
           clearTimeout(linkTimer);

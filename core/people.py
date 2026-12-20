@@ -416,3 +416,5 @@ def remove_person(person_id: str) -> None:
     s["people"] = kept
     agent_config._save_settings(s)
     sessions.end_all(person_id)
+    from core import web_push
+    web_push.forget_person(person_id)
