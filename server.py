@@ -311,6 +311,7 @@ MEMBER_ROUTES = frozenset({
     # Notifications on the device they're using (core/web_push.py).
     ("GET", "/api/push/key"), ("POST", "/api/push/subscribe"),
     ("POST", "/api/push/unsubscribe"), ("POST", "/api/push/test"),
+    ("GET", "/api/push/choices"), ("POST", "/api/push/choices"),
 })
 
 SESSION_HEADER = "X-FreeHand-Session"
@@ -449,7 +450,9 @@ async def me(request: Request):
     return {"id": pid, "name": person["name"], "role": person["role"],
             "owner": pid == people.OWNER_ID, "session": bool(request.headers.get(SESSION_HEADER)),
             "ai_this_month": ai_use.used(pid)["runs"], "ai_per_month": ai_use.limit(pid),
-            "child": child, "what_parents_see": children.what_parents_see(pid) if child else ""}
+            "child": child, "what_parents_see": children.what_parents_see(pid) if child else "",
+            # A child's devices may have notifications only if a parent said so (the People page).
+            "may_notify": children.rules(pid)["notifications"] if child else True}
 
 
 # ── The People page (owner only: not in MEMBER_ROUTES) ───────────────
@@ -811,10 +814,11 @@ async def push_subscribe(body: dict, request: Request):
     """Switch notifications on for this device, or say it's still on (the
     page does that each time it opens, so they carry on after signing in again)."""
     from core import children, sessions, web_push
-    if children.is_child(_request_person(request)):
-        # Their parents haven't been asked about this yet (it tells Google
-        # or Apple that this device uses FreeHand), so not for now.
-        raise HTTPException(status_code=400, detail="Notifications aren't available on a child's sign-in yet.")
+    person = _request_person(request)
+    if children.is_child(person) and not children.rules(person)["notifications"]:
+        # It tells Google or Apple that this device uses FreeHand, so a
+        # parent decides (the People page).
+        raise HTTPException(status_code=400, detail="A parent hasn't allowed notifications for your sign-in. Ask them.")
     try:
         web_push.subscribe(_request_person(request), (body or {}).get("subscription"),
                            session=_push_session(request),
@@ -829,6 +833,25 @@ async def push_unsubscribe(body: dict, request: Request):
     from core import web_push
     web_push.unsubscribe(_request_person(request), str((body or {}).get("endpoint") or ""))
     return {"on": False}
+
+
+@app.get("/api/push/choices", dependencies=[Depends(require_api_key)])
+async def push_choices(request: Request):
+    """What this person can be notified about, and whether they want each."""
+    from core import web_push
+    return {"kinds": web_push.choices(_request_person(request))}
+
+
+@app.post("/api/push/choices", dependencies=[Depends(require_api_key)])
+async def push_choose(body: dict, request: Request):
+    """Switch one kind of notification on or off, on all this person's devices."""
+    from core import web_push
+    body = body or {}
+    try:
+        web_push.choose(_request_person(request), str(body.get("kind") or ""), body.get("on") is True)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"kinds": web_push.choices(_request_person(request))}
 
 
 @app.post("/api/push/test", dependencies=[Depends(require_api_key)])

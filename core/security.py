@@ -198,7 +198,7 @@ def _notify_devices() -> None:
             return
         # One tag for them all: three things waiting is one notification, not three alike.
         web_push.send_soon(person, "FreeHand needs your yes", "Open FreeHand to see what it's asking.",
-                           url="/#command", tag="approval", urgent=True)
+                           url="/#command", tag="approval", urgent=True, kind="yes")
     except Exception:
         log.exception("Could not notify a device about an approval")
 
@@ -422,7 +422,8 @@ def handle_approval(approval_id: int, action: str) -> dict:
     # A member can cancel a step on a shared account, not approve it
     # (core/member_limits.py).
     from core import member_limits
-    refusal = member_limits.approval_refusal(_get_approval(approval_id), action)
+    asked = _get_approval(approval_id)
+    refusal = member_limits.approval_refusal(asked, action)
     if refusal:
         raise ValueError(refusal)
     # Only one the current person may see (people.approvals_scope);
@@ -444,7 +445,24 @@ def handle_approval(approval_id: int, action: str) -> dict:
     if affected == 0:
         raise ValueError(f"Approval #{approval_id} not found or already processed")
 
+    _tell_the_child(asked)
     return {"status": new_status, "id": approval_id}
+
+
+def _tell_the_child(asked: Optional[dict]) -> None:
+    """A parent has answered their child's request: tell the child's own
+    device, if a parent allowed it notifications (core/web_push.py). Not
+    whether it was a yes: it shows on a locked screen. Not when the child
+    cancelled it themselves. Never in the way of the answer."""
+    try:
+        from core import children, people, web_push
+        child = (asked or {}).get("person")
+        if not child or child == people.current() or not children.is_child(child):
+            return
+        web_push.send_soon(child, "A parent has answered", "Open FreeHand to see.",
+                           url="/#command", tag="answered", kind="answered")
+    except Exception:
+        log.exception("Could not notify a child's device about an answer")
 
 
 def clear_pending_approvals(reason: str = "") -> int:

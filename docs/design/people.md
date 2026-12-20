@@ -375,6 +375,25 @@ In a sensible order:
      alerts a day.
    - **From a phone,** a parent answers with /approve or /deny, only from
      their own chat. Destructive steps still need the console.
+
+   **Decided and built (20 December 2026): notifications in a family**
+   (`core/web_push.py`, `core/children.py`; the guide is
+   [docs/other-devices.md](../other-devices.md)):
+   - **A parent's own device is notified** when their child is waiting for
+     a yes ("Lerato is waiting for your yes"), of the weekly summary, and
+     when FreeHand is worried. Only a parent whose chat app wasn't told:
+     nobody is told twice.
+   - **A worry shows as "Please open FreeHand about Lerato."** It names
+     the child and doesn't say FreeHand is worried, because a locked
+     screen can be read by anyone nearby, the child included. A parent
+     with notifications on is always told of a worry; the other kinds can
+     each be switched off.
+   - **A child's own device may be notified only if a parent ticks a box**
+     on the People page, which says that Google's or Apple's notification
+     service will then know the device uses FreeHand. The child is told
+     of their own reminders and that "A parent has answered" (not whether
+     it was a yes), never in their quiet hours. Unticking ends their
+     devices' notifications at once.
 8. **When someone leaves** (see below).
 
    **Built (November 2026)** (`core/leaving.py`). Remove on the People

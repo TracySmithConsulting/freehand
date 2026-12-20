@@ -140,12 +140,35 @@ switches it off again. Opened from its home-screen icon, FreeHand offers
 this once by itself.
 
 Each person switches on their own devices, and is told only about their
-own things. A child's sign-in can't have notifications yet.
+own things.
+
+**Choosing what you're notified about.** While a device's notifications
+are on, **What FreeHand notifies me about** appears under the button. Untick
+what you don't want: when FreeHand needs your yes, or a reminder or a job's
+result. Your choice goes for all your devices.
+
+**Parents.** A parent's device is also told when their child is waiting
+for a yes ("Lerato is waiting for your yes"), and of the child's weekly
+summary. That kind can be unticked too. When FreeHand is worried about a
+child, the parent's device shows "Please open FreeHand about Lerato."
+It doesn't say FreeHand is worried, or why, because the child may see the
+phone. A parent with notifications on is always told of a worry.
+
+**Children.** A child's own phone or tablet can't have notifications
+unless a parent allows it: on the People page, edit the child and tick
+**Their own phone or tablet may get notifications from FreeHand**. The
+child is then told when a reminder of theirs is due and when a parent has
+answered a request ("A parent has answered", not what the answer was),
+and never in their quiet hours. Untick the box and their devices stop
+being notified at once.
 
 **A notification is brief on purpose**, because it shows on a locked
 screen. It says "FreeHand needs your yes", never what for. For a reminder
 or a job it shows the name you gave it and nothing else. Press it to open
 FreeHand and see the rest.
+
+If you're asked for a yes in Telegram, Slack or WhatsApp, or a job's result
+is sent there, the device isn't notified as well: you've been told once.
 
 What it needs:
 
@@ -159,9 +182,6 @@ What it needs:
   open FreeHand afterwards.
 - **Not on a hosted FreeHand yet.** That comes with a later change to how a
   hosted FreeHand is signed in to.
-
-If you're asked for a yes in Telegram, Slack or WhatsApp, or a job's result
-is sent there, the device isn't notified as well: you've been told once.
 
 Signing a device out ends its notifications. Signing in again on the same
 device carries on where it left off.
@@ -272,6 +292,9 @@ has left.
   in the `push_devices` table, tied to the sign-in they were switched on
   with. `core/security.py` (a yes is needed) and `core/notices.py`
   (`deliver`) are where notifications are asked for. `sw.js` shows them.
+  `KINDS` are the kinds a person can switch off (kept in `push_off`); a
+  child is only ever notified if a parent allowed it and outside their
+  quiet hours (`_may_tell`).
   The `push_record` table is the short record of what happened (`record()`;
   the latest 200 lines; person, kind of device, whose service and what
   happened, never the device's address at the service).
@@ -298,3 +321,5 @@ has left.
 | `POST` | `/api/push/subscribe` | Switch notifications on for this device, or say they're still on: `{"subscription": ...}` as the browser gives it |
 | `POST` | `/api/push/unsubscribe` | Switch them off for this device: `{"endpoint": ...}` |
 | `POST` | `/api/push/test` | Send yourself a test notification |
+| `GET` | `/api/push/choices` | The kinds of notification you can get, and whether you want each |
+| `POST` | `/api/push/choices` | Switch one kind on or off, on all your devices: `{"kind": "notices", "on": false}` |
