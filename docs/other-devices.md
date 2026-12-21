@@ -67,10 +67,10 @@ the page.
 
 This way is for typing only. Phones don't allow the microphone or the
 camera on an address that doesn't start with https, and can't keep it as a
-full app. Anyone on the same Wi-Fi can open FreeHand's sign-in page, though
-they can't sign in without a link or a code, so don't do this on a network
-you share with people you don't know. Your computer's firewall may also
-ask whether to allow it.
+full app. Anyone on the same Wi-Fi can open FreeHand's sign-in page. It
+shows them nobody's name and they can't sign in without a link or a code,
+but don't do this on a network you share with people you don't know. Your
+computer's firewall may also ask whether to allow it.
 
 ### A hosted FreeHand
 
@@ -113,12 +113,17 @@ FreeHand offers this once on a phone or tablet. **Not now** puts the offer
 away for good; the steps above still work.
 
 **On an iPhone or iPad, the home-screen icon asks you to sign in once
-more.** It keeps its own sign-in, apart from the browser's. The sign-in
-screen shows the names of the people on this FreeHand: choose yours (there's
-nothing to type), press **Send me a code**, and type in the code that
+more.** It keeps its own sign-in, apart from the browser's. On the sign-in
+screen, type your name as FreeHand knows you (capital letters don't
+matter), press **Send me a code**, and type in the eight-digit code that
 arrives in your Telegram or WhatsApp. With no chat app linked, make a new
 link on the computer, send it to the phone, copy it there, and paste it
 under **I have a sign-in link**.
+
+The sign-in screen never lists who's on this FreeHand, and it answers the
+same way whatever name is typed, so someone who shouldn't be there learns
+nothing from it. If no code comes, check how your name is spelled. FreeHand
+sends one person at most ten codes a day.
 
 It then opens from its own icon, in its own window. It's still FreeHand's
 page: when the device can't get through to FreeHand's computer, a page

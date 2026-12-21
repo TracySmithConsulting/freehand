@@ -36,6 +36,13 @@ If they are absent, the existing first-party Meta connector remains available.
 See [docs/integrations/composio.md](integrations/composio.md) for the
 complete setup and hosted-deployment notes.
 
+### The list of FreeHand's addresses (`/docs`)
+
+The pages that list every address FreeHand answers at (`/docs`, `/redoc`
+and `/openapi.json`) are switched off, because they needed no key. To have
+them while working on FreeHand, set `FREEHAND_API_DOCS=1` before
+`freehand start`.
+
 ## CLI commands
 
 ```bash

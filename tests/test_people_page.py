@@ -157,6 +157,6 @@ def test_someone_added_can_sign_in_with_a_code(owner, monkeypatch):
     monkeypatch.setattr(notices, "_send", fake_send)
     owner.post("/api/people", json={"name": "Thandi", "telegram": ["555"]})
     raw = TestClient(app)
-    raw.post("/api/sign-in/code", json={"person": "thandi"})
-    code = re.search(r"\b(\d{6})\b", out[-1]).group(1)
-    assert raw.post("/api/sign-in/check", json={"person": "thandi", "code": code}).status_code == 200
+    raw.post("/api/sign-in/code", json={"name": "Thandi"})
+    code = "".join(re.search(r"\b(\d{4}) (\d{4})\b", out[-1]).groups())
+    assert raw.post("/api/sign-in/check", json={"name": "Thandi", "code": code}).status_code == 200

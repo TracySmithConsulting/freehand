@@ -1,4 +1,5 @@
 import json
+import os
 import secrets as _secrets
 import sqlite3
 import re
@@ -16,7 +17,7 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 from datetime import datetime, timezone
 from typing import Optional
-from fastapi import FastAPI, HTTPException, Request, Depends, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Depends, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, FileResponse, StreamingResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 import sys
@@ -88,10 +89,19 @@ try:
 except PackageNotFoundError:
     APP_VERSION = "0.1.0"
 
+# The pages that list every address FreeHand answers at (/docs, /redoc,
+# /openapi.json) needed no key, so anyone who could reach FreeHand could
+# read them. They're off unless someone working on FreeHand asks for them
+# with FREEHAND_API_DOCS=1.
+_API_DOCS = os.environ.get("FREEHAND_API_DOCS", "").strip().lower() in ("1", "true", "yes", "on")
+
 app = FastAPI(
     title="FreeHand API",
     description="Local AI agent system with Tailscale network access",
     version=APP_VERSION,
+    docs_url="/docs" if _API_DOCS else None,
+    redoc_url="/redoc" if _API_DOCS else None,
+    openapi_url="/openapi.json" if _API_DOCS else None,
 )
 
 # DB_PATH is imported from core.database (canonical vault/agent.db path)
@@ -392,31 +402,33 @@ def _request_person(request: Request) -> str:
 
 
 # ── Signing in as a person (core/sessions.py) ────────────────────────
-# These need no key: they're how someone without one gets in. On a hosted
-# FreeHand they're still behind the office password at the front door.
+# These need no key: they're how someone without one gets in. Strangers
+# can reach them (a hosted FreeHand, a shared Wi-Fi), so they tell them
+# nothing: nobody is listed, and the answer is the same whoever's name was
+# typed, whether or not there's such a person (core/sessions.py).
 
-@app.get("/api/sign-in/people")
-async def sign_in_people():
-    """Who can sign in, and where their code would be sent."""
-    from core import sessions
-    return {"people": sessions.who_can_sign_in()}
+def _typed_name(body: dict) -> str:
+    # "person" is what a page loaded before Dec 2026 still sends.
+    body = body if isinstance(body, dict) else {}
+    return str(body.get("name") or body.get("person") or "").strip()
 
 
 @app.post("/api/sign-in/code")
-async def sign_in_code(body: dict):
+async def sign_in_code(body: dict, later: BackgroundTasks):
     from core import sessions
-    result = await sessions.send_code(str((body or {}).get("person") or ""))
-    if result.get("error"):
-        raise HTTPException(status_code=400, detail=result["error"])
-    return result
+    name = _typed_name(body)
+    if not name:
+        raise HTTPException(status_code=400, detail="Type your name first.")
+    # Sent after answering, so how long the answer takes says nothing either.
+    later.add_task(sessions.ask_for_code, name)
+    return {"message": sessions.ASKED}
 
 
 @app.post("/api/sign-in/check")
 async def sign_in_check(body: dict, request: Request):
     from core import sessions
-    body = body or {}
-    result = sessions.check_code(str(body.get("person") or ""), str(body.get("code") or ""),
-                                 sessions.device_name(request.headers.get("user-agent", "")))
+    result = sessions.sign_in_with_code(_typed_name(body), str((body or {}).get("code") or ""),
+                                        sessions.device_name(request.headers.get("user-agent", "")))
     if result.get("error"):
         raise HTTPException(status_code=400, detail=result["error"])
     return result

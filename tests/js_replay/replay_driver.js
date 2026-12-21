@@ -123,7 +123,7 @@ async function main() {
     <section id="skills"><h2 id="skills-heading">Skills</h2><p id="skills-status"></p><ul id="skills-active"></ul><ul id="skills-draft"></ul><ul id="skills-archived"></ul><div id="skill-viewer"></div></section>
     <button type="button" id="voice-speak-btn">Speak</button><input type="checkbox" id="voice-read-aloud"><input type="checkbox" id="voice-conversation"><p id="voice-status"></p>
     <div id="signin-banner" role="alert" hidden><button type="button" id="signin-banner-settings">Go to Settings</button></div>
-    <section id="sign-in" hidden><h2 id="sign-in-heading">Sign in to FreeHand</h2><div id="sign-in-people"></div>
+    <section id="sign-in" hidden><h2 id="sign-in-heading">Sign in to FreeHand</h2><input id="sign-in-name">
       <button type="button" id="sign-in-send">Send me a code</button>
       <div id="sign-in-code-step" hidden><input id="sign-in-code"><button type="button" id="sign-in-check">Sign in</button></div>
       <p id="sign-in-message" role="status"></p></section>

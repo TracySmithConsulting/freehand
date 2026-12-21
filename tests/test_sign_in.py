@@ -5,6 +5,7 @@ code sent to her Telegram, and from then on the console is hers alone.
 """
 import re
 import sqlite3
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -35,6 +36,7 @@ def sent(monkeypatch):
     from core import notices
     monkeypatch.setattr(notices, "_send", fake_send)
     sessions._codes.clear()
+    sessions._sent.clear()
     save_settings(people=[THANDI, SAM], telegram_allow_from=["111"], owner_name="Tracy")
     return out
 
@@ -44,24 +46,26 @@ def owner():
     return TestClient(app, headers={"X-API-Key": get_or_create_api_key()})
 
 
-def _code(sent):
-    return re.search(r"\b(\d{6})\b", sent[-1][2]).group(1)
+def _code(sent, which=-1):
+    """The code in a message FreeHand sent: eight digits, in two halves."""
+    return "".join(re.search(r"\b(\d{4}) (\d{4})\b", sent[which][2]).groups())
 
 
 def sign_in(person, sent):
     raw = TestClient(app)
-    assert raw.post("/api/sign-in/code", json={"person": person}).status_code == 200
-    r = raw.post("/api/sign-in/check", json={"person": person, "code": _code(sent)})
+    assert raw.post("/api/sign-in/code", json={"name": person}).status_code == 200
+    r = raw.post("/api/sign-in/check", json={"name": person, "code": _code(sent)})
     assert r.status_code == 200, r.text
     return TestClient(app, headers={SESSION_HEADER: r.json()["session"]}), r.json()["session"]
 
 
 # ── Signing in ───────────────────────────────────────────────────────
 
-def test_the_sign_in_screen_lists_names_and_where_a_code_goes_but_no_numbers(sent):
-    listed = TestClient(app).get("/api/sign-in/people").json()["people"]
-    assert {p["id"]: p["code_by"] for p in listed} == {"owner": "Telegram", "thandi": "Telegram", "sam": None}
-    assert "555" not in str(listed) and "111" not in str(listed)
+def test_the_sign_in_screen_lists_nobody_and_a_code_goes_to_their_own_chat(sent):
+    """It listed everyone's names for anyone who could reach it (until Dec 2026)."""
+    assert TestClient(app).get("/api/sign-in/people").status_code == 404
+    where = {p: sessions.code_destination(p) for p in ("owner", "thandi", "sam")}
+    assert where == {"owner": ("telegram", "111"), "thandi": ("telegram", "555"), "sam": None}
 
 
 def test_a_code_to_her_telegram_signs_thandi_in(sent):
@@ -73,40 +77,126 @@ def test_a_code_to_her_telegram_signs_thandi_in(sent):
 
 def test_a_wrong_code_doesnt_and_five_wrong_tries_void_it(sent):
     raw = TestClient(app)
-    raw.post("/api/sign-in/code", json={"person": "thandi"})
+    raw.post("/api/sign-in/code", json={"name": "Thandi"})
     right = _code(sent)
-    wrong = "000000" if right != "000000" else "111111"
+    wrong = "00000000" if right != "00000000" else "11111111"
     for _ in range(sessions.CODE_TRIES):
-        assert raw.post("/api/sign-in/check", json={"person": "thandi", "code": wrong}).status_code == 400
+        assert raw.post("/api/sign-in/check", json={"name": "Thandi", "code": wrong}).status_code == 400
     # Even the right code doesn't work now.
-    assert raw.post("/api/sign-in/check", json={"person": "thandi", "code": right}).status_code == 400
+    assert raw.post("/api/sign-in/check", json={"name": "Thandi", "code": right}).status_code == 400
 
 
 def test_a_code_works_once(sent):
     raw = TestClient(app)
-    raw.post("/api/sign-in/code", json={"person": "thandi"})
+    raw.post("/api/sign-in/code", json={"name": "Thandi"})
     code = _code(sent)
-    assert raw.post("/api/sign-in/check", json={"person": "thandi", "code": code}).status_code == 200
-    assert raw.post("/api/sign-in/check", json={"person": "thandi", "code": code}).status_code == 400
+    assert raw.post("/api/sign-in/check", json={"name": "Thandi", "code": code}).status_code == 200
+    assert raw.post("/api/sign-in/check", json={"name": "Thandi", "code": code}).status_code == 400
 
 
 def test_a_new_code_only_once_a_minute(sent):
     raw = TestClient(app)
-    assert raw.post("/api/sign-in/code", json={"person": "thandi"}).status_code == 200
-    assert raw.post("/api/sign-in/code", json={"person": "thandi"}).status_code == 400
+    first = raw.post("/api/sign-in/code", json={"name": "Thandi"})
+    again = raw.post("/api/sign-in/code", json={"name": "Thandi"})
+    assert first.status_code == again.status_code == 200 and first.json() == again.json()  # the screen isn't told
     assert len(sent) == 1
 
 
 def test_a_code_is_never_sent_to_a_group(sent):
     save_settings(people=[{**THANDI, "telegram": ["-100123"]}])
     assert sessions.code_destination("thandi") is None
-    assert TestClient(app).post("/api/sign-in/code", json={"person": "thandi"}).status_code == 400
+    assert TestClient(app).post("/api/sign-in/code", json={"name": "Thandi"}).status_code == 200
     assert sent == []
 
 
 def test_someone_with_no_chat_is_told_to_ask_for_a_link(sent):
-    r = TestClient(app).post("/api/sign-in/code", json={"person": "sam"})
-    assert r.status_code == 400 and "sign-in link" in r.json()["detail"]
+    r = TestClient(app).post("/api/sign-in/code", json={"name": "Sam"})
+    assert r.status_code == 200 and "ask the owner for a sign-in link" in r.json()["message"]
+    assert sent == []
+
+
+# ── Strangers can reach the sign-in screen: it tells them nothing ────
+
+def test_asking_for_a_code_is_answered_the_same_whoever_was_named(sent):
+    """Thandi has a chat, Sam hasn't, and there's no Lerato: a stranger can't tell which."""
+    raw = TestClient(app)
+    answers = [raw.post("/api/sign-in/code", json={"name": name}) for name in ("Thandi", "Sam", "Lerato", "Thandi")]
+    assert {a.status_code for a in answers} == {200}
+    assert all(a.json() == {"message": sessions.ASKED} for a in answers)
+    assert [m[:2] for m in sent] == [("telegram", "555")]              # and only Thandi's chat heard from FreeHand
+    assert "Thandi" not in sessions.ASKED and "ask the owner for a sign-in link" in sessions.ASKED
+
+
+def test_a_wrong_code_is_answered_the_same_whoever_was_named(sent):
+    raw = TestClient(app)
+    raw.post("/api/sign-in/code", json={"name": "Thandi"})
+    answers = [raw.post("/api/sign-in/check", json={"name": name, "code": "00000000"})
+               for name in ("Thandi", "Sam", "Lerato", "")]
+    assert {a.status_code for a in answers} == {400}
+    assert {a.json()["detail"] for a in answers} == {sessions.NOT_THE_CODE}
+    # The last try of five is answered the same way too.
+    for _ in range(sessions.CODE_TRIES):
+        last = raw.post("/api/sign-in/check", json={"name": "Thandi", "code": "00000000"})
+    assert last.json()["detail"] == sessions.NOT_THE_CODE
+
+
+def test_the_name_is_typed_and_capitals_and_spaces_dont_matter(sent):
+    raw = TestClient(app)
+    raw.post("/api/sign-in/code", json={"name": "  tHANDI "})
+    r = raw.post("/api/sign-in/check", json={"name": "thandi", "code": _code(sent)})
+    assert r.status_code == 200 and r.json()["person"] == "thandi"
+    assert raw.post("/api/sign-in/code", json={"name": "  "}).json()["detail"] == "Type your name first."
+    assert sessions.named("Than") == [] and sessions.named("x" * 61) == []     # the whole name, nothing like it
+
+
+def test_two_people_with_the_same_name_each_get_their_own_code(sent):
+    save_settings(people=[THANDI, {"id": "thandi-2", "name": "Thandi", "role": "member", "telegram": ["777"]}])
+    raw = TestClient(app)
+    raw.post("/api/sign-in/code", json={"name": "Thandi"})
+    assert [m[:2] for m in sent] == [("telegram", "555"), ("telegram", "777")]
+    r = raw.post("/api/sign-in/check", json={"name": "Thandi", "code": _code(sent, 1)})
+    assert r.status_code == 200 and r.json()["person"] == "thandi-2"   # the code says which Thandi
+
+
+def test_a_code_has_eight_digits_and_can_be_typed_as_it_was_sent(sent):
+    raw = TestClient(app)
+    raw.post("/api/sign-in/code", json={"name": "Thandi"})
+    shown = re.search(r"code is (\d{4} \d{4})\. It works for 10 minutes\.", sent[-1][2]).group(1)
+    assert sessions.CODE_DIGITS == 8
+    assert raw.post("/api/sign-in/check", json={"name": "Thandi", "code": shown}).status_code == 200   # space and all
+
+
+def test_no_more_than_ten_codes_are_sent_to_someone_in_a_day(sent, monkeypatch):
+    """Anyone who knows a name can ask, and each code is a message to that person's chat."""
+    monkeypatch.setattr(sessions, "CODE_EVERY_SECONDS", 0)
+    raw = TestClient(app)
+    for _ in range(sessions.CODES_A_DAY + 3):
+        assert raw.post("/api/sign-in/code", json={"name": "Thandi"}).json() == {"message": sessions.ASKED}
+    assert len(sent) == sessions.CODES_A_DAY == 10
+    # The owner isn't held up by it, and tomorrow Thandi's are sent again.
+    raw.post("/api/sign-in/code", json={"name": "Tracy"})
+    assert sent[-1][:2] == ("telegram", "111")
+    real_now = sessions._now
+    monkeypatch.setattr(sessions, "_now", lambda: real_now() + timedelta(days=1))
+    raw.post("/api/sign-in/code", json={"name": "Thandi"})
+    assert sent[-1][:2] == ("telegram", "555")
+
+
+def test_a_page_loaded_before_the_change_can_still_sign_in(sent):
+    """It sends "person" and her id, where the page now sends "name" and what she typed."""
+    raw = TestClient(app)
+    assert raw.post("/api/sign-in/code", json={"person": "thandi"}).status_code == 200
+    assert raw.post("/api/sign-in/check", json={"person": "thandi", "code": _code(sent)}).status_code == 200
+
+
+def test_the_list_of_every_address_freehand_answers_at_is_switched_off():
+    """/docs, /redoc and /openapi.json needed no key (until Dec 2026)."""
+    import server
+    raw = TestClient(app)
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert raw.get(path).status_code == 404, path
+    assert server._API_DOCS is False
+    assert app.docs_url is None and app.redoc_url is None and app.openapi_url is None
 
 
 def test_whatsapp_when_theres_no_telegram(sent):

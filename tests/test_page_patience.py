@@ -172,9 +172,17 @@ def test_the_page_starts_by_asking_patiently_and_has_somewhere_to_say_so():
 
 def test_the_sign_in_screen_says_what_to_do_and_takes_a_pasted_link():
     """Someone at this screen on her phone asked "must I do anything?",
-    and couldn't type her name: it's a list to choose from."""
+    and couldn't type her name: it was a list to choose from. Now the name
+    is typed, so strangers who reach the screen aren't shown who's here."""
     screen = PAGE[PAGE.index('<section id="sign-in"'):PAGE.index('<p id="signed-in-as"')]
-    assert "Choose your name, then press Send me a code." in screen
+    assert "Type your name, then press Send me a code." in screen
+    assert '<label for="sign-in-name">Your name, as FreeHand knows you</label>' in screen
+    assert '<input type="text" id="sign-in-name" autocomplete="username"' in screen
+    assert "sign-in-people" not in PAGE and "/api/sign-in/people" not in PAGE and 'type = \'radio\'' not in screen
+    assert "postJson('/api/sign-in/code', { name: who })" in PAGE
+    assert "postJson('/api/sign-in/check', { name: typedName(), code: code })" in PAGE
+    assert "signInSay(d.message + ' Type the code in below.');" in PAGE     # FreeHand's own words, the same for everyone
+    assert 'id="sign-in-code" inputmode="numeric" autocomplete="one-time-code" maxlength="12"' in screen  # 8 digits and a space
     assert '<summary>I have a sign-in link</summary>' in screen
     assert '<label for="sign-in-link">The sign-in link</label>' in screen
     assert '<button type="button" id="sign-in-link-use">Sign in with the link</button>' in screen
