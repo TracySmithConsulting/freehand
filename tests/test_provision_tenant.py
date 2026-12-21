@@ -676,6 +676,26 @@ class TestComposeResolves:
         assert ("127.0.0.1", "8100") in published
         assert ("127.0.0.1", "8200") in published
 
+    def test_docker_passes_the_mailbox_on_exactly_and_only_to_freehand(self, server):
+        import subprocess
+        pt = server.pt
+        pt.provision("acme", "acme.example.com", 8100, False, "tenant")
+
+        def services():
+            proc = subprocess.run(["docker", "compose", "config", "--format", "json"],
+                                  cwd=str(pt.TENANTS_ROOT / "acme"), capture_output=True, text=True, timeout=180)
+            assert proc.returncode == 0, proc.stderr
+            return json.loads(proc.stdout)["services"]
+
+        assert "FREEHAND_MAIL_HOST" not in services()["freehand"]["environment"]     # none yet, and it still starts
+        pt.setup_mail()                                                             # afterwards: no new files needed
+        assert "--update all" in server.said()
+        found = services()
+        env = found.pop("freehand")["environment"]
+        assert env["FREEHAND_MAIL_PASSWORD"].replace("$$", "$") == HARD_PASSWORD     # config writes $ as $$
+        assert env["FREEHAND_MAIL_HOST"] == "smtp.example.com"
+        assert "FREEHAND_MAIL" not in json.dumps(found)
+
 
 def test_each_tenant_gets_its_own_locked_down_memory():
     """Nov 2026: every customer has their own Hindsight and memory volume,
@@ -1020,3 +1040,153 @@ def test_without_caddy_the_advice_is_one_that_works(tmp_path, monkeypatch):
     out = "\n".join(printed)
     assert "re-run provisioning" not in out
     assert "--setup-proxy" in out and "--destroy acme --confirm" in out
+
+
+# ── The mailbox sign-in codes come from (Dec 2026) ───────────────────────
+# One for the whole server, read by every tenant's FreeHand. How FreeHand
+# sends the codes is in tests/test_email_codes.py.
+
+
+HARD_PASSWORD = "pa$HOME ${X} #1 it's \"q\" \\n\\"
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    """A server of our own, with the answers for --setup-mail and a mail
+    server that takes everything."""
+    import types
+    from scripts import provision_tenant as pt
+    monkeypatch.setattr(pt, "TENANTS_ROOT", tmp_path / "tenants")
+    monkeypatch.setattr(pt, "BACKUP_ROOT", tmp_path / "backups")
+    monkeypatch.setattr(pt, "MAIL_FILE", tmp_path / "freehand-mail.env")
+    monkeypatch.setattr(pt, "hash_password", lambda: ("$2a$14$hash", "the-password"))
+    monkeypatch.setattr(pt, "port_in_use", lambda port: False)
+    s = types.SimpleNamespace(pt=pt, printed=[], sent=[], password=HARD_PASSWORD, why="",
+                              answers=["smtp.example.com", "", "codes@example.com", "tracy@example.com"])
+    monkeypatch.setattr(pt, "log", lambda msg: s.printed.append(msg))
+    monkeypatch.setattr("builtins.input", lambda prompt="": s.answers.pop(0))
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": s.password)
+    monkeypatch.setattr(pt, "try_mailbox", lambda settings, to: s.sent.append((dict(settings), to)) or s.why)
+    s.said = lambda: "\n".join(s.printed)
+    return s
+
+
+def test_the_mailbox_is_tried_then_kept(server):
+    assert server.pt.setup_mail() == 0
+    [(settings, to)] = server.sent
+    assert to == "tracy@example.com" and settings["FREEHAND_MAIL_PORT"] == "465"
+    assert settings["FREEHAND_MAIL_PASSWORD"] == HARD_PASSWORD
+    assert settings["FREEHAND_MAIL_FROM"] == "codes@example.com"
+    assert server.pt.MAIL_FILE.exists() and not list(server.pt.MAIL_FILE.parent.glob("*.new"))
+    if os.name != "nt":
+        assert server.pt.MAIL_FILE.stat().st_mode & 0o777 == 0o600
+    assert HARD_PASSWORD not in server.said() and "--update all" not in server.said()    # no clients yet
+
+
+def test_a_mailbox_that_doesnt_work_changes_nothing(server):
+    server.pt.MAIL_FILE.write_text("as it was", encoding="utf-8")
+    server.why = "FreeHand couldn't reach its mail server"
+    with pytest.raises(server.pt.ProvisionError, match="nothing was changed.\nFreeHand couldn't reach"):
+        server.pt.setup_mail()
+    assert server.pt.MAIL_FILE.read_text(encoding="utf-8") == "as it was"
+
+
+@pytest.mark.parametrize("answers, says", [
+    (["", "", "codes@example.com", ""], "mail server is needed"),
+    (["smtp.example.com", "mail", "codes@example.com", ""], "isn't a port number"),
+    (["smtp.example.com", "587", "", "codes@example.com", ""], "both needed"),
+    (["smtp.example.com", "587", "codes", "codes", ""], "'codes' isn't a full email address"),
+    (["smtp.example.com", "587", "codes@example.com", "tracy"], "'tracy' isn't a full email address"),
+])
+def test_a_mistake_in_the_mailbox_is_explained(server, answers, says):
+    server.answers = answers
+    with pytest.raises(server.pt.ProvisionError, match=says):
+        server.pt.setup_mail()
+    assert not server.pt.MAIL_FILE.exists() and server.sent == []
+
+
+def test_a_login_that_isnt_an_address_and_no_test_email(server):
+    server.answers = ["smtp.example.com", "587", "apikey", "codes@example.com", ""]
+    assert server.pt.setup_mail() == 0
+    assert server.sent == []
+    kept = server.pt.MAIL_FILE.read_text(encoding="utf-8")
+    assert 'FREEHAND_MAIL_USER="apikey"\n' in kept and 'FREEHAND_MAIL_FROM="codes@example.com"\n' in kept
+
+
+def test_the_test_email_goes_the_way_freehand_sends(monkeypatch):
+    """Through core/mail_out.py itself, and the reason comes back."""
+    import smtplib
+    from scripts import provision_tenant as pt
+    settings = {"FREEHAND_MAIL_HOST": "smtp.example.com", "FREEHAND_MAIL_PORT": "465",
+                "FREEHAND_MAIL_USER": "codes@example.com", "FREEHAND_MAIL_PASSWORD": "pw"}
+    monkeypatch.setenv("FREEHAND_MAIL_HOST", "mine.example.com")
+    seen = []
+
+    class Server:
+        def __init__(self, host, port, **kw):
+            seen.append((host, port))
+
+        def login(self, user, password):
+            seen.append((user, password))
+
+        def send_message(self, msg):
+            seen.append(msg["To"])
+
+        def quit(self):
+            pass
+
+    monkeypatch.setattr(smtplib, "SMTP_SSL", Server)
+    assert pt.try_mailbox(settings, "tracy@example.com") == ""
+    assert seen == [("smtp.example.com", 465), ("codes@example.com", "pw"), "tracy@example.com"]
+
+    def refuse(self, user, password):
+        raise smtplib.SMTPAuthenticationError(535, b"wrong password")
+
+    monkeypatch.setattr(Server, "login", refuse)
+    assert "wrong password" in pt.try_mailbox(settings, "tracy@example.com")
+    assert os.environ["FREEHAND_MAIL_HOST"] == "mine.example.com" and "FREEHAND_MAIL_USER" not in os.environ
+
+
+def test_a_client_gets_the_mailbox_and_their_way_back_in(server):
+    pt = server.pt
+    pt.setup_mail()
+    del server.printed[:]
+    assert pt.provision("acme", "acme.example.com", 8100, False, "tenant",
+                        owner_name="Thandi", owner_email="thandi@example.com") == 0
+    base = pt.TENANTS_ROOT / "acme"
+    settings = json.loads((base / "vault" / "settings.json").read_text(encoding="utf-8"))
+    assert settings["owner_name"] == "Thandi" and settings["owner_email"] == "thandi@example.com"
+    saved = (base / "WELCOME.txt").read_text(encoding="utf-8")
+    for welcome in (saved, server.said()):
+        assert "Hello Thandi," in welcome
+        assert "type your email address, thandi@example.com,\nand press Send me a code" in welcome
+    # FreeHand knows them as the owner, by that name and address.
+    from core import people
+    assert people.list_people(settings)[0] == {
+        "id": "owner", "name": "Thandi", "role": "owner", "email": "thandi@example.com"}
+    # The host's password is in none of the client's files.
+    for kept in base.rglob("*"):
+        if kept.is_file():
+            text = kept.read_text(encoding="utf-8", errors="replace")
+            assert HARD_PASSWORD not in text and "FREEHAND_MAIL_PASSWORD" not in text, kept.name
+    assert "can't send them a code by email" not in server.said()
+
+
+def test_without_a_mailbox_or_an_address_it_says_so(server):
+    pt = server.pt
+    assert pt.provision("acme", "acme.example.com", 8100, False, "tenant") == 0
+    said = server.said()
+    assert "the server has no mailbox yet (--setup-mail), and\n  no --owner-email was given" in said
+    assert "Send me a code" not in said and "Hello,\n" in said
+    # An address but no mailbox: the welcome doesn't promise a code.
+    assert pt.provision("beta", "beta.example.com", 8200, False, "tenant", owner_email="b@example.com") == 0
+    assert "Send me a code" not in (pt.TENANTS_ROOT / "beta" / "WELCOME.txt").read_text(encoding="utf-8")
+
+
+def test_the_owners_name_and_address_are_checked():
+    from scripts import provision_tenant as pt
+    assert pt.clean_owner("  Thandi   M ", " t@example.com ") == ("Thandi M", "t@example.com")
+    assert pt.clean_owner(None, None) == ("", "")
+    for name, address in (("", "thandi"), ("x" * 61, "")):
+        with pytest.raises(pt.ProvisionError):
+            pt.clean_owner(name, address)

@@ -20,6 +20,16 @@ python3 scripts/provision_tenant.py --setup-proxy
 It makes the shared `freehand-proxy` network and starts Caddy from
 `caddy/compose.yml` on ports 80 and 443. It needs nothing else set up first.
 
+Then give the server a mailbox to send sign-in codes from:
+
+```bash
+python3 scripts/provision_tenant.py --setup-mail
+```
+
+It asks for the mail server, port, user name and password, offers to send
+a test email, and saves nothing if that fails. See "The mailbox for sign-in
+codes" below.
+
 Then, for each client:
 
 1. **Pick a name, an address and a port.** For example `acme`,
@@ -31,8 +41,13 @@ Then, for each client:
 3. **One command** on the server:
 
    ```bash
-   python3 scripts/provision_tenant.py --customer acme --hostname acme.example.com --port 8100 --start
+   python3 scripts/provision_tenant.py --customer acme --hostname acme.example.com --port 8100 \
+     --owner-name "Thandi" --owner-email thandi@example.com --start
    ```
+
+   The name is what the client types to sign in, and the address is
+   where a code can be sent if their browser forgets them. Both can be
+   left out and set later on their People page.
 
    It writes the tenant, downloads FreeHand's published images (about
    1.8 GB the first time; later tenants share them), starts it, waits
@@ -52,8 +67,9 @@ own welcome setup, where they choose how it thinks, so no AI key is needed
 beforehand.
 
 **If the owner can't sign in:** the first link works once, within 7 days.
-If it ran out, or their browser has forgotten them and they have no chat
-app linked, make a new one and send it to them privately. It works once,
+If their browser has forgotten them, they type their email address at the
+sign-in screen and a code comes by email. If that isn't set up, or the
+first link ran out, make a new one and send it to them privately. It works once,
 within 24 hours:
 
 ```bash
@@ -271,6 +287,26 @@ So the script makes the owner's link:
   sent to Caddy or written in its log.
 - **Whoever opens it is the owner.** Send it privately, as you would the
   password.
+
+## The mailbox for sign-in codes
+
+One mailbox, the host's, sends every client's sign-in codes. `--setup-mail`
+keeps it in `~/freehand-mail.env`, readable only by you.
+
+- **Use a mailbox kept for this,** not your own. Each client's FreeHand runs
+  with its password, though it's in none of their files.
+- **Port 465 or 587.** The connection is always encrypted. Many providers
+  want an "app password".
+- **Changing it:** run `--setup-mail` again, then `--update all`, so that
+  clients who are already set up restart with it. `--update` also brings
+  the newest FreeHand.
+- **Without one,** everything else works. Codes go to chat apps only, and
+  the welcome message doesn't promise a code by email.
+- **Codes in the junk folder:** the address's domain needs its SPF and DKIM
+  records, which the mail provider explains.
+- **Older tenants:** one made before this change needs the
+  `freehand-mail.env` entry under `env_file` in its `compose.yml`, copied
+  from a new tenant's.
 
 ## WhatsApp
 

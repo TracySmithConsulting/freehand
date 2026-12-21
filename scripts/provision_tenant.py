@@ -38,6 +38,7 @@ Usage
 -----
     python scripts/provision_tenant.py --customer acme --hostname acme.example.com --port 8100 --start
     python scripts/provision_tenant.py --customer acme --hostname acme.example.com --port 8100 --dry-run
+    python scripts/provision_tenant.py --setup-mail         (once per server: the mailbox for sign-in codes)
     python scripts/provision_tenant.py --list
     python scripts/provision_tenant.py --update acme        (or --update all)
     python scripts/provision_tenant.py --sign-in-link acme  (the owner can't get in)
@@ -91,6 +92,9 @@ except ImportError:  # pragma: no cover
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TENANTS_ROOT = Path.home() / "freehand-tenants"
+# The mailbox every tenant's FreeHand sends sign-in codes from
+# (core/mail_out.py). The host's, so it's kept once, outside every vault.
+MAIL_FILE = Path.home() / "freehand-mail.env"
 BACKUP_ROOT = Path.home() / "freehand-key-backups"
 
 DEFAULT_BASE_PORT = 8100
@@ -418,7 +422,120 @@ def new_sign_in_link(customer: str) -> int:
     return 0
 
 
-def build_settings(provider: str, model: str, base_url: str, bridge_secret: str = "") -> dict:
+# ── The mailbox sign-in codes come from ─────────────────────────────────
+# One for the whole server, set with --setup-mail. Each tenant's compose
+# file reads MAIL_FILE straight into its FreeHand, so changing the mailbox
+# is one command and a restart, and no tenant's own files hold its password.
+
+
+def mail_out():
+    """core/mail_out.py by path: it needs only Python itself, and the rest
+    of FreeHand may not be installed where this script runs."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("freehand_mail_out", REPO_ROOT / "core" / "mail_out.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def build_mail_env(settings: dict[str, str]) -> str:
+    """MAIL_FILE. Quoted so that Docker Compose changes nothing in a
+    password: it would otherwise fill in $NAME and drop what follows a #."""
+    def quoted(value: str) -> str:
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"'
+
+    return (
+        "# The mailbox every client's FreeHand sends sign-in codes from.\n"
+        "# Made by: python3 scripts/provision_tenant.py --setup-mail\n"
+        "# Holds a password: keep it on this server only.\n"
+        + "".join(f"{name}={quoted(value)}\n" for name, value in settings.items() if value)
+    )
+
+
+def try_mailbox(settings: dict[str, str], to: str) -> str:
+    """Send a test email with these settings, the way FreeHand would.
+    Returns "" if the mail server took it, or why not."""
+    import logging
+
+    why: list[str] = []
+
+    class Keep(logging.Handler):
+        def emit(self, record):
+            why.append(record.getMessage())
+
+    mail = mail_out()
+    keep = Keep()
+    mail.log.addHandler(keep)
+    before = {name: os.environ.pop(name) for name in list(os.environ) if name.startswith("FREEHAND_MAIL_")}
+    os.environ.update(settings)
+    try:
+        sent = mail.send(to, "FreeHand can send email",
+                         "This is a test from the server that hosts FreeHand.\n\n"
+                         "Sign-in codes will come from this address.\n")
+    finally:
+        for name in settings:
+            os.environ.pop(name, None)
+        os.environ.update(before)
+        mail.log.removeHandler(keep)
+    return "" if sent else (why[-1] if why else "The settings aren't complete.")
+
+
+def setup_mail() -> int:
+    """--setup-mail: ask for the mailbox, try it, and keep it."""
+    import getpass
+
+    mail = mail_out()
+    log("The mailbox FreeHand sends sign-in codes from, the same one for every")
+    log("client on this server. Use one kept for this, not your own.\n")
+    host = input("Mail server (for example smtp.example.com): ").strip()
+    port = input("Port, 465 or 587 (Enter for 465): ").strip() or "465"
+    user = input("User name (usually the email address): ").strip()
+    password = getpass.getpass("Password (nothing shows while you type; many providers want an app password): ")
+    sender = "" if mail.is_address(user) else input("The address emails come from: ").strip()
+    if not host or any(c.isspace() for c in host):
+        raise ProvisionError("The mail server is needed, for example smtp.example.com. Nothing was changed.")
+    if not port.isdigit() or not 0 < int(port) < 65536:
+        raise ProvisionError(f"'{port}' isn't a port number. Nothing was changed.")
+    if not user or not password:
+        raise ProvisionError("The user name and password are both needed. Nothing was changed.")
+    if not mail.is_address(sender or user):
+        raise ProvisionError(f"'{sender}' isn't a full email address. Nothing was changed.")
+    settings = {"FREEHAND_MAIL_HOST": host, "FREEHAND_MAIL_PORT": port, "FREEHAND_MAIL_USER": user,
+                "FREEHAND_MAIL_PASSWORD": password, "FREEHAND_MAIL_FROM": sender or user}
+    to = input("Send a test email to (Enter to skip the test): ").strip()
+    if to:
+        if not mail.is_address(to):
+            raise ProvisionError(f"'{to}' isn't a full email address. Nothing was changed.")
+        log("Sending it...")
+        why = try_mailbox(settings, to)
+        if why:
+            raise ProvisionError(f"The test email wasn't sent, so nothing was changed.\n{why}")
+        log(f"The mail server took it. Check that it reached {to}, and look in the junk folder too.")
+    # Whole or not at all, and never readable by others.
+    coming = MAIL_FILE.with_name(MAIL_FILE.name + ".new")
+    write_secret_file(coming, build_mail_env(settings))
+    os.replace(coming, MAIL_FILE)
+    log(f"\nSaved in {MAIL_FILE}. New clients get it from now on.")
+    if load_tenants():
+        log("Clients you already have get it when they restart:")
+        log("  python3 scripts/provision_tenant.py --update all")
+    return 0
+
+
+def clean_owner(name: str | None, email: str | None) -> tuple[str, str]:
+    """The owner's name and email address as FreeHand keeps them."""
+    name = " ".join((name or "").split())
+    email = (email or "").strip()
+    if len(name) > 60 or any(ord(c) < 32 for c in name):
+        raise ProvisionError("--owner-name should be a name of at most 60 characters.")
+    if email and not mail_out().is_address(email):
+        raise ProvisionError(f"--owner-email '{email}' isn't a full email address, like thandi@example.com.")
+    return name, email
+
+
+def build_settings(provider: str, model: str, base_url: str, bridge_secret: str = "",
+                   owner_name: str = "", owner_email: str = "") -> dict:
     """A minimal settings.json. The customer fills in their own API key.
 
     ``bridge_secret`` is shared with this tenant's WhatsApp bridge (its
@@ -430,6 +547,12 @@ def build_settings(provider: str, model: str, base_url: str, bridge_secret: str 
     settings: dict = {"llm": llm}
     if bridge_secret:
         settings["bridge_secret"] = bridge_secret
+    # What the owner types at the sign-in screen, and where a code can go
+    # (core/people.py). They can change both on the People page.
+    if owner_name:
+        settings["owner_name"] = owner_name
+    if owner_email:
+        settings["owner_email"] = owner_email
     return settings
 
 
@@ -605,6 +728,10 @@ services:
     # there would have been handed to every tenant.
     env_file:
       - path: ./composio.env
+        required: false
+      # The mailbox sign-in codes come from: the host's, the same for every
+      # tenant (--setup-mail). Never in the vault, which is the client's.
+      - path: "{MAIL_FILE.as_posix()}"
         required: false
     volumes:
       - ./vault:/app/vault
@@ -1073,8 +1200,8 @@ per server.)
 ## If the owner can't sign in
 
 Their first sign-in link works once, within {FIRST_LINK_DAYS} days. If it ran out, or
-their browser has forgotten them and they have no chat app linked, make a
-new link (it works once, within {NEW_LINK_HOURS} hours) and send it to them privately:
+their browser has forgotten them and no code can reach them, make a new
+link (it works once, within {NEW_LINK_HOURS} hours) and send it to them privately:
 
     python scripts/provision_tenant.py --sign-in-link {customer}
 
@@ -1103,18 +1230,29 @@ Store that copy somewhere Tracy controls, not only on this box.
 """
 
 
-def build_welcome(hostname: str, auth_user: str, password: str = "", link: str = "") -> str:
+def build_welcome(hostname: str, auth_user: str, password: str = "", link: str = "",
+                  owner_name: str = "", owner_email: str = "") -> str:
     """The message to send a new client, in plain words: where their
     FreeHand is, how to sign in, what happens the first time, and the
     FreeHand app for help on their own computer. Without ``password`` or
     ``link`` it says they come separately (WELCOME.txt is kept that way;
-    only the hash of each is stored)."""
+    only the hash of each is stored). ``owner_email`` is given only when a
+    code can be sent there."""
     address = f"https://{hostname}" if hostname else "(its web address, once it has one)"
     secret = password or "(I'll send it to you separately)"
     first_link = link or "(I'll send it to you separately)"
+    if owner_email:
+        way_back = f"""FreeHand remembers the device you signed in on. If it ever asks you to
+sign in, type your email address, {owner_email},
+and press Send me a code. The code comes to you by email; look in the
+junk folder too. If that doesn't work, reply to this message and I'll
+send a new link."""
+    else:
+        way_back = """FreeHand remembers the device you signed in on. If it ever asks you to
+sign in and you can't, reply to this message and I'll send a new link."""
     return f"""Subject: Your FreeHand is ready
 
-Hello,
+Hello{' ' + owner_name if owner_name else ''},
 
 Your own FreeHand is ready. FreeHand is an assistant you talk to in your
 own words: it can answer questions, read and write emails, keep your
@@ -1134,8 +1272,7 @@ The first time, FreeHand asks your name and helps you choose how it
 thinks. The free choice works well to start with; it explains each
 step. After that, just type (or say) what you'd like.
 
-FreeHand remembers the device you signed in on. If it ever asks you to
-sign in and you can't, reply to this message and I'll send a new link.
+{way_back}
 
 To let FreeHand help on your own Windows computer too (optional):
   1. Download the FreeHand app: {APP_DOWNLOAD}
@@ -1307,6 +1444,8 @@ def provision(
     connect_hostname: str = "",
     start: bool = False,
     from_source: bool = False,
+    owner_name: str = "",
+    owner_email: str = "",
 ) -> int:
     oc_port = freehand_port + 1
     if hostname and not connect_hostname:
@@ -1340,6 +1479,8 @@ def provision(
         f"hostname:    {hostname or '(none - no TLS, no auth vhost)'}",
         f"connect:     {connect_hostname or '(none)'} (OpenConnector console)",
         f"auth user:   {auth_user}",
+        f"owner:       {owner_name or '(no name given)'}, {owner_email or 'no email address'}",
+        f"mailbox:     {MAIL_FILE if MAIL_FILE.exists() else 'none (--setup-mail), so no sign-in codes by email'}",
         "fernet key:  generated (never printed)",
         f"backups to:  {BACKUP_ROOT / customer}",
         f"compose:     {base / 'compose.yml'} (self-contained)",
@@ -1385,7 +1526,7 @@ def provision(
     # 3. Settings skeleton. The customer supplies their own LLM key.
     # One secret, shared by this tenant's FreeHand and WhatsApp bridge.
     bridge_secret = secrets.token_urlsafe(32)
-    settings = build_settings("openai", "gpt-4o-mini", "", bridge_secret)
+    settings = build_settings("openai", "gpt-4o-mini", "", bridge_secret, owner_name, owner_email)
     write_secret_file(vault / "settings.json", json.dumps(settings, indent=2))
 
     # 3b. The owner's first sign-in link. Without it they'd stop at the
@@ -1465,7 +1606,9 @@ def provision(
 
     # 8. The welcome message for the client. Kept without the password
     #    (only its hash is stored); the one printed below has it.
-    (base / "WELCOME.txt").write_text(build_welcome(hostname, auth_user), encoding="utf-8")
+    code_to = owner_email if MAIL_FILE.exists() else ""
+    (base / "WELCOME.txt").write_text(
+        build_welcome(hostname, auth_user, owner_name=owner_name, owner_email=code_to), encoding="utf-8")
 
     try:
         os.chmod(vault, 0o700)
@@ -1501,6 +1644,13 @@ def provision(
     log("shown ONCE. If it runs out or gets lost, make another:")
     log(f"  python3 scripts/provision_tenant.py --sign-in-link {customer}")
 
+    if not code_to:
+        missing = ["the server has no mailbox yet (--setup-mail)"] if not MAIL_FILE.exists() else []
+        if not owner_email:
+            missing.append("no --owner-email was given (they can add it on the People page)")
+        log("\nIf their browser forgets them, FreeHand can't send them a code by email:")
+        log("  " + ", and\n  ".join(missing) + ".")
+
     if connect_hostname:
         log(f"\nDNS: point both {hostname} and {connect_hostname} at this box.")
 
@@ -1511,7 +1661,8 @@ def provision(
         log("\n" + "-" * 70)
         log("The message to send the client (also saved, without the password")
         log(f"or the link, as {base / 'WELCOME.txt'}):\n")
-        log(build_welcome(hostname, auth_user, auth_password if hashed else "", first_link))
+        log(build_welcome(hostname, auth_user, auth_password if hashed else "", first_link,
+                          owner_name, code_to))
         log("-" * 70)
     return 0
 
@@ -1618,6 +1769,7 @@ def list_tenants() -> int:
         host = meta["hostname"] or "-"
         log(f"  {name:<22} {str(port):<6} {running:<8} {key:<8} {auth:<9} {host}")
     log(f"\n  {len(tenants)} tenant(s).")
+    log(f"  Mailbox for sign-in codes: {MAIL_FILE if MAIL_FILE.exists() else 'none yet (--setup-mail)'}")
     return 0
 
 
@@ -1672,6 +1824,19 @@ def main() -> int:
         help="Once per server: the shared network and Caddy (caddy/compose.yml)",
     )
     parser.add_argument(
+        "--setup-mail",
+        action="store_true",
+        help="Once per server: the mailbox every client's sign-in codes come from",
+    )
+    parser.add_argument(
+        "--owner-name",
+        help="The client's own name, as they'll type it to sign in",
+    )
+    parser.add_argument(
+        "--owner-email",
+        help="The client's email address, where a sign-in code can be sent",
+    )
+    parser.add_argument(
         "--sign-in-link",
         metavar="CUSTOMER",
         help="A new one-time sign-in link for a tenant's owner who can't get in",
@@ -1688,6 +1853,16 @@ def main() -> int:
 
     if args.setup_proxy:
         return setup_proxy()
+
+    if args.setup_mail:
+        try:
+            return setup_mail()
+        except ProvisionError as exc:
+            log(f"ERROR: {exc}")
+            return 2
+        except (EOFError, KeyboardInterrupt):
+            log("\nStopped. Nothing was changed.")
+            return 2
 
     if args.sign_in_link:
         try:
@@ -1717,6 +1892,7 @@ def main() -> int:
         customer = normalise_customer(args.customer)
         hostname = normalise_hostname(args.hostname)
         connect_hostname = normalise_hostname(args.connect_hostname)
+        owner_name, owner_email = clean_owner(args.owner_name, args.owner_email)
         if connect_hostname and connect_hostname == hostname:
             raise ProvisionError(
                 "--connect-hostname must differ from --hostname: the "
@@ -1724,7 +1900,7 @@ def main() -> int:
             )
         return provision(
             customer, hostname, args.port, args.dry_run, args.auth_user,
-            connect_hostname, args.start, args.from_source,
+            connect_hostname, args.start, args.from_source, owner_name, owner_email,
         )
     except ProvisionError as exc:
         log(f"ERROR: {exc}")
