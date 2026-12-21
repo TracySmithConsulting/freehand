@@ -733,7 +733,7 @@ def test_provisioning_writes_the_welcome_and_can_start_it(tmp_path, monkeypatch)
 
     base = tmp_path / "tenants" / "acme"
     saved = (base / "WELCOME.txt").read_text(encoding="utf-8")
-    assert "https://acme.example.com" in saved.split() and "#sign-in=" not in saved
+    assert re.search(r"^ *https://acme\.example\.com$", saved, re.M) and "#sign-in=" not in saved
     out = "\n".join(printed)
     assert "assword" not in out
     compose_calls = [c for c, cwd in calls if c[:2] == ["docker", "compose"]]
