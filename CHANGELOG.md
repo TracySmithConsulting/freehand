@@ -147,6 +147,19 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   [docs/other-devices.md](docs/other-devices.md)); without one, nothing
   changes. The sign-in screen still answers the same way whatever is
   typed.
+- **Notifications work on a hosted FreeHand.** Switch them on at the bottom
+  of FreeHand's page, as anywhere else. While a hosted FreeHand is stopped
+  or starting, its address now says so in plain words, instead of showing an
+  empty page.
+- **FreeHand no longer stalls while another part of it is stopped or
+  starting.** Opening the page could hold everyone up for 4 to 12 seconds
+  while it looked for OpenConnector or the WhatsApp part.
+- **Notifications that are on no longer show as off** just after the browser
+  was started.
+- **Connecting apps on a hosted FreeHand needs no password.** The `connect.`
+  address only lets a finished connection come back, and the rest of it is
+  closed. An app that isn't set up yet says who to ask, instead of opening a
+  page nobody could sign in to.
 - **No more password box in front of a hosted FreeHand.** People sign in to
   FreeHand itself, which works better on phones and lets notifications work.
   Someone who keeps guessing is made to wait. Whoever hosts it moves an

@@ -413,7 +413,8 @@ def test_no_step_of_switching_on_or_off_can_wait_for_ever():
                  "within(10, sub.unsubscribe(), SLOW_BROWSER)"):
         assert step in off, step
     # Nothing in the browser is asked for without a limit.
-    assert code.count("pushManager.getSubscription()") == code.count("within(10, worker.pushManager.getSubscription()") == 3
+    assert code.count("pushManager.getSubscription()") == 3
+    assert code.count("within(10, worker.pushManager.getSubscription()") == 2 and "within(10, asked, SLOW_BROWSER)" in code
     assert code.count("pushManager.subscribe(") == 1 and code.count("sub.unsubscribe()") == 2
     for words in ("FreeHand took too long to answer. Try again in a moment.",
                   "This browser took too long to answer. Try again in a moment.",
@@ -431,6 +432,17 @@ def test_switching_off_says_so_only_when_it_happened():
 
 def test_the_switch_is_still_offered_when_the_browser_doesnt_say_how_things_stand():
     assert ".catch(function() { if (worker) showState(); });" in notify_code()
+
+
+def test_a_browser_that_answers_late_still_counts():
+    """Just started, Chrome took 18 seconds to say notifications were on. The
+    page had stopped listening after 10, and said they were off."""
+    code = notify_code()
+    late = code[code.index("var before = presses;"):code.index(".catch(function() { if (worker) showState(); });")]
+    assert "within(10, asked, SLOW_BROWSER).then(carryOn, function() {" in late
+    # The switch is offered meanwhile; a press since then wins.
+    assert late.index("showState();\n              return asked.then(") > 0
+    assert "return asked.then(function(sub) { return presses === before ? carryOn(sub) : null; });" in late
 
 
 def test_the_offer_from_the_home_screen_can_be_put_away_and_comes_once():

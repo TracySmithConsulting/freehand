@@ -36,8 +36,8 @@ Then, for each client:
    `acme.example.com` and `8100` (each tenant takes the port and the
    next one; `--list` shows which are used).
 2. **Point the address at the server:** two DNS records,
-   `acme.example.com` and `connect.acme.example.com` (where the client
-   connects email and calendars).
+   `acme.example.com` and `connect.acme.example.com` (where the client's
+   browser comes back to after connecting email and calendars).
 3. **One command** on the server:
 
    ```bash
@@ -57,11 +57,9 @@ Then, for each client:
 4. **Back up the key copy** it names, somewhere you control.
 5. **Send the welcome.** The end of the output is a ready-made message
    for the client: the link that signs them in the first time, their
-   address, what happens the first time, the user name and password for
-   connecting apps, and the
-   FreeHand app for help on their own computer. It's also saved as
-   `WELCOME.txt`, without the link or the password (only a hash of each
-   is kept), for sending those separately.
+   address, what happens the first time, and the FreeHand app for help on their own computer. It's also saved as
+   `WELCOME.txt`, without the link (only its hash is kept), for sending
+   that separately. There are no passwords to pass on.
 
 The link signs the client in as the owner, and their FreeHand opens at its
 own welcome setup, where they choose how it thinks, so no AI key is needed
@@ -114,7 +112,7 @@ That creates, under `~/freehand-tenants/acme-corp/`:
 | `vault/sign-in-links.json` | The hash of the owner's sign-in link, until FreeHand takes it in (see below) |
 | `Caddyfile.site` | The tenant's vhost: TLS, what's closed, access log |
 | `TENANT.md` | Human-readable summary of the tenant |
-| `WELCOME.txt` | The message for the client, without the password |
+| `WELCOME.txt` | The message for the client, without the link |
 
 The Fernet key is also copied to `~/freehand-key-backups/<customer>/`.
 **Store that copy somewhere you control, not only on the box** - losing the
@@ -192,7 +190,17 @@ still there, for checking a tenant from the server itself.
 FreeHand itself ([the front door](../design/hosted-front-door.md)). Caddy
 passes everything on except what only FreeHand's own parts use, which it
 answers with 404: `/internal/`, `/api/gateway/whatsapp` and
-`/api/console-key`. The `connect.` address does still have a password.
+`/api/console-key`.
+
+**Notifications work without any set-up.** Each person switches them on for
+their own device, at the bottom of FreeHand's page ([how it
+works](../other-devices.md)). The server only needs to reach the internet:
+FreeHand hands each one, sealed, to Google, Apple, Mozilla or Microsoft.
+
+**While a client's FreeHand is stopped or starting,** Caddy shows a page
+that says so in plain words and opens FreeHand as soon as it answers
+(`caddy/away.html`, copied into each client's site). After changing that
+page, run `--open-front-door <customer>` for each client.
 
 **The address is only added once FreeHand is ready for it.** `--start` and
 `--open-front-door` ask that tenant's FreeHand first (`front_door` in its
@@ -215,13 +223,30 @@ from the request). Register `https://<hostname>/api/integrations/<service>/callb
 with each OAuth provider. Tenants provisioned earlier: add that line to their
 `.env` and to the `freehand` service environment, then recreate the container.
 
-**Two DNS records per tenant.** The OpenConnector console, where customers
-connect apps such as Slack, gets its own address: `connect.<hostname>` by
-default, or `--connect-hostname`. It sits behind the password. Point
-both `<hostname>` and `connect.<hostname>` at the box. (The console used to
-be linked at FreeHand's own address, where Caddy only serves FreeHand, so
-customers got "not found". It can't share FreeHand's address under a path,
-because both use `/api` and the site root.)
+**Two DNS records per tenant.** `connect.<hostname>` (or
+`--connect-hostname`) belongs to OpenConnector, which holds the client's
+connections to Gmail, calendars and so on. Point both `<hostname>` and
+`connect.<hostname>` at the box.
+
+**The connect address lets one page through.** FreeHand starts each
+connection itself. The client's browser goes to Google (or whoever) and
+comes back to `/oauth/callback` there, which only works for a connection
+that was just started. Everything else answers 404. Before 21 December 2026
+the whole address was behind a password, and OpenConnector's console
+couldn't be signed in to through it: both use the same header.
+
+**You set apps up in OpenConnector from the server itself.** For an app the
+client signs in to, such as Google, OpenConnector first needs your app's
+client ID and secret. On your own computer:
+
+```bash
+ssh -L 8101:127.0.0.1:8101 you@your-server
+```
+
+Leave that open and go to `http://localhost:8101` (the tenant's port plus
+one). The token it asks for is `OC_ADMIN_TOKEN` in the tenant's `.env`. Give
+Google the address it shows, `https://connect.<hostname>/oauth/callback`.
+Until an app is set up, a client who tries to connect it is told to ask you.
 
 **Composio: one project per customer.** A Composio API key can act on every
 account connected in its Composio project. So never give tenants your own
@@ -237,23 +262,6 @@ images built from the operator's checkout carried the operator's `.env`
 (Composio key included) into every tenant's image. Rebuild existing tenant
 images (`docker compose up -d --build`) to drop it.
 
-**`basicauth` is deprecated.** Use `basic_auth`. Caddy 2 logs a
-deprecation warning on every load otherwise.
-
-### Password hashing
-
-The basic-auth password is hashed by Caddy itself (`caddy hash-password`),
-so the hash is guaranteed to be one Caddy accepts - no second bcrypt
-implementation to drift out of sync.
-
-The plaintext is passed to Caddy on **stdin**, never as a command-line
-argument. On a shared VPS, argv is visible to every local user via `/proc`.
-
-If the Caddy container is not running, the script still completes: it
-writes the plaintext to `vault/basic-auth.txt` (mode 0600) and tells you to
-hash it later. `provision_tenant.py --list` then reports that tenant as
-`HASH PENDING` rather than pretending it is ready.
-
 ## Security notes
 
 - The Fernet key is written with mode `0600` **at creation time** (via
@@ -263,8 +271,6 @@ hash it later. `provision_tenant.py --list` then reports that tenant as
   express POSIX permissions, so the script warns loudly instead.
 - The encryption key never appears in the Caddyfile, the `.env`, the
   `TENANT.md`, or any log output.
-- The basic-auth password is shown once, at provision time, because you have
-  to hand it to the customer. Only the hash is stored.
 - Non-ASCII customer names are rejected: Docker container names may only
   contain `[a-z0-9_.-]`, and `str.isalnum()` is Unicode-aware, so "café"
   would otherwise pass validation and fail at `docker compose up` with a
@@ -334,8 +340,8 @@ It adds what's missing to their `compose.yml`, brings the newest FreeHand,
 asks it whether it's ready, and only then changes their address in Caddy.
 If anything goes wrong, the password stays on. What was there before is
 kept beside it as `compose.yml.before` and `Caddyfile.site.before`; changes
-made by hand to `Caddyfile.site` need making again. The `connect.` address
-keeps its user name and password. `--list` shows who still has a password
+made by hand to `Caddyfile.site` need making again. The password goes from
+the `connect.` address too. `--list` shows who still has a password
 in front.
 
 Tell the client first: the next time, FreeHand may ask them to sign in.
@@ -417,7 +423,7 @@ Through Caddy (after the vhost is installed and Caddy reloaded):
 curl -s -o /dev/null -w "%{http_code}\n" https://acme.example.com/                 # 200
 curl -s -o /dev/null -w "%{http_code}\n" https://acme.example.com/api/me           # 401 without a sign-in
 curl -s -o /dev/null -w "%{http_code}\n" https://acme.example.com/api/console-key  # 404, closed
-curl -s -o /dev/null -w "%{http_code}\n" https://connect.acme.example.com/         # 401 without the password
+curl -s -o /dev/null -w "%{http_code}\n" https://connect.acme.example.com/         # 404, closed
 ```
 
 The per-tenant access log is at `/var/log/caddy/<customer>.log` inside the
@@ -430,8 +436,8 @@ pytest tests/test_provision_tenant.py -v
 ```
 
 The suite covers the behaviours above - self-contained compose, port
-isolation between two tenants, argv-free password hashing, `0600` at
-creation, `auto_https` left on, `basic_auth` over `basicauth`, ASCII-only
+isolation between two tenants, `0600` at creation, `auto_https` left on,
+what Caddy closes, ASCII-only
 names, and `--destroy` stopping containers before deleting files. Two tests
 assert POSIX permission bits and are skipped on Windows; they pass on
 Linux.

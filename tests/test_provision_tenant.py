@@ -10,12 +10,10 @@ script and would silently break a multi-tenant box:
   tenant to come up collided with the first.
 - The build context must point at the repo checkout (which has the
   Dockerfile), not at the empty tenant directory.
-- Passwords must not be passed to `caddy hash-password` as argv.
 - The Fernet key must be 0600 from the instant it exists, not after a
   chmod.
 - `auto_https off` in the shared Caddyfile suppresses certificate
   issuance for every named vhost.
-- `basicauth` is deprecated in Caddy 2; `basic_auth` is correct.
 - Non-ASCII customer names produce illegal Docker container names.
 - `--destroy` must stop the containers before deleting their files.
 
@@ -316,83 +314,6 @@ class TestBuildEnv:
             assert value(a, key) != value(b, key), key
 
 
-# ── hash_password ───────────────────────────────────────────────────────
-
-
-class TestHashPassword:
-    def test_password_is_not_passed_in_argv(self, monkeypatch):
-        """argv is world-readable via /proc on a shared VPS."""
-        captured = {}
-
-        class FakeProc:
-            returncode = 0
-            stdout = b"$2y$04$abcdefghijklmnopqrstuv"
-            stderr = b""
-
-        def fake_run(cmd, **kwargs):
-            captured["cmd"] = cmd
-            captured["kwargs"] = kwargs
-            return FakeProc()
-
-        monkeypatch.setattr(pt.subprocess, "run", fake_run)
-        digest, plaintext = pt.hash_password()
-
-        assert digest == "$2y$04$abcdefghijklmnopqrstuv"
-        assert plaintext
-        assert "--plaintext" not in captured["cmd"]
-        assert plaintext not in captured["cmd"]
-        # It must go in on stdin instead (as bytes - see the next test).
-        assert captured["kwargs"]["input"].startswith(plaintext.encode("utf-8"))
-
-    def test_stdin_is_sent_as_bytes_not_text(self, monkeypatch):
-        """text=True would send \r\n on Windows, so Caddy would hash
-        "password\r" and the customer could never authenticate.
-
-        The password must go over the pipe as bytes with exactly one \n.
-        """
-        captured = {}
-
-        class FakeProc:
-            returncode = 0
-            stdout = b"$2y$04$abcdefghijklmnopqrstuv"
-            stderr = b""
-
-        def fake_run(cmd, **kwargs):
-            captured.update(kwargs)
-            return FakeProc()
-
-        monkeypatch.setattr(pt.subprocess, "run", fake_run)
-        digest, plaintext = pt.hash_password()
-
-        assert digest == "$2y$04$abcdefghijklmnopqrstuv"
-        # Bytes, not str: text=True translates "\n" to os.linesep.
-        assert isinstance(captured["input"], bytes)
-        assert captured["input"] == (plaintext + "\n").encode("utf-8")
-        assert b"\r" not in captured["input"]
-        # text mode must stay off, or the newline gets translated.
-        assert not captured.get("text")
-
-    def test_falls_back_when_caddy_is_unreachable(self, monkeypatch):
-        def fake_run(cmd, **kwargs):
-            raise FileNotFoundError("docker")
-
-        monkeypatch.setattr(pt.subprocess, "run", fake_run)
-        digest, plaintext = pt.hash_password()
-        assert digest is None
-        assert plaintext
-
-    def test_falls_back_on_nonzero_exit(self, monkeypatch):
-        class FakeProc:
-            returncode = 1
-            stdout = ""
-            stderr = "no such container"
-
-        monkeypatch.setattr(pt.subprocess, "run", lambda cmd, **kw: FakeProc())
-        digest, plaintext = pt.hash_password()
-        assert digest is None
-        assert plaintext
-
-
 # ── build_caddy_site ────────────────────────────────────────────────────
 
 
@@ -400,17 +321,13 @@ class TestBuildCaddySite:
     @pytest.fixture
     def site(self):
         return pt.build_caddy_site(
-            "acme.example.com", 8100, "tenant", "$2y$04$abc", "acme_corp", 8101, "connect.acme.example.com"
+            "acme.example.com", "acme_corp", "connect.acme.example.com"
         )
 
     @pytest.fixture
     def front(self, site):
         """FreeHand's own address, without the connect one."""
-        return site.split("\n# OpenConnector console", 1)[0]
-
-    def test_uses_basic_auth_not_deprecated_basicauth(self, site):
-        assert "basic_auth" in site
-        assert "basicauth" not in site
+        return site.split(f"\n# {pt.CONNECT_CLOSED}", 1)[0]
 
     def test_uses_https_scheme(self, site):
         assert "https://acme.example.com" in site
@@ -435,21 +352,35 @@ class TestBuildCaddySite:
         """
         assert "reverse_proxy 127.0.0.1" not in site
 
-    def test_writes_only_the_hash_never_a_plaintext_password(self, site):
-        assert "$2y$04$abc" in site
-        # The password itself must never reach the vhost file.
-        assert "hunter2" not in site
-
     def test_has_an_access_log(self, site):
         assert "/var/log/caddy/acme_corp.log" in site
 
     def test_freehands_own_address_has_no_password(self, site, front):
         """FreeHand's own sign-in is the front door (Dec 2026). The browser's
         password box stopped notifications, and phones kept asking for it."""
-        assert "basic_auth" not in front and "$2y$" not in front
+        assert "basic_auth" not in site
         assert pt.OPEN_FRONT_DOOR in front
-        # The connect address still has one.
-        assert site.split("https://connect.acme.example.com {", 1)[1].count("basic_auth {") == 1
+
+    def test_a_stopped_freehand_says_so_in_plain_words(self, front):
+        """Caddy's own answer is an empty page: nothing for a screen reader."""
+        away = front[front.index("handle_errors 502 503 504 {"):front.index("AWAY {err.status_code}")]
+        assert '<html lang="en">' in away and "<h1" in away and 'role="status"' in away
+        assert "FreeHand can't be reached right now" in away
+        assert "tell whoever looks after your FreeHand" in away
+        for jargon in ("server", "gateway", "502", "Caddy", "container"):
+            assert jargon not in away.split("<main>")[1].split("</main>")[0], jargon
+        # Caddy fills in {names} it knows; none may be in the page.
+        assert not re.search(r"\{(?:http|env|file|system|time|err|vars)\.", away) and "{$" not in away
+
+    def test_the_connect_address_lets_one_page_through(self, site):
+        """Where the browser comes back to from Google. OpenConnector's own
+        console can't be used behind a password box: both want the
+        Authorization header. So the rest is closed."""
+        connect = site.split("https://connect.acme.example.com {", 1)[1]
+        assert "@coming_back {\n\t\tmethod GET\n\t\tpath /oauth/callback\n\t}" in connect
+        assert connect.count("reverse_proxy") == 1
+        assert connect.index("handle @coming_back {") < connect.index("reverse_proxy freehand-oc-acme_corp:3001")
+        assert connect.index("reverse_proxy") < connect.index("handle {\n\t\trespond 404")
 
     def test_what_only_freehands_own_parts_use_is_closed(self, front):
         """Tried against a real Caddy too, with %2F, //, capitals and ../ in the address."""
@@ -586,7 +517,7 @@ class TestProvisionDryRun:
         monkeypatch.setattr(pt, "BACKUP_ROOT", tmp_path / "backups")
         # A high port unlikely to be in use by anything else on the box.
         rc = pt.provision(
-            "acme-corp", "acme.example.com", 21877, dry_run=True, auth_user="tenant"
+            "acme-corp", "acme.example.com", 21877, dry_run=True
         )
         assert rc == 0
         assert not (tmp_path / "acme-corp").exists()
@@ -603,7 +534,7 @@ class TestProvisionDryRun:
             encoding="utf-8",
         )
         with pytest.raises(pt.ProvisionError, match="already exists"):
-            pt.provision("acme-corp", "acme.example.com", 8100, dry_run=True, auth_user="tenant")
+            pt.provision("acme-corp", "acme.example.com", 8100, dry_run=True)
 
 
 # ── integration with real docker compose (skipped when unavailable) ─────
@@ -674,7 +605,7 @@ class TestComposeResolves:
     def test_docker_passes_the_mailbox_on_exactly_and_only_to_freehand(self, server):
         import subprocess
         pt = server.pt
-        pt.provision("acme", "acme.example.com", 8100, False, "tenant")
+        pt.provision("acme", "acme.example.com", 8100, False)
 
         def services():
             proc = subprocess.run(["docker", "compose", "config", "--format", "json"],
@@ -769,26 +700,27 @@ def test_freehand_and_its_bridge_share_one_secret_per_tenant():
 
 def test_the_welcome_says_where_how_and_what_happens_first():
     from scripts import provision_tenant as pt
-    w = pt.build_welcome("acme.example.com", "tenant", "pw-123")
+    w = pt.build_welcome("acme.example.com")
     assert "https://acme.example.com" in w
-    assert "User name:  tenant" in w and "Password:   pw-123" in w
     assert "helps you choose how it\nthinks" in w
     assert pt.APP_DOWNLOAD in w and '"Somewhere else"' in w
     for word in ("API", "container", "port", "Docker", "OAuth"):
         assert word not in w, word
 
 
-def test_the_saved_welcome_never_holds_the_password():
+def test_a_client_never_gets_a_password():
+    """There's none to give: FreeHand's own sign-in is the way in, and the
+    connect address only lets one page through (Dec 2026)."""
     from scripts import provision_tenant as pt
-    w = pt.build_welcome("acme.example.com", "tenant")
-    assert "(I'll send it to you separately)" in w
+    w = pt.build_welcome("acme.example.com", "https://acme.example.com/#sign-in=x", "Thandi", "t@example.com")
+    assert "assword" not in w and "ser name" not in w
+    assert "(I'll send it to you separately)" in pt.build_welcome("acme.example.com")
 
 
 def test_provisioning_writes_the_welcome_and_can_start_it(tmp_path, monkeypatch):
     from scripts import provision_tenant as pt
     monkeypatch.setattr(pt, "TENANTS_ROOT", tmp_path / "tenants")
     monkeypatch.setattr(pt, "BACKUP_ROOT", tmp_path / "backups")
-    monkeypatch.setattr(pt, "hash_password", lambda: ("$2a$14$hash", "the-password"))
     monkeypatch.setattr(pt, "port_in_use", lambda port: False)
     calls = []
 
@@ -808,13 +740,13 @@ def test_provisioning_writes_the_welcome_and_can_start_it(tmp_path, monkeypatch)
     printed = []
     monkeypatch.setattr(pt, "log", lambda msg: printed.append(msg))
 
-    assert pt.provision("acme", "acme.example.com", 8100, False, "tenant", start=True) == 0
+    assert pt.provision("acme", "acme.example.com", 8100, False, start=True) == 0
 
     base = tmp_path / "tenants" / "acme"
     saved = (base / "WELCOME.txt").read_text(encoding="utf-8")
-    assert "https://acme.example.com" in saved and "the-password" not in saved
+    assert re.search(r" https://acme\.example\.com$", saved, re.M) and "#sign-in=" not in saved
     out = "\n".join(printed)
-    assert "Password:   the-password" in out  # shown once, to hand over
+    assert "assword" not in out
     compose_calls = [c for c, cwd in calls if c[:2] == ["docker", "compose"]]
     assert ["docker", "compose", "pull", "--quiet"] in compose_calls
     assert ["docker", "compose", "up", "-d"] in compose_calls
@@ -838,11 +770,10 @@ def acme(tmp_path, monkeypatch):
     from scripts import provision_tenant as pt
     monkeypatch.setattr(pt, "TENANTS_ROOT", tmp_path / "tenants")
     monkeypatch.setattr(pt, "BACKUP_ROOT", tmp_path / "backups")
-    monkeypatch.setattr(pt, "hash_password", lambda: ("$2a$14$hash", "the-password"))
     monkeypatch.setattr(pt, "port_in_use", lambda port: False)
     printed = []
     monkeypatch.setattr(pt, "log", lambda msg: printed.append(msg))
-    assert pt.provision("acme", "acme.example.com", 8100, False, "tenant") == 0
+    assert pt.provision("acme", "acme.example.com", 8100, False) == 0
     return tmp_path / "tenants" / "acme", printed
 
 
@@ -878,7 +809,7 @@ def test_the_welcome_carries_the_link_and_says_what_it_is(acme):
     from scripts import provision_tenant as pt
     base, printed = acme
     link = f"https://acme.example.com/#sign-in={_link_in(printed)}"
-    sent = pt.build_welcome("acme.example.com", "tenant", "the-password", link)
+    sent = pt.build_welcome("acme.example.com", link)
     assert sent in "\n".join(printed)                                   # the one to send, shown once
     assert f"The first time, open it with this link. It signs you in:\n  {link}\n" in sent
     assert "The link works once, within 7 days." in sent and "whoever\nopens it is signed in as you" in sent
@@ -886,7 +817,7 @@ def test_the_welcome_carries_the_link_and_says_what_it_is(acme):
     for word in ("API", "container", "port", "Docker", "OAuth", "token", "hash"):
         assert word not in sent, word
     saved = (base / "WELCOME.txt").read_text(encoding="utf-8")
-    assert "#sign-in=" not in saved and saved.count("(I'll send it to you separately)") == 2   # the link and the password
+    assert "#sign-in=" not in saved and saved.count("(I'll send it to you separately)") == 1
 
 
 def test_a_new_link_for_an_owner_who_cant_get_in(acme, monkeypatch):
@@ -925,11 +856,10 @@ def test_a_tenant_with_no_address_yet_still_gets_a_link(tmp_path, monkeypatch):
     from scripts import provision_tenant as pt
     monkeypatch.setattr(pt, "TENANTS_ROOT", tmp_path / "tenants")
     monkeypatch.setattr(pt, "BACKUP_ROOT", tmp_path / "backups")
-    monkeypatch.setattr(pt, "hash_password", lambda: (None, "pw"))
     monkeypatch.setattr(pt, "port_in_use", lambda port: False)
     printed = []
     monkeypatch.setattr(pt, "log", lambda msg: printed.append(msg))
-    assert pt.provision("acme", "", 8100, False, "tenant") == 0
+    assert pt.provision("acme", "", 8100, False) == 0
     assert re.search(r"http://127\.0\.0\.1:8100/#sign-in=[A-Za-z0-9_-]{40,}", "\n".join(printed))
 
 
@@ -974,7 +904,7 @@ def test_starting_a_client_needs_caddy_first_and_writes_nothing(tmp_path, monkey
     monkeypatch.setattr(pt, "port_in_use", lambda port: False)
     _fake_docker(monkeypatch, {"docker inspect": (1, "")})  # no Caddy
     with pytest.raises(pt.ProvisionError) as err:
-        pt.provision("acme", "acme.example.com", 8100, False, "tenant", start=True)
+        pt.provision("acme", "acme.example.com", 8100, False, start=True)
     assert "--setup-proxy" in str(err.value)
     assert not (tmp_path / "tenants").exists() and not (tmp_path / "backups").exists()
 
@@ -1023,19 +953,29 @@ def test_destroying_a_client_takes_its_address_out_of_caddy(tmp_path, monkeypatc
     assert ["docker", "exec", "freehand-caddy", "caddy", "reload", "--config", "/etc/caddy/Caddyfile"] in calls
 
 
-def test_without_caddy_the_advice_is_one_that_works(tmp_path, monkeypatch):
-    """It used to say "re-run provisioning", which refuses an existing tenant."""
+def test_a_client_can_be_set_up_before_caddy_is_running(tmp_path, monkeypatch):
+    """Nothing about a client needs Caddy any more, only its address does."""
     from scripts import provision_tenant as pt
     monkeypatch.setattr(pt, "TENANTS_ROOT", tmp_path / "tenants")
     monkeypatch.setattr(pt, "BACKUP_ROOT", tmp_path / "backups")
     monkeypatch.setattr(pt, "port_in_use", lambda port: False)
-    monkeypatch.setattr(pt, "hash_password", lambda: (None, "pw"))
+    calls = _fake_docker(monkeypatch, {"docker": (1, "")})
     printed = []
     monkeypatch.setattr(pt, "log", lambda msg: printed.append(msg))
-    assert pt.provision("acme", "acme.example.com", 8100, False, "tenant") == 0
-    out = "\n".join(printed)
-    assert "re-run provisioning" not in out
-    assert "--setup-proxy" in out and "--destroy acme --confirm" in out
+    assert pt.provision("acme", "acme.example.com", 8100, False) == 0
+    assert calls == []
+    base = tmp_path / "tenants" / "acme"
+    assert "https://connect.acme.example.com {" in (base / "Caddyfile.site").read_text(encoding="utf-8")
+    assert not (base / "vault" / "basic-auth.txt").exists()
+    assert "--open-front-door acme" in "\n".join(printed)
+
+
+def test_the_notes_say_how_to_open_openconnectors_console(acme):
+    base, _ = acme
+    notes = (base / "TENANT.md").read_text(encoding="utf-8")
+    assert "ssh -L 8101:127.0.0.1:8101 you@your-server" in notes and "http://localhost:8101" in notes
+    token = re.search(r"OC_ADMIN_TOKEN=(\S+)", (base / ".env").read_text(encoding="utf-8")).group(1)
+    assert token not in notes and "OC_ADMIN_TOKEN in this tenant's .env" in notes
 
 
 # ── The mailbox sign-in codes come from (Dec 2026) ───────────────────────
@@ -1055,7 +995,6 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setattr(pt, "TENANTS_ROOT", tmp_path / "tenants")
     monkeypatch.setattr(pt, "BACKUP_ROOT", tmp_path / "backups")
     monkeypatch.setattr(pt, "MAIL_FILE", tmp_path / "freehand-mail.env")
-    monkeypatch.setattr(pt, "hash_password", lambda: ("$2a$14$hash", "the-password"))
     monkeypatch.setattr(pt, "port_in_use", lambda port: False)
     s = types.SimpleNamespace(pt=pt, printed=[], sent=[], password=HARD_PASSWORD, why="",
                               answers=["smtp.example.com", "", "codes@example.com", "tracy@example.com"])
@@ -1147,7 +1086,7 @@ def test_a_client_gets_the_mailbox_and_their_way_back_in(server):
     pt = server.pt
     pt.setup_mail()
     del server.printed[:]
-    assert pt.provision("acme", "acme.example.com", 8100, False, "tenant",
+    assert pt.provision("acme", "acme.example.com", 8100, False,
                         owner_name="Thandi", owner_email="thandi@example.com") == 0
     base = pt.TENANTS_ROOT / "acme"
     settings = json.loads((base / "vault" / "settings.json").read_text(encoding="utf-8"))
@@ -1170,12 +1109,12 @@ def test_a_client_gets_the_mailbox_and_their_way_back_in(server):
 
 def test_without_a_mailbox_or_an_address_it_says_so(server):
     pt = server.pt
-    assert pt.provision("acme", "acme.example.com", 8100, False, "tenant") == 0
+    assert pt.provision("acme", "acme.example.com", 8100, False) == 0
     said = server.said()
     assert "the server has no mailbox yet (--setup-mail), and\n  no --owner-email was given" in said
     assert "Send me a code" not in said and "Hello,\n" in said
     # An address but no mailbox: the welcome doesn't promise a code.
-    assert pt.provision("beta", "beta.example.com", 8200, False, "tenant", owner_email="b@example.com") == 0
+    assert pt.provision("beta", "beta.example.com", 8200, False, owner_email="b@example.com") == 0
     assert "Send me a code" not in (pt.TENANTS_ROOT / "beta" / "WELCOME.txt").read_text(encoding="utf-8")
 
 
@@ -1220,6 +1159,8 @@ def earlier(acme, tmp_path, monkeypatch):
     monkeypatch.setattr(pt, "front_door_ready", lambda port, seconds=30: True)
     monkeypatch.setattr(pt, "reload_caddy", lambda: (True, ""))
     (base / "Caddyfile.site").write_text(OLD_SITE, encoding="utf-8")
+    env = (base / ".env").read_text(encoding="utf-8")
+    (base / ".env").write_text(env.replace("https://connect.acme", "https://apps.acme"), encoding="utf-8")
     compose = (base / "compose.yml").read_text(encoding="utf-8")
     assert compose.count(pt.BEHIND_PROXY_LINES) == 1 and compose.count(pt.mail_file_lines()) == 1
     compose = compose.replace(pt.BEHIND_PROXY_LINES, "").replace(pt.mail_file_lines(), "")
@@ -1239,9 +1180,9 @@ def test_taking_the_password_off_an_earlier_tenant(earlier):
     assert compose.endswith("# mine\n")
     site = installed.read_text(encoding="utf-8")
     assert site == (base / "Caddyfile.site").read_text(encoding="utf-8") and pt.OPEN_FRONT_DOOR in site
-    # The connect address keeps its own name, user and password.
-    front, connect = site.split("https://apps.acme.example.com {", 1)
-    assert "basic_auth" not in front and "thandi $2a$14$oldhash" in connect
+    # The connect address keeps its own name, and its password goes too.
+    assert "https://apps.acme.example.com {" in site and pt.CONNECT_CLOSED in site
+    assert "basic_auth" not in site and "oldhash" not in site
     assert (base / "Caddyfile.site.before").read_text(encoding="utf-8") == OLD_SITE
     assert "--sign-in-link acme" in "\n".join(printed)
     # Again changes nothing, and keeps what was there before.
@@ -1285,22 +1226,42 @@ def test_opening_a_front_door_that_isnt_there(earlier, monkeypatch):
     monkeypatch.setattr(pt, "caddy_running", lambda: False)
     with pytest.raises(pt.ProvisionError, match="--setup-proxy"):
         pt.open_front_door("acme")
-    (base / "Caddyfile.site").unlink()
+    (base / "TENANT.md").write_text("- FreeHand port: 8100\n", encoding="utf-8")
     with pytest.raises(pt.ProvisionError, match="no web address"):
         pt.open_front_door("acme")
+
+
+def test_a_client_with_no_connect_address_isnt_given_one(earlier):
+    """Its .env has OpenConnector at this computer's own address."""
+    pt, base, installed, _ = earlier
+    env = (base / ".env").read_text(encoding="utf-8")
+    (base / ".env").write_text(env.replace("https://apps.acme.example.com", "http://127.0.0.1:8101"), encoding="utf-8")
+    assert pt.open_front_door("acme") == 0
+    site = installed.read_text(encoding="utf-8")
+    assert "https://acme.example.com {" in site and "freehand-oc-" not in site
+
+
+def test_a_client_left_without_a_site_gets_one(earlier):
+    """Set up while Caddy wasn't running, before Dec 2026: no site was written."""
+    pt, base, installed, _ = earlier
+    (base / "Caddyfile.site").unlink()
+    installed.unlink()
+    assert pt.open_front_door("acme") == 0
+    assert "https://apps.acme.example.com {" in installed.read_text(encoding="utf-8")
+    assert not (base / "Caddyfile.site.before").exists()
 
 
 def test_a_new_client_on_an_older_freehand_isnt_put_on_the_internet(tmp_path, monkeypatch):
     from scripts import provision_tenant as pt
     for name, value in (("TENANTS_ROOT", tmp_path / "t"), ("BACKUP_ROOT", tmp_path / "b"),
-                        ("CADDY_DIR", tmp_path / "caddy"), ("hash_password", lambda: ("$2a$14$hash", "pw")),
+                        ("CADDY_DIR", tmp_path / "caddy"), 
                         ("port_in_use", lambda port: False), ("caddy_running", lambda: True),
                         ("start_tenant", lambda name, port: True),
                         ("front_door_ready", lambda port, seconds=30: False)):
         monkeypatch.setattr(pt, name, value)
     printed = []
     monkeypatch.setattr(pt, "log", lambda msg: printed.append(msg))
-    assert pt.provision("acme", "acme.example.com", 8100, False, "tenant", start=True) == 0
+    assert pt.provision("acme", "acme.example.com", 8100, False, start=True) == 0
     assert not (tmp_path / "caddy" / "sites" / "acme.example.com.site").exists()
     assert "isn't on the internet yet" in "\n".join(printed) and "--open-front-door acme" in "\n".join(printed)
 
@@ -1319,13 +1280,6 @@ def test_freehand_itself_says_whether_its_ready(monkeypatch, answer, ready):
                         lambda url, timeout: asked.append(url) or io.BytesIO(json.dumps(answer).encode()))
     assert pt.front_door_ready(8100, seconds=-1) is ready
     assert asked == ["http://127.0.0.1:8100/health"]
-
-
-def test_the_welcome_asks_for_a_password_only_for_connecting_apps():
-    from scripts import provision_tenant as pt
-    w = pt.build_welcome("acme.example.com", "tenant", "the-password")
-    assert "Before FreeHand opens" not in w
-    assert w.index("When you connect another app to FreeHand") < w.index("the-password")
 
 
 def test_the_list_says_which_still_have_a_password_in_front(earlier):

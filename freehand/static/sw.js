@@ -34,7 +34,7 @@ self.addEventListener('activate', function(event) {
   );
 });
 
-// A password at the front door (a hosted FreeHand): the browser asks for it
+// A password at the front door (someone's own set-up): the browser asks for it
 // in its own box, which a service worker's requests can never show. The
 // page doesn't switch this worker on there. If a front door appears later,
 // step aside for good and load again, so the browser can ask.

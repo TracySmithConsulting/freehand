@@ -118,6 +118,12 @@ OC_APP_NAMES = {
 OC_SERVICES = frozenset(service for service, _ in OC_APPS)
 
 
+def _where_accounts_are_managed() -> str:
+    from core import visitors
+    # A hosted FreeHand's people can't open OpenConnector's own page.
+    return "on FreeHand's Connections page" if visitors.proxy_name() else f"at {_oc_console_url()}"
+
+
 def _oc_console_url() -> str:
     import os
     return os.environ.get("OOMOL_CONNECT_CONSOLE_URL", "").strip().rstrip("/") or "http://localhost:3001"
@@ -778,7 +784,7 @@ def get_connections_summary() -> List[Dict]:
         "apps": [OC_APP_NAMES[app] for (svc, _), app in OC_APPS.items() if svc == family],
         "note": (
             "Connected in OpenConnector. Use the connection name chosen there as the "
-            f"label ('default' unless renamed). Manage accounts at {_oc_console_url()}."
+            f"label ('default' unless renamed). Manage accounts {_where_accounts_are_managed()}."
         ),
     } for family in ("google", "microsoft", "zoom")]
     from core import accounts

@@ -81,10 +81,20 @@ So the password comes off, and FreeHand's sign-in becomes the front door.
    - Tried against a real Caddy in Docker.
 4. **The "connect" address** (`connect.<hostname>`), where Gmail and other
    apps are connected. People's browsers pass through it during a
-   connection, so only that round trip is let through, and the rest stays
-   behind a password that only whoever runs the server has.
+   connection, so only that round trip is let through
+   (`/oauth/callback`), and the rest is closed. The plan was to keep the
+   rest behind a password for whoever runs the server, but OpenConnector's
+   console can't be signed in to through one (both use the Authorization
+   header), so they open it from the server itself, through SSH.
 5. **Notifications on a hosted FreeHand,** tried for real, and the guide
-   brought up to date.
+   brought up to date. Tried in Dec 2026 with a client made by the set-up
+   script, behind Caddy, in Chrome: switched on from the page, a test and a
+   real reminder delivered by Google's service, one while FreeHand was
+   closed, still on after a restart, and ended by signing out. Not yet
+   tried: an iPhone, and a server on the internet. The trial also found
+   that Caddy showed an empty page while FreeHand was stopped, and that
+   FreeHand held everyone up while OpenConnector or the WhatsApp part
+   couldn't be reached. Both are fixed.
 
 ## What a stranger can reach once the password is off
 

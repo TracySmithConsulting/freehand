@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import secrets
@@ -399,6 +400,12 @@ async def list_integrations(request: Request):
     from core import accounts, people
     owners = accounts.owners()
 
+    # What OpenConnector knows, asked for in threads: while it's stopped or
+    # starting, waiting for it here held up everyone (Dec 2026).
+    from core.oauth import open_connector as _oc
+    oc_accounts, oc_catalogue = await asyncio.gather(
+        asyncio.to_thread(_oc.list_accounts), asyncio.to_thread(_oc_catalogue))
+
     def whose(kind, service, label):
         # Each account and who may use it (core/accounts.py).
         account = accounts.key(kind, service, label)
@@ -450,8 +457,7 @@ async def list_integrations(request: Request):
 
     # Accounts connected in OpenConnector (Gmail, Outlook, Zoom, ...). Without
     # these the panel never showed them as connected, even when they worked.
-    from core.oauth import open_connector as _oc
-    for account in _oc.list_accounts():
+    for account in oc_accounts:
         svc = account["service"]
         services.setdefault(svc, {"service": svc, "connections": []})
         services[svc]["connections"].append({
@@ -487,7 +493,7 @@ async def list_integrations(request: Request):
         # offer them as connect targets (they 302 into OC's consent
         # screen). [] when OC is unreachable — the panel hides the group.
         "oc_services": [
-            s for s in _oc_catalogue()
+            s for s in oc_catalogue
             if s not in ALLOWED_SERVICES and s not in OC_FEATURED_SERVICES
         ],
     }
@@ -640,6 +646,15 @@ def _open_connector_connect(service: str, label: str, request: Request):
     if error in ("no_admin_token", "unsupported_auth_type", "oauth_client_config_required"):
         # No way to start it from here: an API-key app, an OAuth app that
         # isn't set up in OC yet, or no admin token. OC's page handles these.
+        # On a hosted FreeHand that page is closed to everyone but whoever
+        # runs the server (docs/design/hosted-front-door.md, step 4).
+        from core import visitors as _visitors
+        if _visitors.proxy_name():
+            message = (f"The {service} connection isn't set up on this FreeHand yet. "
+                       f"Ask whoever looks after your FreeHand to set up {service} in OpenConnector.")
+            if _wants_html(request):
+                return _simple_page("Not set up yet", message, 503)
+            return JSONResponse({"detail": message}, status_code=503)
         return RedirectResponse(_oc_console_target(service, name), status_code=302)
 
     message = f"FreeHand couldn't start the {service} sign-in ({error}). Check that OpenConnector is running, then try again."

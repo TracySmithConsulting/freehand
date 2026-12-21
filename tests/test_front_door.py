@@ -192,3 +192,76 @@ def test_nothing_new_is_open_to_strangers():
 def test_connections_and_tools_need_a_sign_in(hosted, method, path):
     r = via("8.8.8.8").request(method, path, json={} if method == "POST" else None, follow_redirects=False)
     assert r.status_code in (401, 403), (path, r.status_code)
+
+
+# ── Connecting an app (step 4) ───────────────────────────────────────
+
+@pytest.fixture
+def not_set_up(monkeypatch):
+    from core.oauth import broker, open_connector
+    monkeypatch.setattr(broker, "get_client_credentials", lambda service: (None, None, "none"))
+    monkeypatch.setattr(broker, "is_known_to_open_connector", lambda service: True)
+    monkeypatch.setattr(open_connector, "start_oauth_connection",
+                        lambda service, name: (None, "oauth_client_config_required"))
+    monkeypatch.setattr(open_connector, "key_form", lambda service: None)
+    monkeypatch.setenv("OOMOL_CONNECT_CONSOLE_URL", "https://connect.acme.example.com")
+
+
+@pytest.mark.parametrize("accept", ["text/html", "application/json"])
+def test_an_app_that_isnt_set_up_says_who_to_ask(hosted, not_set_up, accept):
+    """People were sent to OpenConnector's own page, which is closed to them."""
+    c = TestClient(app, headers={"X-API-Key": "the-key", "Accept": accept})
+    r = c.get("/api/integrations/linear/authorize", follow_redirects=False)
+    assert r.status_code == 503 and "location" not in r.headers
+    assert "Ask whoever looks after your FreeHand to set up linear" in r.text
+
+
+def test_on_your_own_computer_it_still_opens_openconnector(not_set_up, monkeypatch):
+    monkeypatch.delenv("FREEHAND_BEHIND_PROXY", raising=False)
+    server._save_settings_for_auth({"api_key": "the-key"})
+    r = TestClient(app, headers={"X-API-Key": "the-key"}).get("/api/integrations/linear/authorize",
+                                                              follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"].startswith("https://connect.acme.example.com/providers/linear")
+
+
+def test_freehand_doesnt_send_people_to_a_closed_page(monkeypatch):
+    from core.tools import integrations
+    monkeypatch.setenv("OOMOL_CONNECT_CONSOLE_URL", "https://connect.acme.example.com")
+    monkeypatch.setenv("FREEHAND_BEHIND_PROXY", "freehand-caddy")
+    assert "connect.acme" not in str(integrations.get_connections_summary())
+    monkeypatch.delenv("FREEHAND_BEHIND_PROXY")
+    assert "Manage accounts at https://connect.acme.example.com" in str(integrations.get_connections_summary())
+
+
+# ── Nobody waits for a part that isn't there (step 5) ────────────────
+
+@pytest.mark.parametrize("part", ["WhatsApp", "OpenConnector"])
+def test_a_part_that_doesnt_answer_holds_nobody_up(monkeypatch, part):
+    """A new hosted FreeHand answers before its other parts have started.
+    Looking for them stopped everything else for 4 to 12 seconds."""
+    import asyncio
+    import importlib
+    import time
+
+    from core import gateway
+    from core.oauth import open_connector
+    router = importlib.import_module("core.oauth.router")
+
+    def slow(answer):
+        return lambda *a, **k: time.sleep(0.6) or answer
+
+    if part == "WhatsApp":
+        monkeypatch.setattr(gateway, "_bridge_health", slow({"running": False, "connected": False}))
+        ask = server.gateway_status
+    else:
+        monkeypatch.setattr(open_connector, "list_accounts", slow([]))
+        monkeypatch.setattr(router, "_oc_catalogue", slow([]))
+        ask = lambda: router.list_integrations(None)  # noqa: E731
+
+    async def meanwhile():
+        asked = asyncio.create_task(ask())
+        await asyncio.sleep(0.05)       # someone else's turn
+        assert not asked.done(), f"everyone waited for {part}"
+        return await asked
+
+    assert asyncio.run(meanwhile())
