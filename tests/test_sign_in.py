@@ -3,9 +3,12 @@
 Through the real web server, as a browser would: Thandi signs in with a
 code sent to her Telegram, and from then on the console is hers alone.
 """
+import hashlib
+import json
 import re
 import sqlite3
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -212,6 +215,88 @@ def test_the_owner_makes_a_one_time_link_that_works_once(sent, owner):
     r = TestClient(app).post("/api/sign-in/link", json={"link": token})
     assert r.status_code == 200 and r.json()["person"] == "sam"
     assert TestClient(app).post("/api/sign-in/link", json={"link": token}).status_code == 400
+
+
+# ── Links made from outside FreeHand (a hosted owner's first one) ────
+
+def left_in_the_vault(*entries):
+    """What scripts/provision_tenant.py leaves for FreeHand to take in."""
+    from core import database
+    path = Path(database.DB_PATH).parent / sessions.LINKS_FILE
+    path.write_text(json.dumps(list(entries)), encoding="utf-8")
+    return path
+
+
+def entry(token, person="owner", days=7):
+    return {"hash": hashlib.sha256(token.encode()).hexdigest(), "person": person,
+            "expires": (sessions._now() + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def test_a_new_hosted_owner_gets_in_with_the_link_made_when_their_freehand_was_set_up(sent):
+    """Nobody's signed in to a new hosted FreeHand to make a link, and the owner has no chat
+    linked for a code: they stopped at the sign-in screen (found Dec 2026)."""
+    from core import database
+    from scripts import provision_tenant as pt
+    vault = Path(database.DB_PATH).parent
+    token, expires = pt.make_sign_in_link(vault, pt.FIRST_LINK_DAYS * 24)
+    waiting = vault / sessions.LINKS_FILE
+    assert token not in waiting.read_text(encoding="utf-8")               # only its hash is written
+    address = pt.sign_in_address("https://acme.example.com", token)
+    assert address == f"https://acme.example.com/#sign-in={token}"         # after the #: never sent to a server or its log
+
+    r = TestClient(app).post("/api/sign-in/link", json={"link": token})
+    assert r.status_code == 200 and r.json()["person"] == "owner"
+    owner_now = TestClient(app, headers={SESSION_HEADER: r.json()["session"]})
+    assert owner_now.get("/api/me").json()["owner"] is True
+    assert owner_now.get("/api/settings").status_code == 200              # the owner's screens, with no key
+    # Once: the file is gone, and the link is spent.
+    assert not waiting.exists() and not waiting.with_name(waiting.name + ".taken").exists()
+    assert TestClient(app).post("/api/sign-in/link", json={"link": token}).status_code == 400
+
+
+def test_a_link_left_in_the_vault_runs_out(sent, monkeypatch):
+    left_in_the_vault(entry("the-first-link", days=7))
+    real_now = sessions._now
+    monkeypatch.setattr(sessions, "_now", lambda: real_now() + timedelta(days=8))
+    assert TestClient(app).post("/api/sign-in/link", json={"link": "the-first-link"}).status_code == 400
+
+
+@pytest.mark.parametrize("bad", [
+    {"hash": "not-a-hash", "person": "owner", "expires": "2999-01-01T00:00:00Z"},
+    dict(entry("t"), expires="next week"),
+    dict(entry("t"), expires="2000-01-01T00:00:00Z"),                     # already over
+    entry("t", days=sessions.OUTSIDE_LINK_DAYS + 1),                      # nobody's link lasts that long
+    entry("t", person="nobody"),
+    "t", None,
+])
+def test_anything_odd_left_in_the_vault_is_left_out(sent, bad):
+    path = left_in_the_vault(bad, entry("the-good-one", person="thandi"))
+    assert TestClient(app).post("/api/sign-in/link", json={"link": "t"}).status_code == 400
+    assert not path.exists()
+    # The good one beside it still works, for the person it was made for.
+    r = TestClient(app).post("/api/sign-in/link", json={"link": "the-good-one"})
+    assert r.status_code == 200 and r.json()["person"] == "thandi"
+
+
+@pytest.mark.parametrize("text", ["{not json", '{"hash": "x"}', ""])
+def test_a_file_that_isnt_a_list_of_links_lets_nobody_in_and_is_cleared_away(sent, text):
+    from core import database
+    path = Path(database.DB_PATH).parent / sessions.LINKS_FILE
+    path.write_text(text, encoding="utf-8")
+    assert TestClient(app).post("/api/sign-in/link", json={"link": "x"}).status_code == 400
+    assert not path.exists()
+
+
+def test_a_file_that_cant_be_moved_aside_is_never_read(sent, monkeypatch):
+    """Read without being moved, a link could be taken in again after it was used."""
+    path = left_in_the_vault(entry("the-first-link"))
+
+    def cant(src, dst):
+        raise PermissionError("no")
+
+    monkeypatch.setattr("os.replace", cant)
+    assert TestClient(app).post("/api/sign-in/link", json={"link": "the-first-link"}).status_code == 400
+    assert path.exists()
 
 
 def test_a_member_cant_make_links_or_sign_others_out(sent):

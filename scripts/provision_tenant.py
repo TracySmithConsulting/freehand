@@ -40,12 +40,14 @@ Usage
     python scripts/provision_tenant.py --customer acme --hostname acme.example.com --port 8100 --dry-run
     python scripts/provision_tenant.py --list
     python scripts/provision_tenant.py --update acme        (or --update all)
+    python scripts/provision_tenant.py --sign-in-link acme  (the owner can't get in)
     python scripts/provision_tenant.py --destroy acme --confirm
 
 Setting up a client is one command (with --start): it writes the tenant,
 downloads FreeHand's published images, starts it, and prints a welcome
-message to send the client (also saved, without the password, as
-WELCOME.txt). The client's FreeHand opens at its own welcome setup, where
+message to send the client (also saved, without the password or the
+sign-in link, as WELCOME.txt). The link in it signs the client in the
+first time; their FreeHand then opens at its own welcome setup, where
 they choose how it thinks; no AI key is needed beforehand.
 
 Design rules
@@ -56,6 +58,9 @@ Design rules
   operator backup directory, both mode 0600.
 - The basic-auth password IS shown once, at provision time, because the
   operator has to hand it to the customer. Only the bcrypt hash is persisted.
+- The owner's sign-in link is shown once too, and only its hash is kept.
+  It's left in the vault for FreeHand to take in; nothing is run inside
+  the container to make it.
 - `--dry-run` prints the plan without touching the filesystem.
 - Destructive operations (`--destroy`) require an explicit `--confirm`.
 """
@@ -342,6 +347,75 @@ def write_secret_file(path: Path, content: str) -> None:
             "           On the Linux VPS this file WILL be 0600. If you "
             "stage it on Windows first, move it across, don't share it."
         )
+
+
+# ── The owner's sign-in link ────────────────────────────────────────────
+# Nobody is signed in to a new FreeHand, so nobody can ask it for a link,
+# and a hosted FreeHand never hands its page the key. Without a link the
+# owner stops at the sign-in screen (found Dec 2026). So the link is made
+# here: its hash is left in the tenant's vault, and FreeHand takes it in
+# when a link is next used (core/sessions.py, "Links made from outside").
+# Nothing is run inside the container, where a file made by the wrong user
+# could lock FreeHand out of its own vault.
+
+SIGN_IN_LINKS_FILE = "sign-in-links.json"
+FIRST_LINK_DAYS = 7
+NEW_LINK_HOURS = 24
+
+
+def make_sign_in_link(vault: Path, hours: int) -> tuple[str, datetime.datetime]:
+    """Leave a one-time sign-in link for the owner in a tenant's vault.
+
+    Returns the link's secret part and when it stops working. Only its
+    hash is written, as FreeHand keeps every link. The file is put in
+    place in one move, so FreeHand never reads half of it. It replaces a
+    link made here earlier that FreeHand hasn't taken in yet: adding to
+    the file instead could bring back a link that has already been used.
+    """
+    import hashlib
+
+    token = secrets.token_urlsafe(32)
+    expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=hours)
+    waiting = [{
+        "hash": hashlib.sha256(token.encode("utf-8")).hexdigest(),
+        "person": "owner",
+        "expires": expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }]
+    path = vault / SIGN_IN_LINKS_FILE
+    coming = vault / (SIGN_IN_LINKS_FILE + ".new")
+    write_secret_file(coming, json.dumps(waiting))
+    # FreeHand runs as whoever owns the vault and must be able to read it,
+    # also when this is run by someone else (with sudo, say).
+    if hasattr(os, "chown"):
+        try:
+            owner = vault.stat()
+            os.chown(coming, owner.st_uid, owner.st_gid)
+        except OSError:
+            pass
+    os.replace(coming, path)
+    return token, expires
+
+
+def sign_in_address(base_url: str, token: str) -> str:
+    return f"{base_url.rstrip('/')}/#sign-in={token}"
+
+
+def new_sign_in_link(customer: str) -> int:
+    """--sign-in-link: a new link for a tenant's owner who can't get in."""
+    tenant = load_tenants().get(customer)
+    vault = vault_dir(customer)
+    if tenant is None or not vault.is_dir():
+        log(f"ERROR: there's no tenant called '{customer}'. --list shows them.")
+        return 1
+    token, expires = make_sign_in_link(vault, NEW_LINK_HOURS)
+    base_url = tenant.get("hostname") or f"http://127.0.0.1:{tenant.get('freehand_port')}"
+    log(f"A new sign-in link for the owner of '{customer}':\n")
+    log(f"  {sign_in_address(base_url, token)}\n")
+    log(f"It works once, within {NEW_LINK_HOURS} hours (until {expires:%Y-%m-%d %H:%M} UTC).")
+    log("Send it to them privately: whoever opens it is signed in as the owner.")
+    log("It is shown ONCE. Only something made from it is kept, so it can't be shown again.")
+    log("A link made here earlier that hasn't been opened yet may have stopped working.")
+    return 0
 
 
 def build_settings(provider: str, model: str, base_url: str, bridge_secret: str = "") -> dict:
@@ -996,6 +1070,14 @@ Put THIS customer's own Composio project key in `composio.env`, then run
 (It joins the `{PROXY_NETWORK}` network, which `--setup-proxy` makes once
 per server.)
 
+## If the owner can't sign in
+
+Their first sign-in link works once, within {FIRST_LINK_DAYS} days. If it ran out, or
+their browser has forgotten them and they have no chat app linked, make a
+new link (it works once, within {NEW_LINK_HOURS} hours) and send it to them privately:
+
+    python scripts/provision_tenant.py --sign-in-link {customer}
+
 ## Reload Caddy after adding a vhost
 
     docker exec {CADDY_CONTAINER} caddy reload --config /etc/caddy/Caddyfile
@@ -1021,14 +1103,15 @@ Store that copy somewhere Tracy controls, not only on this box.
 """
 
 
-def build_welcome(hostname: str, auth_user: str, password: str = "") -> str:
+def build_welcome(hostname: str, auth_user: str, password: str = "", link: str = "") -> str:
     """The message to send a new client, in plain words: where their
     FreeHand is, how to sign in, what happens the first time, and the
-    FreeHand app for help on their own computer. Without ``password`` it
-    says the password comes separately (WELCOME.txt is kept that way; only
-    the hash of the password is stored)."""
+    FreeHand app for help on their own computer. Without ``password`` or
+    ``link`` it says they come separately (WELCOME.txt is kept that way;
+    only the hash of each is stored)."""
     address = f"https://{hostname}" if hostname else "(its web address, once it has one)"
     secret = password or "(I'll send it to you separately)"
+    first_link = link or "(I'll send it to you separately)"
     return f"""Subject: Your FreeHand is ready
 
 Hello,
@@ -1037,15 +1120,22 @@ Your own FreeHand is ready. FreeHand is an assistant you talk to in your
 own words: it can answer questions, read and write emails, keep your
 diary and remind you of things.
 
-Open it here:  {address}
+The first time, open it with this link. It signs you in:
+  {first_link}
 
-Your browser asks you to sign in:
+The link works once, within {FIRST_LINK_DAYS} days. Keep it to yourself: whoever
+opens it is signed in as you. After that, FreeHand is here:  {address}
+
+Before FreeHand opens, your browser asks for a user name and password:
   User name:  {auth_user}
   Password:   {secret}
 
 The first time, FreeHand asks your name and helps you choose how it
 thinks. The free choice works well to start with; it explains each
 step. After that, just type (or say) what you'd like.
+
+FreeHand remembers the device you signed in on. If it ever asks you to
+sign in and you can't, reply to this message and I'll send a new link.
 
 To let FreeHand help on your own Windows computer too (optional):
   1. Download the FreeHand app: {APP_DOWNLOAD}
@@ -1298,6 +1388,12 @@ def provision(
     settings = build_settings("openai", "gpt-4o-mini", "", bridge_secret)
     write_secret_file(vault / "settings.json", json.dumps(settings, indent=2))
 
+    # 3b. The owner's first sign-in link. Without it they'd stop at the
+    #     sign-in screen: nobody is signed in yet to make them one.
+    link_token, link_expires = make_sign_in_link(vault, FIRST_LINK_DAYS * 24)
+    first_link = sign_in_address(
+        f"https://{hostname}" if hostname else f"http://127.0.0.1:{freehand_port}", link_token)
+
     # 4. Per-customer secrets.
     public_url = f"https://{hostname}" if hostname else ""
     write_secret_file(base / ".env", build_env(customer, oc_port, console_url, public_url, bridge_secret))
@@ -1398,6 +1494,13 @@ def provision(
     elif hostname:
         log(f"\nCustomer sign-in: https://{hostname} (password not hashed - see note above)")
 
+    log("\nThe owner's first sign-in link (they need it to get past FreeHand's")
+    log("own sign-in screen the first time):")
+    log(f"  {first_link}")
+    log(f"It works once, within {FIRST_LINK_DAYS} days (until {link_expires:%Y-%m-%d %H:%M} UTC), and is")
+    log("shown ONCE. If it runs out or gets lost, make another:")
+    log(f"  python3 scripts/provision_tenant.py --sign-in-link {customer}")
+
     if connect_hostname:
         log(f"\nDNS: point both {hostname} and {connect_hostname} at this box.")
 
@@ -1406,9 +1509,9 @@ def provision(
 
     if hostname:
         log("\n" + "-" * 70)
-        log("The message to send the client (also saved, without the password,")
-        log(f"as {base / 'WELCOME.txt'}):\n")
-        log(build_welcome(hostname, auth_user, auth_password if hashed else ""))
+        log("The message to send the client (also saved, without the password")
+        log(f"or the link, as {base / 'WELCOME.txt'}):\n")
+        log(build_welcome(hostname, auth_user, auth_password if hashed else "", first_link))
         log("-" * 70)
     return 0
 
@@ -1568,6 +1671,11 @@ def main() -> int:
         action="store_true",
         help="Once per server: the shared network and Caddy (caddy/compose.yml)",
     )
+    parser.add_argument(
+        "--sign-in-link",
+        metavar="CUSTOMER",
+        help="A new one-time sign-in link for a tenant's owner who can't get in",
+    )
     parser.add_argument("--list", action="store_true", help="List tenants")
     parser.add_argument("--destroy", metavar="CUSTOMER", help="Destroy a tenant")
     parser.add_argument(
@@ -1580,6 +1688,13 @@ def main() -> int:
 
     if args.setup_proxy:
         return setup_proxy()
+
+    if args.sign_in_link:
+        try:
+            return new_sign_in_link(normalise_customer(args.sign_in_link))
+        except ProvisionError as exc:
+            log(f"ERROR: {exc}")
+            return 2
 
     if args.update:
         try:
