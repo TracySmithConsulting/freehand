@@ -64,8 +64,10 @@ So the password comes off, and FreeHand's sign-in becomes the front door.
      email address at the sign-in screen asks for the code by email, for
      when the phone with the chat app is lost.
    - **Codes by email on a hosted FreeHand.** The set-up command takes the
-     owner's name and email address and gives every client's FreeHand the
-     host's mailbox, kept in one place on the server.
+     owner's name and email address (`--owner-name`, `--owner-email`) and
+     gives every client's FreeHand the host's mailbox. The mailbox is kept
+     in one file on the server, outside every client's folder, and is set
+     and tried with `--setup-mail`.
 3. **The password comes off FreeHand's address.**
    - Caddy passes everything to FreeHand except the addresses only
      FreeHand's own parts use (`/internal/`, `/api/gateway/whatsapp`,

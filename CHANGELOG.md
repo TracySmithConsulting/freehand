@@ -147,6 +147,11 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   [docs/other-devices.md](docs/other-devices.md)); without one, nothing
   changes. The sign-in screen still answers the same way whatever is
   typed.
+- **A hosted FreeHand can send sign-in codes by email.** Whoever hosts it
+  gives the server one mailbox with `provision_tenant.py --setup-mail`,
+  which tries it before saving it. Setting up a client takes their name and
+  email address (`--owner-name`, `--owner-email`), and the welcome message
+  then says how to get back in with a code by email.
 - **FreeHand on your phone and other devices.** A new page, Phones and
   other devices (under Show all settings and tools), gets FreeHand onto a
   phone, a tablet or another computer in two steps: save the address other
