@@ -57,6 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   address and the username), and saves them through OpenConnector, which
   checks them with the app. The form works once, for 15 minutes.
 
+- **A new hosted FreeHand let nobody in.** Its owner stopped at the
+  sign-in screen: no chat app was linked yet for a code, and nobody was
+  signed in to make them a link. Setting up a client now makes the
+  owner's first sign-in link (it works once, within 7 days) and puts it
+  in the welcome message. If an owner is ever locked out,
+  `provision_tenant.py --sign-in-link <customer>` makes a new one.
+
 - **"Notify me on this device" no longer stays "busy".** The button said
   it was busy for as long as the browser's own question ("Allow
   notifications?") went unanswered, and that question is easy to miss:

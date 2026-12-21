@@ -456,8 +456,78 @@ def make_link(person_id: str, minutes: Optional[int] = None) -> dict:
             **({"minutes": minutes} if minutes else {"hours": LINK_HOURS})}
 
 
+# ── Links made from outside FreeHand ─────────────────────────────────
+# Whoever runs a hosted FreeHand makes its owner's first sign-in link, and
+# a new one if the owner is ever locked out (scripts/provision_tenant.py).
+# They can't ask FreeHand for it: nobody is signed in yet. So the script
+# leaves the link's hash in a file in the vault, and FreeHand takes it in
+# the next time someone uses a link. Only the hash, as for every link.
+#
+# Whoever can write in the vault's own folder already holds FreeHand's key
+# (settings.json is there), so the file gives nobody anything new. The
+# agent's tools don't write it: they write Word, Excel and PowerPoint files
+# and notes ending in .md, never a .json (core/tools/office.py,
+# core/scheduler.py).
+LINKS_FILE = "sign-in-links.json"
+OUTSIDE_LINK_DAYS = 31  # the longest a link made outside may last
+
+
+def _take_in_links() -> None:
+    """Move links waiting in the vault's file into the table of links.
+
+    The file is moved aside before it's read. If it can't be moved, it's
+    never read at all, so a link can't be taken in a second time after
+    it's been used."""
+    from pathlib import Path
+    import json
+    import os
+    from core import database
+    waiting = Path(database.DB_PATH).parent / LINKS_FILE
+    if not waiting.exists():
+        return
+    taken = waiting.with_name(LINKS_FILE + ".taken")
+    with _lock:
+        try:
+            os.replace(waiting, taken)
+        except OSError:
+            return
+        try:
+            entries = json.loads(taken.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            entries = []
+        finally:
+            try:
+                taken.unlink()
+            except OSError:
+                pass
+    now, latest = _now(), _now() + timedelta(days=OUTSIDE_LINK_DAYS)
+    good = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        token_hash, person = str(entry.get("hash") or ""), str(entry.get("person") or "")
+        if len(token_hash) != 64 or any(ch not in "0123456789abcdef" for ch in token_hash):
+            continue
+        try:
+            expires = datetime.strptime(str(entry.get("expires") or ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if expires <= now or expires > latest or people.get(person) is None:
+            continue
+        good.append((token_hash, person, _iso(expires)))
+    if not good:
+        return
+    conn = _conn()
+    try:
+        conn.executemany("INSERT OR REPLACE INTO sign_in_links (token_hash, person, expires_at) VALUES (?, ?, ?)", good)
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def use_link(token: str, device: str = "") -> dict:
     """Swap a one-time link for a session. The link then stops working."""
+    _take_in_links()
     conn = _conn()
     try:
         row = conn.execute("SELECT person, expires_at FROM sign_in_links WHERE token_hash = ?",
@@ -467,7 +537,7 @@ def use_link(token: str, device: str = "") -> dict:
     finally:
         conn.close()
     if row is None or row["expires_at"] <= _iso(_now()):
-        return {"error": "That sign-in link has been used or has run out. Ask the owner for a new one."}
+        return {"error": "That sign-in link has been used or has run out. Ask whoever gave it to you for a new one."}
     if people.get(row["person"]) is None:
         return {"error": "You're not on this FreeHand any more."}
     return {"session": start(row["person"], device), "person": row["person"]}

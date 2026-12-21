@@ -41,13 +41,24 @@ Then, for each client:
    `--setup-proxy`.
 4. **Back up the key copy** it names, somewhere you control.
 5. **Send the welcome.** The end of the output is a ready-made message
-   for the client: their address, user name and password, what happens
-   the first time, and the FreeHand app for help on their own computer.
-   It's also saved as `WELCOME.txt`, without the password (only its hash
-   is kept), for sending the password separately.
+   for the client: the link that signs them in the first time, their
+   address, user name and password, what happens the first time, and the
+   FreeHand app for help on their own computer. It's also saved as
+   `WELCOME.txt`, without the link or the password (only a hash of each
+   is kept), for sending those separately.
 
-The client's FreeHand opens at its own welcome setup, where they choose
-how it thinks, so no AI key is needed beforehand.
+The link signs the client in as the owner, and their FreeHand opens at its
+own welcome setup, where they choose how it thinks, so no AI key is needed
+beforehand.
+
+**If the owner can't sign in:** the first link works once, within 7 days.
+If it ran out, or their browser has forgotten them and they have no chat
+app linked, make a new one and send it to them privately. It works once,
+within 24 hours:
+
+```bash
+python3 scripts/provision_tenant.py --sign-in-link acme
+```
 
 **Updating:** `--update acme` downloads the newest images and restarts
 that tenant; `--update all` does every tenant. Their data stays. A
@@ -83,6 +94,7 @@ That creates, under `~/freehand-tenants/acme-corp/`:
 | `composio.env` | Blank unless the customer uses Composio; then **their own** Composio project key |
 | `vault/encryption.key` | The tenant's Fernet key - **back this up** |
 | `vault/settings.json` | Settings skeleton; the client chooses their AI model in the welcome setup |
+| `vault/sign-in-links.json` | The hash of the owner's sign-in link, until FreeHand takes it in (see below) |
 | `Caddyfile.site` | The tenant's vhost: TLS, basic auth, access log |
 | `TENANT.md` | Human-readable summary of the tenant |
 | `WELCOME.txt` | The message for the client, without the password |
@@ -230,6 +242,35 @@ hash it later. `provision_tenant.py --list` then reports that tenant as
   message that does not explain the cause.
 - A bare IP address is rejected as a hostname: an IPv4 passes the FQDN
   regex, but Caddy cannot obtain a Let's Encrypt certificate for an IP.
+
+## The owner's sign-in link
+
+A hosted FreeHand never hands its page the key
+(`FREEHAND_CONSOLE_AUTO_KEY=0`), so the owner signs in as themselves, like
+everyone else: with a code to their chat app, or a one-time link. On a new
+FreeHand they have neither. No chat app is linked yet, and nobody is signed
+in to make them a link. Until December 2026 a new client stopped at the
+sign-in screen.
+
+So the script makes the owner's link:
+
+- **Only its hash is kept.** The script writes it to
+  `vault/sign-in-links.json`, and FreeHand takes it in the next time
+  someone uses a link, then removes the file. The link itself is shown
+  once, in the script's output.
+- **Nothing is run inside the container.** A file made in there by the
+  wrong user could lock FreeHand out of its own vault. The script gives the
+  file to whoever owns the vault, so it also works when run with `sudo`.
+- **It works once.** The first link lasts 7 days, a new one
+  (`--sign-in-link`) 24 hours. FreeHand refuses one that claims to last
+  longer than 31 days.
+- **A new link takes the place of one FreeHand hasn't taken in yet.** The
+  script never adds to the file: that could bring back a link that had
+  already been used.
+- **The secret part comes after the `#`** in the address, so it's never
+  sent to Caddy or written in its log.
+- **Whoever opens it is the owner.** Send it privately, as you would the
+  password.
 
 ## WhatsApp
 
