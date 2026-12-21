@@ -8,7 +8,23 @@ can, this page will say so, and so will FreeHand's own pages.
 
 ## What is here so far
 
-Stage 1, piece one: **the tree writer**. It turns a window into the same
+Stage 1, piece three: **the real AT-SPI reader**. `freehand_helper/atspi.py`
+reads an Ubuntu GNOME session through AT-SPI and answers `windows` and `look`
+(`freehand_helper/look.py`) with the same keys as the Windows Helper. It
+leaves out the shell's own windows (the top bar, the lock screen and the system
+password prompts) and anything not on screen. To see what it reads on your
+own desktop, with nothing sent anywhere:
+
+```
+python3 helper/linux/check_desktop.py            # the window in front
+python3 helper/linux/check_desktop.py "Notes"    # a window with "Notes" in its title
+```
+
+It needs the Ubuntu packages `python3-gi` and `gir1.2-atspi-2.0`, which a normal
+desktop already has.
+
+
+Piece one: **the tree writer**. It turns a window into the same
 indented text the [Windows Helper](../windows/README.md) writes, so the AI
 sees one format:
 
@@ -30,8 +46,7 @@ read.
 
 ## What is not here yet
 
-Pairing and connecting to FreeHand, reading a real desktop through AT-SPI, the
-asking dialog and Stop. Each is its own pull request.
+Pairing and connecting to FreeHand, the asking dialog and Stop. Each is its own pull request.
 
 ## Tests
 
