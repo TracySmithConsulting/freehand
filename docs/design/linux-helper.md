@@ -112,11 +112,49 @@ stops Stage 1 from working; each item says when it would start to matter.
 - **`helper/windows/README.md`** and `docs/design/computer-helper.md` are
   Windows documents and stay as they are; the Linux Helper gets its own.
 
-**What the Linux Helper does about it:** Stage 1 changes none of this. A later,
-separate pull request makes the wording and keyword lists system-neutral, and
-adds the `os` field. The Linux Helper answers `fix: taskbar` with a plain
-"this computer has no taskbar fix" instead of failing, and refuses winget ids
-the same way, until Stage 3 gives it its own.
+### How FreeHand will know it is a Linux computer
+
+When the Linux Helper connects, its first message tells FreeHand what it is and
+what it can do:
+
+```
+{"type": "hello", "os": "linux", "can": ["windows", "look", "about"]}
+```
+
+`can` lists the requests it answers, so it grows stage by stage. In a later,
+separate pull request, `core/helper_hub.py` keeps this with the connection and
+then:
+
+- offers the model only the tools in `can` (so no screenshot tool and no
+  taskbar fix are offered to a Linux computer that cannot do them);
+- uses the wording for that system ("the computer's accessibility", the
+  Linux system name instead of "Windows version", `apt` instead of winget);
+- takes `taskbar` out of the fix list unless the computer is Windows.
+
+**It needs no server change to start.** The server today ignores any message
+that is not a result (`received()` returns early), so Stage 1 can send `hello`
+already and nothing breaks. Until the server pull request is merged, the model
+may still ask for something the Linux Helper cannot do, which is what the next
+part is for.
+
+### What the Helper says when it is asked for something it cannot do
+
+Never a crash, never silence: a plain sentence that the model can pass on. The
+Windows Helper already does this ("This Helper can't do X yet."); the Linux one
+is more specific:
+
+| Asked for | The Helper answers |
+|---|---|
+| a screenshot | "This Linux Helper can't take pictures of windows yet." |
+| clicking, typing, opening, or moving a window (before Stage 2) | "This Linux Helper can only look for now. Clicking and typing come later." |
+| installing, updating or removing programs (before Stage 3) | "This Linux Helper can't install or change programs yet." |
+| the `taskbar` fix, at any stage | "A Linux computer has no taskbar to restart, so there is nothing to fix there." |
+| a Windows program id, such as `Zoom.Zoom` (Stage 3) | "That looks like a Windows program id. On this computer programs are found with apt." |
+| a password field | "That's a password field. FreeHand never types passwords: please type it yourself." (as on Windows) |
+| anything else it does not know | "This Linux Helper can't do that." |
+
+Each answer is a normal result with `ok: false` and the sentence in `error`, so
+the server needs no change to pass it on.
 
 ## What it can do, in stages
 
@@ -149,10 +187,9 @@ first, as the Windows stages were.
 ### Stage 3: Change
 
 - **Programs:** search, install, update and remove with the distribution's
-  own tools. On Ubuntu that means `apt`, and the system asks for the person's
-  password in its own window (through polkit). The Helper never sees or types
-  the password. Which package systems to include (`apt`, Snap, Flatpak) is a
-  question for Tracy below.
+  own tools: `apt` first, then Snap (Ubuntu uses it for everyday programs such
+  as Firefox), and Flatpak later. The system asks for the person's password in
+  its own window (through polkit). The Helper never sees or types the password.
 - **Known fixes only,** by name, never a command FreeHand writes: sound
   (restart the user's audio services), printer (clear stuck jobs), network
   (reset the connection). Windows' taskbar fix has no safe match on GNOME and
@@ -191,6 +228,22 @@ or field whose name looks secret (`LooksSecret`: "password", "token", ".env",
 "recovery code" and so on) so the asking dialog adds a "CAREFUL" warning. The
 Linux Helper does the same, in layers, so that one failing does not expose
 anything:
+
+**Reading as well as typing.** The promise is the same for looking. Two things
+about what Windows does today, so the promise is exact:
+
+- The tree never contains what is in a password box (`[password, hidden]`), and
+  screenshots black them out. The Linux Helper keeps this, from the first day.
+- Windows asks once per session ("Allow it to look?"), and shows the "CAREFUL"
+  warning for a name that looks like secrets only when it is asked to *act*,
+  as far as I can see in the code. For Linux I would go a step further, as you
+  describe: before it looks at a window whose title or program looks like a
+  password manager, a key file or a recovery code, the Helper asks again for
+  that window, with the same warning, even if looking was already allowed for
+  the session. (If you want the Windows Helper brought in line, that is a
+  separate pull request.)
+
+The layers:
 
 1. **The role.** AT-SPI gives a password entry its own role, `PASSWORD_TEXT`.
    When the tree writer meets one, it writes `[password, hidden]` and never
@@ -293,8 +346,11 @@ expected-failure. (That is why the real-desktop check is a script, not a
 
 ## Nothing new in FreeHand's main install
 
-What the Linux Helper needs stays in `helper/linux/`. The root `pyproject.toml`,
-`requirements-docker.txt` and the Docker image do not change.
+The Linux Helper's parts come from Ubuntu's own packages, and nothing is added
+to FreeHand's main install: the root `pyproject.toml`, `requirements-docker.txt`
+and the Docker image do not change. The tests in `tests/` do not need those
+parts to run (see "Tests that run without a desktop"). What the Helper needs
+stays in `helper/linux/`.
 
 - PyGObject and the AT-SPI bindings come from Ubuntu's own packages
   (`python3-gi`, `gir1.2-atspi-2.0`, `gir1.2-gtk-3.0` or 4.0), not from pip, so
@@ -322,19 +378,29 @@ herself. So until real people have used it, including with Orca:
 - "Early" comes off only when Tracy agrees, after people using Orca have tried
   it and said it works.
 
-## Questions for Tracy
+## Decisions (Tracy, December 2026)
 
-1. **Stage 1 scope.** Is "pair, `windows`, `look`, `about`, the asking dialog
-   and Stop" the right first stage, in the five small pull requests above?
-2. **The `os` field.** Is it right for the Helper to tell FreeHand what system
-   it is on when it connects, so the tool wording can follow? It touches
-   `core/helper_hub.py` in a later, separate pull request.
-3. **Two computers.** If one person has a Windows PC and a Linux laptop
-   connected at once, should FreeHand ask which one, or is "the most recent" fine
-   for now?
-4. **Package systems.** For Stage 3, `apt` only, or Snap and Flatpak too?
-5. **Anything on Windows' list you would not want on Linux** (for example the
-   30-minute allowance for acting).
+From Tracy's answers on this pull request:
+
+1. **Stage 1 scope:** pair, `windows`, `look`, `about`, the asking dialog and
+   Stop, as the first stage (in small pull requests).
+2. **Package systems:** `apt` first, then Snap (Ubuntu uses it for everyday
+   programs such as Firefox), and Flatpak later. This note's Stage 3 follows
+   that order.
+3. **The tree text:** copy the Windows format exactly, so the model sees one
+   format.
+4. **Telling people about it:** only once Stage 1 is merged, and marked "early"
+   until real people have used it, including with Orca.
+5. **Rules:** nothing dropped from Windows. Keep the same rules.
+
+## Still open
+
+1. **The `hello` message.** Is it right for the Helper to say what it is and
+   what it can do when it connects, with the server changes in a separate pull
+   request, as above?
+2. **Two computers.** If one person has a Windows PC and a Linux laptop
+   connected at once, should FreeHand ask which one, or is "the most recent"
+   fine for now? (`device_now()` takes the latest today.)
 
 ## AI use
 
