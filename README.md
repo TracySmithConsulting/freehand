@@ -105,7 +105,7 @@ freehand start
 ```bash
 git clone https://github.com/TracySmithConsulting/freehand.git
 cd freehand
-pip install -e ".[all]"
+pip install -e .
 freehand start
 ```
 
