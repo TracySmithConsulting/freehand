@@ -2,8 +2,8 @@
 """Provision a FreeHand instance for one customer.
 
 Box-per-customer model: every customer gets their OWN vault directory, OWN
-Fernet encryption key, OWN container set, OWN ports, and OWN Caddy vhost with
-basic auth. There is no shared state between customers - a customer losing
+Fernet encryption key, OWN container set, OWN ports, and OWN Caddy vhost.
+There is no shared state between customers - a customer losing
 their box loses only their data, and no customer can read another's OAuth
 tokens or sessions.
 
@@ -20,11 +20,12 @@ its own bind-mounted vault. No FreeHand code changes required.
 
 Why the auth layer
 ------------------
-FreeHand has no login of its own. Without a reverse proxy in front, anyone who
-guesses a port on the box can read that customer's vault, with no audit trail.
-Caddy provides: TLS termination (needed anyway for Meta OAuth), per-tenant
-basic auth, and a per-tenant access log. FreeHand's own port stays bound to
-127.0.0.1 and is never exposed directly - the Caddy vhost is the only way in.
+People sign in to FreeHand itself (core/sessions.py), and Caddy stands in
+front of it: TLS termination (needed anyway for Meta OAuth), the addresses
+nobody outside may use closed, a password on the "connect" address, and a
+per-tenant access log. FreeHand's own port stays bound to 127.0.0.1 and is
+never exposed directly - the Caddy vhost is the only way in. The site is only
+added to Caddy once that FreeHand says its sign-in is ready for the internet.
 
 Password hashing uses Caddy's own `caddy hash-password` rather than a Python
 bcrypt dependency, because the container already has the canonical
@@ -42,6 +43,7 @@ Usage
     python scripts/provision_tenant.py --list
     python scripts/provision_tenant.py --update acme        (or --update all)
     python scripts/provision_tenant.py --sign-in-link acme  (the owner can't get in)
+    python scripts/provision_tenant.py --open-front-door acme
     python scripts/provision_tenant.py --destroy acme --confirm
 
 Setting up a client is one command (with --start): it writes the tenant,
@@ -123,6 +125,8 @@ WORKBENCH_IMAGE = "ghcr.io/tracysmithconsulting/freehand-workbench:${FREEHAND_VE
 # The FreeHand app for Windows (help on the client's own computer).
 APP_DOWNLOAD = "https://github.com/TracySmithConsulting/freehand/releases/download/helper-latest/FreeHand.exe"
 CADDY_CONTAINER = "freehand-caddy"
+# In a tenant's Caddy site when FreeHand's own sign-in is the front door.
+OPEN_FRONT_DOOR = "FreeHand's own sign-in is the front door"
 # The one Caddy on a server reaches each tenant over this shared Docker
 # network, by container name. Not through the host: a tenant's ports are
 # published on the host's 127.0.0.1 only, which a container can't reach on
@@ -556,6 +560,37 @@ def build_settings(provider: str, model: str, base_url: str, bridge_secret: str 
     return settings
 
 
+# So FreeHand knows each visitor's own address (core/visitors.py).
+BEHIND_PROXY_LINES = f"""      # Behind the server's Caddy, whose word FreeHand takes for who's visiting.
+      - FREEHAND_BEHIND_PROXY={CADDY_CONTAINER}
+"""
+
+
+def mail_file_lines() -> str:
+    return f"""      # The mailbox sign-in codes come from: the host's, the same for every
+      # tenant (--setup-mail). Never in the vault, which is the client's.
+      - path: "{MAIL_FILE.as_posix()}"
+        required: false
+"""
+
+
+def bring_compose_up_to_date(text: str) -> str:
+    """An earlier tenant's compose file, with what later ones have: being
+    told it's behind Caddy, and the mailbox. Anything edited by hand stays."""
+    for mark, after, lines in (
+        ("FREEHAND_BEHIND_PROXY", "      - FREEHAND_CONSOLE_AUTO_KEY=0\n", BEHIND_PROXY_LINES),
+        (MAIL_FILE.name, "      - path: ./composio.env\n        required: false\n", mail_file_lines()),
+    ):
+        if mark in text:
+            continue
+        if text.count(after) != 1:
+            raise ProvisionError(
+                f"The compose file has been changed by hand, so {mark} couldn't be added to it.\n"
+                f"Add this under the freehand service, then run this again:\n{lines}")
+        text = text.replace(after, after + lines)
+    return text
+
+
 def build_compose(
     customer: str, freehand_port: int, oc_port: int, repo_root: Path,
     from_source: bool = False,
@@ -711,7 +746,7 @@ services:
       - OOMOL_CONNECT_ADMIN_TOKEN=${{OC_ADMIN_TOKEN}}
       # Hosted: the console never hands out the API key by itself.
       - FREEHAND_CONSOLE_AUTO_KEY=0
-      # This tenant's memory service, and the token it uses to reach
+{BEHIND_PROXY_LINES}      # This tenant's memory service, and the token it uses to reach
       # FreeHand's model.
       - FREEHAND_HINDSIGHT_URL=http://hindsight:8888
       - FREEHAND_LLM_PROXY_TOKEN=${{FREEHAND_LLM_PROXY_TOKEN}}
@@ -729,11 +764,7 @@ services:
     env_file:
       - path: ./composio.env
         required: false
-      # The mailbox sign-in codes come from: the host's, the same for every
-      # tenant (--setup-mail). Never in the vault, which is the client's.
-      - path: "{MAIL_FILE.as_posix()}"
-        required: false
-    volumes:
+{mail_file_lines()}    volumes:
       - ./vault:/app/vault
       # The workbench's key (read only).
       - workbench-key:/run/workbench:ro
@@ -976,7 +1007,20 @@ def build_caddy_site(
     oc_port: int | None = None,
     connect_hostname: str = "",
 ) -> str:
-    """One Caddy vhost: TLS + basic auth + access log in front of FreeHand.
+    """One Caddy vhost: TLS, limits and an access log in front of FreeHand.
+
+    There's no password in front of FreeHand's own address: its own sign-in
+    is the front door (docs/design/hosted-front-door.md). So this is only
+    installed once that tenant's FreeHand says it's ready for it (see
+    front_door_ready). Everything is passed on except the addresses only
+    FreeHand's own parts use: the memory service's way to the AI model
+    (/internal/), the WhatsApp bridge's messages, and the key FreeHand
+    hands to a console on its own computer. None of those ever comes in
+    through Caddy, so they're closed.
+
+    Caddy tells FreeHand the visitor's own address (X-Forwarded-For). With
+    no `trusted_proxies` set, as here, it throws away whatever the visitor
+    put in that header first, so FreeHand can believe it.
 
     Caddy obtains a Let's Encrypt certificate for `hostname` automatically.
     The plain-HTTP block redirects to HTTPS, and the catch-all :80 abort in
@@ -992,24 +1036,12 @@ def build_caddy_site(
     on Docker Desktop. freehand_port and oc_port stay as arguments: the
     console block is written only when oc_port is given.
 
+    The OpenConnector console gets its own address (connect.<hostname> by
+    default), and that one is still behind a password. FreeHand sends
+    people there to connect apps such as Slack. The console can't live
+    under a path on FreeHand's address: both use /api and the site root.
     Note `basic_auth`, not `basicauth` - the latter is deprecated in Caddy 2
     and logs a deprecation warning on every load.
-
-    Chat webhooks skip basic auth. Telegram and Slack cannot send a
-    basic-auth password, so with auth on every path the chat gateways could
-    never work on a hosted box. Exactly two paths are exempt, POST only:
-    /api/gateway/telegram and /api/gateway/slack. FreeHand authenticates
-    those itself (Telegram secret-token header, Slack HMAC signature) and
-    then checks allow_from. Everything else, including the rest of
-    /api/gateway/*, stays behind the password. WhatsApp is not exempt: its
-    bridge runs next to FreeHand and never comes in through Caddy.
-
-    The OpenConnector console gets its own address (connect.<hostname> by
-    default), behind the same password. FreeHand sends people there to
-    connect apps such as Slack. It used to send them to FreeHand's own
-    address, where Caddy only serves FreeHand, so they got "not found".
-    The console can't live under a path on FreeHand's address: both use
-    /api and the site root.
     """
     app = f"freehand-app-{log_name}:8000"
     console = f"freehand-oc-{log_name}:3001"
@@ -1052,36 +1084,29 @@ http://{hostname} {{
 }}
 
 https://{hostname} {{
-\t# Chat webhooks: Telegram and Slack cannot send a basic-auth password.
-\t# FreeHand authenticates these two itself (Telegram secret-token header,
-\t# Slack signature) and checks allow_from. POST only; nothing else
-\t# bypasses the password below.
-\t@chat_webhooks {{
-\t\tmethod POST
-\t\tpath /api/gateway/telegram /api/gateway/slack
-\t}}
-\thandle @chat_webhooks {{
-\t\treverse_proxy {app}
+\t# {OPEN_FRONT_DOOR}: there's no password here. Below, what's closed, and
+\t# everything else goes to FreeHand.
+
+\t# Only FreeHand's own parts use these, and never through Caddy.
+\t@own_parts path /internal /internal/* /api/gateway/whatsapp /api/console-key
+\thandle @own_parts {{
+\t\trespond 404
 \t}}
 
-\t# The FreeHand Helper (docs/design/computer-helper.md) on the client's
-\t# PC can't send the site password either. FreeHand checks both itself:
-\t# pairing needs a one-use code from the (password-protected) console,
-\t# and the connection needs the computer's own token. The connection is
-\t# a WebSocket that stays open, so no proxy timeouts here.
-\t@freehand_helper {{
-\t\tpath /api/helper/pair /api/helper/connect
+\t# What strangers can send to is kept small. (FreeHand has its own
+\t# limits for everything else.)
+\t@from_strangers path /api/sign-in/* /api/helper/pair /api/gateway/telegram /api/gateway/slack
+\trequest_body @from_strangers {{
+\t\tmax_size 1MB
 \t}}
-\thandle @freehand_helper {{
+
+\t# The FreeHand Helper's connection (docs/design/computer-helper.md) is
+\t# a WebSocket that stays open, so no proxy timeouts here.
+\thandle /api/helper/connect {{
 \t\treverse_proxy {app}
 \t}}
 
 \thandle {{
-\t\t# Auth: bcrypt hash only. Never a plaintext password.
-\t\tbasic_auth {{
-\t\t\t{auth_user} {auth_hash}
-\t\t}}
-
 \t\treverse_proxy {app} {{
 \t\t\t# Agent actions can be slow; don't let the proxy cut them off.
 \t\t\ttransport http {{
@@ -1158,13 +1183,14 @@ def build_summary(
 Point BOTH of these at this box, or connecting apps won't work:
 
     {hostname}
-    {connect_hostname}   (the OpenConnector console, same password)
+    {connect_hostname}   (the OpenConnector console, behind the password)
 """
         if hostname and connect_hostname
         else ""
     )
     auth_note = (
-        "- Auth: bcrypt hash written to Caddyfile.site"
+        "- Auth: FreeHand's own sign-in. The user and password (its bcrypt hash is in "
+        "Caddyfile.site) are only for the connect address"
         if hashed
         else "- Auth: PLAINTEXT password written to vault/basic-auth.txt "
         "(hash it before exposing this tenant)"
@@ -1205,9 +1231,14 @@ link (it works once, within {NEW_LINK_HOURS} hours) and send it to them privatel
 
     python scripts/provision_tenant.py --sign-in-link {customer}
 
-## Reload Caddy after adding a vhost
+## Put its address on the internet
 
-    docker exec {CADDY_CONTAINER} caddy reload --config /etc/caddy/Caddyfile
+--start does this. Otherwise, once it's running:
+
+    python scripts/provision_tenant.py --open-front-door {customer}
+
+It checks that this FreeHand's own sign-in is ready to be the front door,
+and only then adds its address to Caddy.
 
 ## Stop
 
@@ -1264,15 +1295,16 @@ The first time, open it with this link. It signs you in:
 The link works once, within {FIRST_LINK_DAYS} days. Keep it to yourself: whoever
 opens it is signed in as you. After that, FreeHand is here:  {address}
 
-Before FreeHand opens, your browser asks for a user name and password:
-  User name:  {auth_user}
-  Password:   {secret}
-
 The first time, FreeHand asks your name and helps you choose how it
 thinks. The free choice works well to start with; it explains each
 step. After that, just type (or say) what you'd like.
 
 {way_back}
+
+When you connect another app to FreeHand, your browser may ask for a user
+name and password. They're only for that:
+  User name:  {auth_user}
+  Password:   {secret}
 
 To let FreeHand help on your own Windows computer too (optional):
   1. Download the FreeHand app: {APP_DOWNLOAD}
@@ -1400,15 +1432,94 @@ def install_site(customer: str, hostname: str) -> bool:
     keep working."""
     site = CADDY_DIR / "sites" / f"{hostname}.site"
     site.parent.mkdir(parents=True, exist_ok=True)
+    before = site.read_bytes() if site.exists() else None
     shutil.copyfile(tenant_dir(customer) / "Caddyfile.site", site)
     ok, why = reload_caddy()
     if ok:
         log(f"Caddy now serves https://{hostname} (once its DNS points here).")
         return True
-    site.unlink(missing_ok=True)
+    if before is None:
+        site.unlink(missing_ok=True)
+    else:
+        site.write_bytes(before)
     reload_caddy()
-    log(f"Caddy didn't accept the site, so it was taken out again:\n{why}")
+    log("Caddy didn't accept the site, so it was "
+        f"{'taken out again' if before is None else 'put back as it was'}:\n{why}")
     return False
+
+
+def front_door_ready(port: int, seconds: int = 30) -> bool:
+    """Does the tenant's FreeHand say its own sign-in can be the front door?
+    One from before Dec 2026 doesn't: its sign-in screen listed everyone.
+    Nor does one that isn't told it's behind Caddy, or can't find it."""
+    import time
+    import urllib.request
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as r:
+                said = json.loads(r.read())
+            if said.get("front_door") is True:
+                return True
+            if "front_door" not in said:
+                return False
+        except (OSError, ValueError, AttributeError):
+            pass
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(3)
+
+
+NOT_READY = ("This FreeHand isn't ready to face the internet without a password in front of it, "
+             "so {what}. It needs a newer version of FreeHand. When there is one, run:\n"
+             "  python3 scripts/provision_tenant.py --open-front-door {customer}")
+
+
+def open_front_door(customer: str) -> int:
+    """Put a tenant's address on the internet with FreeHand's own sign-in as
+    its front door. Also moves over one whose address still has the
+    password in front of it. Safe to run again."""
+    meta = load_tenants().get(customer)
+    if meta is None:
+        raise ProvisionError(f"There's no tenant called '{customer}' under {TENANTS_ROOT}.")
+    base, port = meta["path"], meta["freehand_port"]
+    hostname = meta["hostname"].split("://", 1)[-1].strip("/")
+    kept = base / "Caddyfile.site"
+    if not hostname or not port or not kept.exists():
+        raise ProvisionError(f"'{customer}' has no web address (or no Caddyfile.site), so there's no front door to open.")
+    if not caddy_running():
+        raise ProvisionError("The server's Caddy isn't running. Run this first:\n"
+                             "  python3 scripts/provision_tenant.py --setup-proxy")
+    old = kept.read_text(encoding="utf-8")
+    login = re.search(r"basic_auth \{\s*(\S+) (\$2\S+)", old)
+    if not login:
+        raise ProvisionError(f"The user name and password for the connect address aren't in {kept}, "
+                             "so it can't be written again. Nothing was changed.")
+    connect = [h for h in re.findall(r"^https://(\S+) \{", old, re.M) if h != hostname]
+
+    compose = base / "compose.yml"
+    now = compose.read_text(encoding="utf-8")
+    new = bring_compose_up_to_date(now)
+    if new != now:
+        (base / "compose.yml.before").write_text(now, encoding="utf-8")
+        compose.write_text(new, encoding="utf-8")
+    if not start_tenant(customer, port) or not front_door_ready(port):
+        raise ProvisionError(NOT_READY.format(what="its address was left as it was", customer=customer))
+
+    site = build_caddy_site(hostname, port, login[1], login[2], container_suffix(customer),
+                            port + 1, connect[0] if connect else "")
+    if site != old:
+        (base / "Caddyfile.site.before").write_text(old, encoding="utf-8")
+        kept.write_text(site, encoding="utf-8")
+    if not install_site(customer, hostname):
+        kept.write_text(old, encoding="utf-8")
+        return 1
+    log("There's no password in front of it any more: people sign in to FreeHand itself.")
+    if site != old:
+        log(f"What was there before is in {base / 'Caddyfile.site.before'}.")
+    log("If the owner can't get in, make them a link:")
+    log(f"  python3 scripts/provision_tenant.py --sign-in-link {customer}")
+    return 0
 
 
 def update(target: str) -> int:
@@ -1618,19 +1729,25 @@ def provision(
     if start:
         start_tenant(customer, freehand_port)
         if hostname and hashed:
-            install_site(customer, hostname)
+            if front_door_ready(freehand_port):
+                install_site(customer, hostname)
+            else:
+                log("\nNOTE: " + NOT_READY.format(what="its address isn't on the internet yet", customer=customer))
         log("\nDone.")
     else:
         log("\nDone. Nothing is running yet. To start it:\n")
         log(f"  cd {base}")
         log("  docker compose up -d")
+        if hostname and hashed:
+            log("Then put its address on the internet, from FreeHand's folder:")
+            log(f"  python3 scripts/provision_tenant.py --open-front-door {customer}")
     log("\nThe encryption key was written to:")
     log(f"  {vault / 'encryption.key'}")
     log(f"  {backup / 'encryption.key'}")
 
     if hostname and hashed:
-        log(f"\nCustomer sign-in:\n  https://{hostname}\n  user: {auth_user}")
-        log(f"  (the same sign-in opens https://{connect_hostname})")
+        log(f"\nThe client's FreeHand:\n  https://{hostname}")
+        log(f"For connecting apps only (https://{connect_hostname}):\n  user: {auth_user}")
         log(f"  pass: {auth_password}")
         log("\nThis password is shown ONCE. Hand it over now; only the hash")
         log("is stored.")
@@ -1759,7 +1876,8 @@ def list_tenants() -> int:
         # password — reporting that as "no vhost" hides a half-finished
         # tenant that must not be exposed yet.
         if meta["caddy_site"]:
-            auth = "auth ok"
+            site = (meta["path"] / "Caddyfile.site").read_text(encoding="utf-8", errors="replace")
+            auth = "own sign-in" if OPEN_FRONT_DOOR in site else "password in front (--open-front-door)"
         elif (meta["path"] / "vault" / "basic-auth.txt").exists():
             auth = "HASH PENDING"
         elif meta["hostname"]:
@@ -1841,6 +1959,12 @@ def main() -> int:
         metavar="CUSTOMER",
         help="A new one-time sign-in link for a tenant's owner who can't get in",
     )
+    parser.add_argument(
+        "--open-front-door",
+        metavar="CUSTOMER",
+        help="Put a tenant's address on the internet with FreeHand's own sign-in, "
+        "or take the password off one that has it in front",
+    )
     parser.add_argument("--list", action="store_true", help="List tenants")
     parser.add_argument("--destroy", metavar="CUSTOMER", help="Destroy a tenant")
     parser.add_argument(
@@ -1867,6 +1991,13 @@ def main() -> int:
     if args.sign_in_link:
         try:
             return new_sign_in_link(normalise_customer(args.sign_in_link))
+        except ProvisionError as exc:
+            log(f"ERROR: {exc}")
+            return 2
+
+    if args.open_front_door:
+        try:
+            return open_front_door(normalise_customer(args.open_front_door))
         except ProvisionError as exc:
             log(f"ERROR: {exc}")
             return 2

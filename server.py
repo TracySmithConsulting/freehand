@@ -193,6 +193,14 @@ app.add_middleware(KeepTheWorkbenchOut)
 @app.middleware("http")
 async def limit_request_body(request: Request, call_next):
     """Reject requests whose Content-Length exceeds the cap."""
+    # On a hosted FreeHand strangers get this far, and a body that doesn't
+    # say how long it is could go on for ever. Browsers, chat apps and the
+    # Helper all say.
+    if "transfer-encoding" in request.headers and "content-length" not in request.headers:
+        from core import visitors
+        if visitors.proxy_name():
+            return JSONResponse({"detail": "Say how long the request is (Content-Length)."}, status_code=411)
+
     # Allow gateway webhooks (they may carry Slack/Telegram payloads —
     # typically small but we want to be permissive here so callbacks work).
     if request.url.path in CHAT_WEBHOOK_PATHS:
@@ -413,12 +421,25 @@ def _typed_name(body: dict) -> str:
     return str(body.get("name") or body.get("person") or "").strip()
 
 
+async def _visitor_may_try(request: Request) -> str:
+    """The visitor's address, or a refusal when they've tried too often
+    (core/visitors.py; only on a hosted FreeHand)."""
+    from core import visitors
+    who = await visitors.visitor(request)
+    if visitors.too_many(who):
+        raise HTTPException(status_code=429, detail=visitors.TOO_MANY,
+                            headers={"Retry-After": str(visitors.MINUTES * 60)})
+    return who
+
+
 @app.post("/api/sign-in/code")
-async def sign_in_code(body: dict, later: BackgroundTasks):
-    from core import sessions
+async def sign_in_code(body: dict, request: Request, later: BackgroundTasks):
+    from core import sessions, visitors
+    who = await _visitor_may_try(request)
     name = _typed_name(body)
     if not name:
         raise HTTPException(status_code=400, detail="Type your name first.")
+    visitors.count(who)  # every time, whoever was named
     # Sent after answering, so how long the answer takes says nothing either.
     later.add_task(sessions.ask_for_code, name)
     return {"message": sessions.asked()}
@@ -426,20 +447,24 @@ async def sign_in_code(body: dict, later: BackgroundTasks):
 
 @app.post("/api/sign-in/check")
 async def sign_in_check(body: dict, request: Request):
-    from core import sessions
+    from core import sessions, visitors
+    who = await _visitor_may_try(request)
     result = sessions.sign_in_with_code(_typed_name(body), str((body or {}).get("code") or ""),
                                         sessions.device_name(request.headers.get("user-agent", "")))
     if result.get("error"):
+        visitors.count(who)
         raise HTTPException(status_code=400, detail=result["error"])
     return result
 
 
 @app.post("/api/sign-in/link")
 async def sign_in_link(body: dict, request: Request):
-    from core import sessions
+    from core import sessions, visitors
+    who = await _visitor_may_try(request)
     result = sessions.use_link(str((body or {}).get("link") or ""),
                                sessions.device_name(request.headers.get("user-agent", "")))
     if result.get("error"):
+        visitors.count(who)
         raise HTTPException(status_code=400, detail=result["error"])
     return result
 
@@ -1714,11 +1739,15 @@ async def new_version():
 
 @app.get("/health")
 async def health_check():
+    from core import visitors
     # datetime.utcnow() is deprecated in Python 3.12+; utcnow() returns a
     # naive datetime, so keep the same naive-UTC shape via timezone.utc.
     return {
         "status": "healthy",
         "timestamp": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
+        # Hosted: ready to face the internet with no password in front
+        # (scripts/provision_tenant.py asks before it takes that off).
+        **({"front_door": await visitors.ready()} if visitors.proxy_name() else {}),
     }
 
 
@@ -2632,11 +2661,13 @@ async def helper_pair_code():
 
 
 @app.post("/api/helper/pair")
-async def helper_pair(body: dict):
+async def helper_pair(body: dict, request: Request):
     """No API key: the one-use code is the proof."""
-    from core import helper_hub
+    from core import helper_hub, visitors
+    who = await _visitor_may_try(request)
     out = helper_hub.pair(body.get("code", ""), body.get("name", ""))
     if not out.get("ok"):
+        visitors.count(who)
         raise HTTPException(status_code=403, detail=out["message"])
     return out
 
