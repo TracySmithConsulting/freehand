@@ -102,6 +102,14 @@ services:
       # The workbench below (off until the owner switches it on).
       - FREEHAND_WORKBENCH_URL=http://workbench:8080
       - FREEHAND_WORKBENCH_GATE=http://workbench-gate
+      # A mailbox FreeHand sends sign-in codes from (docs/other-devices.md).
+      # Set these in .env; left out, no code goes by email.
+      - FREEHAND_MAIL_HOST=${FREEHAND_MAIL_HOST:-}
+      - FREEHAND_MAIL_PORT=${FREEHAND_MAIL_PORT:-}
+      - FREEHAND_MAIL_USER=${FREEHAND_MAIL_USER:-}
+      - FREEHAND_MAIL_PASSWORD=${FREEHAND_MAIL_PASSWORD:-}
+      - FREEHAND_MAIL_FROM=${FREEHAND_MAIL_FROM:-}
+      - FREEHAND_MAIL_TLS=${FREEHAND_MAIL_TLS:-}
     networks:
       - default
       - workbench

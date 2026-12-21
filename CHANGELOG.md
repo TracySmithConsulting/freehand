@@ -134,6 +134,19 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 
 ### Added
 
+- **Sign-in codes by email.** Someone with no Telegram or WhatsApp can
+  now be sent their sign-in code by email, and so can an owner whose
+  browser has forgotten them. On the People page, give a person an email
+  address, or your own under **Change** beside your name (where you can
+  now set your name too). At the sign-in screen, type your name as
+  before, or your email address to get the code by email even when a chat
+  app is linked: the way back in if the phone with the chat app is lost.
+  A chat app is still tried first when a name is typed, and email steps in
+  if it can't be reached. FreeHand needs a mailbox to send from, set by
+  whoever runs it (`FREEHAND_MAIL_HOST` and the settings beside it,
+  [docs/other-devices.md](docs/other-devices.md)); without one, nothing
+  changes. The sign-in screen still answers the same way whatever is
+  typed.
 - **FreeHand on your phone and other devices.** A new page, Phones and
   other devices (under Show all settings and tools), gets FreeHand onto a
   phone, a tablet or another computer in two steps: save the address other
