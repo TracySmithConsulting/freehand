@@ -18,6 +18,9 @@ def _stub_admin_token(monkeypatch, token="admintest123"):
     vault/broker_config.json or env. Stub the env path so tests don't
     need a real broker config."""
     monkeypatch.setenv("OOMOL_CONNECT_ADMIN_TOKEN", token)
+    # The catalog is read with the runtime token. Without this the tests
+    # passed only when an earlier one had left a token behind.
+    monkeypatch.setenv("OOMOL_CONNECT_RUNTIME_TOKEN", token)
 
 
 def test_get_provider_actions_returns_options(monkeypatch):

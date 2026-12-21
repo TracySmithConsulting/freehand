@@ -147,6 +147,11 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   [docs/other-devices.md](docs/other-devices.md)); without one, nothing
   changes. The sign-in screen still answers the same way whatever is
   typed.
+- **No more password box in front of a hosted FreeHand.** People sign in to
+  FreeHand itself, which works better on phones and lets notifications work.
+  Someone who keeps guessing is made to wait. Whoever hosts it moves an
+  earlier client over with `provision_tenant.py --open-front-door`, which
+  leaves the password on until that FreeHand is ready.
 - **A hosted FreeHand can send sign-in codes by email.** Whoever hosts it
   gives the server one mailbox with `provision_tenant.py --setup-mail`,
   which tries it before saving it. Setting up a client takes their name and
