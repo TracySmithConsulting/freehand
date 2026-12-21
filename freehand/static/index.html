@@ -8591,7 +8591,13 @@
         var kinds = document.getElementById('notify-kinds');
         if (!here || !state || !toggle || !test || !notice) return function() {};
         var BLOCKED = 'Notifications from FreeHand are blocked in this browser\'s settings. Allow them there, then open FreeHand again.';
-        var me = null, worker = null, on = false, working = false;
+        var ASKING = 'Your browser is asking whether FreeHand may notify you on this device. Its question is at the top of ' +
+          'the browser, by the address, and may be only a small bell there. Choose Allow, and FreeHand does the rest. ' +
+          'On a computer, the F6 key moves to the question.';
+        var SLOW_FREEHAND = 'FreeHand took too long to answer. Try again in a moment.';
+        var SLOW_BROWSER = 'This browser took too long to answer. Try again in a moment.';
+        var SLOW_SERVICE = 'This browser took too long to set them up. Check that this device is on the internet, then try again.';
+        var me = null, worker = null, on = false, working = false, presses = 0;
 
         function who() { return (me && me.id) || 'owner'; }
         // Whoever switched it on. Someone else signing in on a shared tablet isn't notified until they ask.
@@ -8664,16 +8670,30 @@
           return apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                  body: JSON.stringify(body || {}) }).then(answer);
         }
+        // Nothing here may wait for ever. A browser or a connection that never
+        // answered left the button saying "busy" with nothing more to hear
+        // (Dec 2026, Tracy's own computer). Each step now gives up after a
+        // while and says, in plain words, what didn't answer.
+        function within(seconds, step, tooSlow) {
+          return new Promise(function(yes, no) {
+            var timer = setTimeout(function() { no(new Error(tooSlow)); }, seconds * 1000);
+            Promise.resolve(step).then(function(got) { clearTimeout(timer); yes(got); },
+                                       function(e) { clearTimeout(timer); no(e); });
+          });
+        }
         // This device's subscription, made anew if it was for another key, then told to FreeHand.
         function keepOn() {
-          return apiFetch('/api/push/key').then(answer).then(function(d) {
-            return worker.pushManager.getSubscription().then(function(sub) {
+          return within(20, apiFetch('/api/push/key').then(answer), SLOW_FREEHAND).then(function(d) {
+            return within(10, worker.pushManager.getSubscription(), SLOW_BROWSER).then(function(sub) {
               if (sub && madeFor(sub, d.key)) return sub;
-              return (sub ? sub.unsubscribe() : Promise.resolve()).then(function() {
-                return worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(d.key) });
+              return within(10, sub ? sub.unsubscribe() : null, SLOW_BROWSER).then(function() {
+                return within(30, worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(d.key) }),
+                              SLOW_SERVICE);
               });
             });
-          }).then(function(sub) { return post('/api/push/subscribe', { subscription: sub.toJSON() }); });
+          }).then(function(sub) {
+            return within(20, post('/api/push/subscribe', { subscription: sub.toJSON() }), SLOW_FREEHAND);
+          });
         }
         // Which kinds this person wants (core/web_push.py, KINDS). Each tick is saved as it's made.
         function loadKinds() {
@@ -8704,12 +8724,33 @@
             if (worry) worry.hidden = !(d.kinds || []).some(function(kind) { return kind.id === 'children'; });
           }).catch(function() {});
         }
+        // The browser's own question waits for as long as the person takes,
+        // and some browsers ask so quietly (a small bell by the address) that
+        // it's easily missed. So after a few seconds the page stops saying
+        // it's busy and says where to look. The answer still counts whenever
+        // it comes, and pressing the button again asks again.
+        function sayWhereToLook() {
+          working = false;
+          toggle.removeAttribute('aria-busy');
+          show(ASKING, 'Notify me on this device');
+          showStatus(ASKING, 'success');
+        }
         function switchOn() {
+          var mine = presses;
           // Asked for straight from the press: an iPhone only lets a press ask.
-          return Promise.resolve(Notification.requestPermission()).then(function(allowed) {
+          var asked = Promise.resolve(Notification.requestPermission());
+          var nudge = setTimeout(function() { if (mine === presses) sayWhereToLook(); }, 6000);
+          return asked.then(function(allowed) {
+            clearTimeout(nudge);
+            if (mine !== presses) return new Promise(function() {});  // pressed again since: that press carries on, this one stops here
             if (allowed !== 'granted') { var e = new Error(''); e.notAllowed = true; throw e; }
+            if (!working) {  // it had stopped saying it was busy while the question waited
+              working = true;
+              toggle.setAttribute('aria-busy', 'true');
+              showStatus('Switching notifications on...', 'success');
+            }
             return keepOn();
-          }).then(function() {
+          }, function(e) { clearTimeout(nudge); throw e; }).then(function() {
             on = true;
             remember(true);
             showState();
@@ -8724,15 +8765,19 @@
           });
         }
         function switchOff() {
-          return worker.pushManager.getSubscription().then(function(sub) {
+          return within(10, worker.pushManager.getSubscription(), SLOW_BROWSER).then(function(sub) {
             if (!sub) return null;
-            return post('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(function() {})
-              .then(function() { return sub.unsubscribe(); });
-          }).catch(function() {}).then(function() {
+            // Off in this browser even if FreeHand couldn't be told: nothing can reach it then.
+            return within(20, post('/api/push/unsubscribe', { endpoint: sub.endpoint }), SLOW_FREEHAND).catch(function() {})
+              .then(function() { return within(10, sub.unsubscribe(), SLOW_BROWSER); });
+          }).then(function() {
             on = false;
             remember(false);
             showState();
             showStatus('FreeHand won\'t notify this device any more.', 'success');
+          }, function(e) {
+            showState();
+            showStatus('Notifications couldn\'t be switched off. ' + ((e && e.message) || 'Try again in a moment.'), 'error');
           });
         }
         function offerOnce() {
@@ -8758,6 +8803,7 @@
         function press(what, saying) {
           if (!worker || working) return;
           working = true;
+          presses++;
           toggle.setAttribute('aria-busy', 'true');
           showStatus(saying, 'success');
           function done() {
@@ -8805,12 +8851,12 @@
             worker = registration && registration.pushManager ? registration : null;
             if (!worker) { show('This FreeHand can\'t notify devices yet.', ''); return null; }
             if (Notification.permission === 'denied') { show(BLOCKED, ''); return null; }
-            return worker.pushManager.getSubscription().then(function(sub) {
+            return within(10, worker.pushManager.getSubscription(), SLOW_BROWSER).then(function(sub) {
               if (!sub || Notification.permission !== 'granted' || !mine()) { showState(); offerOnce(); return null; }
               // Still on: say so to FreeHand again, so it carries on after signing in again.
               return keepOn().then(function() { on = true; }, function() { on = false; }).then(showState);
             });
-          }).catch(function() {});
+          }).catch(function() { if (worker) showState(); });  // the browser didn't say: the switch is still offered
         };
       })();
 

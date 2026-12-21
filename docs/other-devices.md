@@ -251,6 +251,14 @@ has left.
   the device's own settings allow notifications for FreeHand (or for the
   browser), and that Do Not Disturb or a battery saver isn't holding them
   back. Then press **Stop notifying this device** and switch it on again.
+- **"Your browser is asking whether FreeHand may notify you on this
+  device":** the browser's own question is waiting for an answer. It's at
+  the top of the browser, by the address, and in some browsers it's only a
+  small bell there. Choose **Allow**. On a computer, the F6 key moves to
+  the question. Pressing **Notify me on this device** again asks again.
+- **"Notifications couldn't be switched on", and that something took too
+  long to answer:** nothing was changed. Check that the device is on the
+  internet, then press the button again.
 - **"Notifications from FreeHand are blocked in this browser's settings":**
   the device was once told not to allow them. Allow them in the browser's
   or the phone's settings for FreeHand, then open FreeHand again.

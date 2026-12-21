@@ -359,6 +359,80 @@ def test_switching_on_or_off_brings_the_owners_lists_up_to_date():
     assert "render(d)" not in refresh                    # not the address box: someone may be typing in it
 
 
+def notify_code():
+    start = PAGE.index("window.setUpNotifications = (function() {")
+    return PAGE[start:PAGE.index("// ---- Signing in as a person ----", start)]
+
+
+def test_the_button_stops_saying_busy_while_the_browsers_question_waits():
+    """The button stayed "busy" for as long as the browser's own question went unanswered,
+    and that question is easily missed (Dec 2026, Tracy's own computer)."""
+    code = notify_code()
+    on = code[code.index("function switchOn() {"):code.index("function switchOff() {")]
+    assert "setTimeout(function() { if (mine === presses) sayWhereToLook(); }, 6000);" in on
+    assert on.count("clearTimeout(nudge);") == 2                       # whether the browser answers or fails
+    where = code[code.index("function sayWhereToLook() {"):code.index("function switchOn() {")]
+    assert "working = false;" in where and "toggle.removeAttribute('aria-busy');" in where
+    assert "show(ASKING, 'Notify me on this device');" in where        # stays on the page, with the button to ask again
+    assert "showStatus(ASKING, 'success');" in where                   # and is read out
+    asking = " ".join(code[code.index("var ASKING = "):code.index("var SLOW_FREEHAND")].split())
+    for words in ("Your browser is asking whether FreeHand may notify you on this device.",
+                  "by the address", "a small bell", "Choose Allow", "the F6 key moves to the question"):
+        assert words in asking, words
+    # The answer still counts when it comes, and the page says it's working again.
+    assert on.index("if (!working) {") < on.index("return keepOn();")
+    assert "toggle.setAttribute('aria-busy', 'true');" in on
+
+
+def test_pressing_again_while_the_question_waits_asks_again_and_switches_on_once():
+    code = notify_code()
+    press = code[code.index("function press(what, saying) {"):][:700]
+    assert "presses++;" in press
+    on = code[code.index("function switchOn() {"):code.index("function switchOff() {")]
+    assert "var mine = presses;" in on
+    # The earlier press stops there, before anything is switched on or said.
+    assert on.index("if (mine !== presses) return new Promise(function() {});") < on.index("if (allowed !== 'granted')")
+
+
+def test_no_step_of_switching_on_or_off_can_wait_for_ever():
+    """A browser or a connection that never answers: FreeHand gives up and says what didn't answer."""
+    code = notify_code()
+    within = code[code.index("function within(seconds, step, tooSlow) {"):code.index("function keepOn() {")]
+    assert "setTimeout(function() { no(new Error(tooSlow)); }, seconds * 1000);" in within
+    assert within.count("clearTimeout(timer);") == 2
+    keep = code[code.index("function keepOn() {"):code.index("function loadKinds() {")]
+    for step in ("within(20, apiFetch('/api/push/key').then(answer), SLOW_FREEHAND)",
+                 "within(10, worker.pushManager.getSubscription(), SLOW_BROWSER)",
+                 "within(10, sub ? sub.unsubscribe() : null, SLOW_BROWSER)",
+                 "within(30, worker.pushManager.subscribe(",
+                 "within(20, post('/api/push/subscribe', { subscription: sub.toJSON() }), SLOW_FREEHAND)"):
+        assert step in keep, step
+    off = code[code.index("function switchOff() {"):code.index("function offerOnce() {")]
+    for step in ("within(10, worker.pushManager.getSubscription(), SLOW_BROWSER)",
+                 "within(20, post('/api/push/unsubscribe', { endpoint: sub.endpoint }), SLOW_FREEHAND)",
+                 "within(10, sub.unsubscribe(), SLOW_BROWSER)"):
+        assert step in off, step
+    # Nothing in the browser is asked for without a limit.
+    assert code.count("pushManager.getSubscription()") == code.count("within(10, worker.pushManager.getSubscription()") == 3
+    assert code.count("pushManager.subscribe(") == 1 and code.count("sub.unsubscribe()") == 2
+    for words in ("FreeHand took too long to answer. Try again in a moment.",
+                  "This browser took too long to answer. Try again in a moment.",
+                  "Check that this device is on the internet, then try again."):
+        assert words in code, words
+
+
+def test_switching_off_says_so_only_when_it_happened():
+    code = notify_code()
+    off = code[code.index("function switchOff() {"):code.index("function offerOnce() {")]
+    assert "'Notifications couldn\\'t be switched off. '" in off
+    # Not being able to tell FreeHand doesn't stop the browser's side being switched off.
+    assert off.index("SLOW_FREEHAND).catch(function() {})") < off.index("sub.unsubscribe()")
+
+
+def test_the_switch_is_still_offered_when_the_browser_doesnt_say_how_things_stand():
+    assert ".catch(function() { if (worker) showState(); });" in notify_code()
+
+
 def test_the_offer_from_the_home_screen_can_be_put_away_and_comes_once():
     notice = PAGE[PAGE.index('<div id="notify-notice"'):][:600]
     assert "hidden" in notice.split(">", 1)[0]

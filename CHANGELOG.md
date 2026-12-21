@@ -57,6 +57,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   address and the username), and saves them through OpenConnector, which
   checks them with the app. The form works once, for 15 minutes.
 
+- **"Notify me on this device" no longer stays "busy".** The button said
+  it was busy for as long as the browser's own question ("Allow
+  notifications?") went unanswered, and that question is easy to miss:
+  it sits by the address, and in some browsers it's only a small bell.
+  Now, after a few seconds, FreeHand says the browser is asking and where
+  to find its question (on a computer, the F6 key moves to it), and the
+  button can be pressed again. If the browser or FreeHand takes too long
+  over any other step, FreeHand gives up and says which one didn't
+  answer, instead of waiting for ever.
+
 ### Security
 
 The first two items below reach Windows in the FreeHand app 0.6.0
