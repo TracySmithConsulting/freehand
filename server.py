@@ -3108,7 +3108,9 @@ async def whatsapp_webhook(request: Request):
 
 @app.get("/api/gateway/status", dependencies=[Depends(require_api_key)])
 async def gateway_status():
-    return get_gateway_status()
+    # In a thread: it asks the WhatsApp bridge how it is, and while that's
+    # stopped or starting, the wait held up everyone (Dec 2026).
+    return await asyncio.to_thread(get_gateway_status)
 
 
 @app.post("/api/gateway/whatsapp/power", dependencies=[Depends(require_api_key)])

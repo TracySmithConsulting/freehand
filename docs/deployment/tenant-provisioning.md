@@ -192,6 +192,16 @@ passes everything on except what only FreeHand's own parts use, which it
 answers with 404: `/internal/`, `/api/gateway/whatsapp` and
 `/api/console-key`.
 
+**Notifications work without any set-up.** Each person switches them on for
+their own device, at the bottom of FreeHand's page ([how it
+works](../other-devices.md)). The server only needs to reach the internet:
+FreeHand hands each one, sealed, to Google, Apple, Mozilla or Microsoft.
+
+**While a client's FreeHand is stopped or starting,** Caddy shows a page
+that says so in plain words and opens FreeHand as soon as it answers
+(`caddy/away.html`, copied into each client's site). After changing that
+page, run `--open-front-door <customer>` for each client.
+
 **The address is only added once FreeHand is ready for it.** `--start` and
 `--open-front-door` ask that tenant's FreeHand first (`front_door` in its
 `/health`). One from before this change says nothing there, so it isn't put

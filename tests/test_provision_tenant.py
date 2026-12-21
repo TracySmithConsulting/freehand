@@ -361,6 +361,17 @@ class TestBuildCaddySite:
         assert "basic_auth" not in site
         assert pt.OPEN_FRONT_DOOR in front
 
+    def test_a_stopped_freehand_says_so_in_plain_words(self, front):
+        """Caddy's own answer is an empty page: nothing for a screen reader."""
+        away = front[front.index("handle_errors 502 503 504 {"):front.index("AWAY {err.status_code}")]
+        assert '<html lang="en">' in away and "<h1" in away and 'role="status"' in away
+        assert "FreeHand can't be reached right now" in away
+        assert "tell whoever looks after your FreeHand" in away
+        for jargon in ("server", "gateway", "502", "Caddy", "container"):
+            assert jargon not in away.split("<main>")[1].split("</main>")[0], jargon
+        # Caddy fills in {names} it knows; none may be in the page.
+        assert not re.search(r"\{(?:http|env|file|system|time|err|vars)\.", away) and "{$" not in away
+
     def test_the_connect_address_lets_one_page_through(self, site):
         """Where the browser comes back to from Google. OpenConnector's own
         console can't be used behind a password box: both want the

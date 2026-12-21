@@ -87,7 +87,14 @@ So the password comes off, and FreeHand's sign-in becomes the front door.
    console can't be signed in to through one (both use the Authorization
    header), so they open it from the server itself, through SSH.
 5. **Notifications on a hosted FreeHand,** tried for real, and the guide
-   brought up to date.
+   brought up to date. Tried in Dec 2026 with a client made by the set-up
+   script, behind Caddy, in Chrome: switched on from the page, a test and a
+   real reminder delivered by Google's service, one while FreeHand was
+   closed, still on after a restart, and ended by signing out. Not yet
+   tried: an iPhone, and a server on the internet. The trial also found
+   that Caddy showed an empty page while FreeHand was stopped, and that
+   FreeHand held everyone up while OpenConnector or the WhatsApp part
+   couldn't be reached. Both are fixed.
 
 ## What a stranger can reach once the password is off
 

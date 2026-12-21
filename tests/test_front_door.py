@@ -231,3 +231,37 @@ def test_freehand_doesnt_send_people_to_a_closed_page(monkeypatch):
     assert "connect.acme" not in str(integrations.get_connections_summary())
     monkeypatch.delenv("FREEHAND_BEHIND_PROXY")
     assert "Manage accounts at https://connect.acme.example.com" in str(integrations.get_connections_summary())
+
+
+# ── Nobody waits for a part that isn't there (step 5) ────────────────
+
+@pytest.mark.parametrize("part", ["WhatsApp", "OpenConnector"])
+def test_a_part_that_doesnt_answer_holds_nobody_up(monkeypatch, part):
+    """A new hosted FreeHand answers before its other parts have started.
+    Looking for them stopped everything else for 4 to 12 seconds."""
+    import asyncio
+    import importlib
+    import time
+
+    from core import gateway
+    from core.oauth import open_connector
+    router = importlib.import_module("core.oauth.router")
+
+    def slow(answer):
+        return lambda *a, **k: time.sleep(0.6) or answer
+
+    if part == "WhatsApp":
+        monkeypatch.setattr(gateway, "_bridge_health", slow({"running": False, "connected": False}))
+        ask = server.gateway_status
+    else:
+        monkeypatch.setattr(open_connector, "list_accounts", slow([]))
+        monkeypatch.setattr(router, "_oc_catalogue", slow([]))
+        ask = lambda: router.list_integrations(None)  # noqa: E731
+
+    async def meanwhile():
+        asked = asyncio.create_task(ask())
+        await asyncio.sleep(0.05)       # someone else's turn
+        assert not asked.done(), f"everyone waited for {part}"
+        return await asked
+
+    assert asyncio.run(meanwhile())

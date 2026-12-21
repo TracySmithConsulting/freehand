@@ -8628,7 +8628,7 @@
       // ---- When FreeHand can't be reached (freehand/static/sw.js) ----
       // A small worker shows FreeHand's own "can't be reached" page instead
       // of the browser's error. Not where a password sits at the front door
-      // (a hosted FreeHand): the browser's password box can't be shown
+      // (a hosted FreeHand from before Dec 2026): the browser's password box can't be shown
       // through a worker. /health answers anyone unless something is in front.
       // Ends as the worker once it's ready, or as nothing where there's none
       // (notifications, below, need it).
@@ -8926,10 +8926,19 @@
             worker = registration && registration.pushManager ? registration : null;
             if (!worker) { show('This FreeHand can\'t notify devices yet.', ''); return null; }
             if (Notification.permission === 'denied') { show(BLOCKED, ''); return null; }
-            return within(10, worker.pushManager.getSubscription(), SLOW_BROWSER).then(function(sub) {
+            var before = presses;
+            var asked = worker.pushManager.getSubscription();
+            function carryOn(sub) {
               if (!sub || Notification.permission !== 'granted' || !mine()) { showState(); offerOnce(); return null; }
               // Still on: say so to FreeHand again, so it carries on after signing in again.
               return keepOn().then(function() { on = true; }, function() { on = false; }).then(showState);
+            }
+            return within(10, asked, SLOW_BROWSER).then(carryOn, function() {
+              // A browser that has only just started can take longer than that
+              // (18 seconds, Dec 2026). The switch is offered meanwhile, and its
+              // answer still counts, unless the button was pressed by then.
+              showState();
+              return asked.then(function(sub) { return presses === before ? carryOn(sub) : null; });
             });
           }).catch(function() { if (worker) showState(); });  // the browser didn't say: the switch is still offered
         };

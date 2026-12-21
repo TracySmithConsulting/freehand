@@ -228,16 +228,14 @@ is sent there, the device isn't notified as well: you've been told once.
 
 What it needs:
 
-- **An https address** (Tailscale, as in step 1). Not the same-Wi-Fi
-  address.
+- **An https address** (Tailscale, as in step 1, or a hosted FreeHand's
+  own address). Not the same-Wi-Fi address.
 - **On an iPhone or iPad: the home-screen icon.** Apple only allows
   notifications for a page kept on the home screen. Add it as above, open
   FreeHand from the icon, and switch notifications on there.
 - **FreeHand's computer must be on.** It's the one that sends them. The
   phone needn't have Tailscale switched on to *get* a notification, only to
   open FreeHand afterwards.
-- **Not on a hosted FreeHand yet.** That comes with a later change to how a
-  hosted FreeHand is signed in to.
 
 Signing a device out ends its notifications. Signing in again on the same
 device carries on where it left off.
@@ -259,7 +257,7 @@ something, and when. It can't read it.
 | The camera | Yes | No |
 | Keeping it as an app | Yes | A plain shortcut only |
 | The "can't be reached" page | Yes | No, the browser's own error |
-| Notifications | Yes with Tailscale; not hosted yet | No |
+| Notifications | Yes | No |
 
 ## See where you're signed in, and sign a device out
 
@@ -312,6 +310,9 @@ has left.
   the top of the browser, by the address, and in some browsers it's only a
   small bell there. Choose **Allow**. On a computer, the F6 key moves to
   the question. Pressing **Notify me on this device** again asks again.
+- **The page says "Notify me on this device" just after the browser was
+  started, though they were on:** the browser can need up to half a minute
+  to say so. Wait a moment, and the page puts it right by itself.
 - **"Notifications couldn't be switched on", and that something took too
   long to answer:** nothing was changed. Check that the device is on the
   internet, then press the button again.
