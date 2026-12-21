@@ -810,6 +810,113 @@ def test_provisioning_writes_the_welcome_and_can_start_it(tmp_path, monkeypatch)
     assert [c[4] for c in caddy_calls] == ["validate", "reload"]
 
 
+# ── The owner's first sign-in link (Dec 2026) ────────────────────────────
+# A new hosted FreeHand stopped at its own sign-in screen: nobody was
+# signed in to make the owner a link, and they had no chat linked for a
+# code. tests/test_sign_in.py checks that FreeHand takes the link in.
+
+
+@pytest.fixture
+def acme(tmp_path, monkeypatch):
+    """A tenant set up but not started. Returns (its folder, what was printed)."""
+    from scripts import provision_tenant as pt
+    monkeypatch.setattr(pt, "TENANTS_ROOT", tmp_path / "tenants")
+    monkeypatch.setattr(pt, "BACKUP_ROOT", tmp_path / "backups")
+    monkeypatch.setattr(pt, "hash_password", lambda: ("$2a$14$hash", "the-password"))
+    monkeypatch.setattr(pt, "port_in_use", lambda port: False)
+    printed = []
+    monkeypatch.setattr(pt, "log", lambda msg: printed.append(msg))
+    assert pt.provision("acme", "acme.example.com", 8100, False, "tenant") == 0
+    return tmp_path / "tenants" / "acme", printed
+
+
+def _link_in(printed):
+    return re.search(r"https://acme\.example\.com/#sign-in=([A-Za-z0-9_-]{40,})", "\n".join(printed)).group(1)
+
+
+def _waiting(base):
+    return json.loads((base / "vault" / "sign-in-links.json").read_text(encoding="utf-8"))
+
+
+def test_setting_up_a_client_makes_the_owners_first_sign_in_link(acme):
+    import datetime
+    import hashlib
+    base, printed = acme
+    token = _link_in(printed)
+    waiting = _waiting(base)
+    assert [w["person"] for w in waiting] == ["owner"]
+    assert waiting[0]["hash"] == hashlib.sha256(token.encode()).hexdigest()
+    lasts = (datetime.datetime.strptime(waiting[0]["expires"], "%Y-%m-%dT%H:%M:%SZ")
+             - datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+    assert datetime.timedelta(days=6, hours=23) < lasts <= datetime.timedelta(days=7)
+    # Kept nowhere: not in the vault, the saved welcome or the notes about the tenant.
+    for kept in base.rglob("*"):
+        if kept.is_file():
+            assert token not in kept.read_text(encoding="utf-8", errors="replace"), kept.name
+    assert not (base / "vault" / "sign-in-links.json.new").exists()      # put in place in one move
+    out = "\n".join(printed)
+    assert "shown ONCE" in out and "--sign-in-link acme" in out
+
+
+def test_the_welcome_carries_the_link_and_says_what_it_is(acme):
+    from scripts import provision_tenant as pt
+    base, printed = acme
+    link = f"https://acme.example.com/#sign-in={_link_in(printed)}"
+    sent = pt.build_welcome("acme.example.com", "tenant", "the-password", link)
+    assert sent in "\n".join(printed)                                   # the one to send, shown once
+    assert f"The first time, open it with this link. It signs you in:\n  {link}\n" in sent
+    assert "The link works once, within 7 days." in sent and "whoever\nopens it is signed in as you" in sent
+    assert "reply to this message and I'll send a new link" in sent
+    for word in ("API", "container", "port", "Docker", "OAuth", "token", "hash"):
+        assert word not in sent, word
+    saved = (base / "WELCOME.txt").read_text(encoding="utf-8")
+    assert "#sign-in=" not in saved and saved.count("(I'll send it to you separately)") == 2   # the link and the password
+
+
+def test_a_new_link_for_an_owner_who_cant_get_in(acme, monkeypatch):
+    import datetime
+    import hashlib
+    from scripts import provision_tenant as pt
+    base, printed = acme
+    first = _waiting(base)
+    del printed[:]
+    assert pt.new_sign_in_link("acme") == 0
+    token = _link_in(printed)
+    waiting = _waiting(base)
+    # It takes the place of the one that was never opened; adding to the
+    # file could bring back a link that had already been used.
+    assert len(waiting) == 1 and waiting != first
+    assert waiting[0]["hash"] == hashlib.sha256(token.encode()).hexdigest() and waiting[0]["person"] == "owner"
+    lasts = (datetime.datetime.strptime(waiting[0]["expires"], "%Y-%m-%dT%H:%M:%SZ")
+             - datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+    assert datetime.timedelta(hours=23) < lasts <= datetime.timedelta(hours=24)
+    out = "\n".join(printed)
+    assert "within 24 hours" in out and "privately" in out and "shown ONCE" in out
+    # Nobody by that name: nothing is written anywhere.
+    del printed[:]
+    assert pt.new_sign_in_link("nobody") == 1 and "no tenant called 'nobody'" in "\n".join(printed)
+    assert not (base.parent / "nobody").exists()
+
+
+def test_the_notes_about_a_tenant_say_how_to_make_a_new_link(acme):
+    base, _ = acme
+    notes = (base / "TENANT.md").read_text(encoding="utf-8")
+    assert "## If the owner can't sign in" in notes
+    assert "python scripts/provision_tenant.py --sign-in-link acme" in notes
+
+
+def test_a_tenant_with_no_address_yet_still_gets_a_link(tmp_path, monkeypatch):
+    from scripts import provision_tenant as pt
+    monkeypatch.setattr(pt, "TENANTS_ROOT", tmp_path / "tenants")
+    monkeypatch.setattr(pt, "BACKUP_ROOT", tmp_path / "backups")
+    monkeypatch.setattr(pt, "hash_password", lambda: (None, "pw"))
+    monkeypatch.setattr(pt, "port_in_use", lambda port: False)
+    printed = []
+    monkeypatch.setattr(pt, "log", lambda msg: printed.append(msg))
+    assert pt.provision("acme", "", 8100, False, "tenant") == 0
+    assert re.search(r"http://127\.0\.0\.1:8100/#sign-in=[A-Za-z0-9_-]{40,}", "\n".join(printed))
+
+
 def test_update_all_updates_every_tenant(tmp_path, monkeypatch):
     from scripts import provision_tenant as pt
     monkeypatch.setattr(pt, "load_tenants", lambda: {"acme": {"freehand_port": 8100}, "beta": {"freehand_port": 8200}})

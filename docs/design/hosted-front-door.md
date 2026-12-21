@@ -49,12 +49,15 @@ So the password comes off, and FreeHand's sign-in becomes the front door.
      after the answer, so how long the answer takes says nothing either.
    - Codes have eight digits. One person is sent at most ten a day.
    - `/docs`, `/redoc` and `/openapi.json` are off.
-2. **The first sign-in, and the way back in.**
-   - The set-up command makes the owner's first sign-in link, good for 7
-     days, and the welcome message carries it instead of a user name and
-     password.
-   - A command makes a new link for someone who's locked out.
-   - Codes by email, for the owner and for anyone with no chat app.
+2. **The first sign-in, and the way back in.** Two pull requests.
+   - **The first sign-in link.** The set-up command makes the owner's
+     first link, good for 7 days, and the welcome message carries it. A
+     second command (`--sign-in-link`) makes a new one for an owner who's
+     locked out. The script leaves the link's hash in the vault and
+     FreeHand takes it in; nothing is run inside the container, where a
+     file made by the wrong user could lock FreeHand out of its vault.
+     The user name and password stay in the welcome message until step 3.
+   - **Codes by email,** for the owner and for anyone with no chat app.
 3. **The password comes off FreeHand's address.**
    - Caddy passes everything to FreeHand except the addresses only
      FreeHand's own parts use (`/internal/`, `/api/gateway/whatsapp`,
