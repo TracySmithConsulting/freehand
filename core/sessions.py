@@ -8,7 +8,12 @@ owner on a hosted FreeHand) signs in as themselves:
   8-digit code to their linked Telegram or WhatsApp, and they type it in.
   Nothing to remember (the granny test), and it reuses the chat links in
   settings.
-- **A one-time link** the owner makes, for someone with no chat linked.
+- **A code by email,** when they have no chat app (or the chat app can't
+  be reached) and this FreeHand has a mailbox to send from
+  (core/mail_out.py). It's the way back in for a hosted FreeHand's owner
+  whose browser has forgotten them. They may type their email address
+  instead of their name, and then the code goes by email first.
+- **A one-time link** the owner makes, for someone with neither.
 
 Either way the browser gets a session: a long random token, kept only as
 a hash here, that says who's signed in on that device. A session lasts
@@ -63,7 +68,20 @@ LINK_HOURS = 24
 # What the sign-in screen is told, whoever's name was typed.
 ASKED = ("If FreeHand knows you by that name, a code is on its way to your Telegram or WhatsApp. "
          "It can take a minute. If none comes, check how your name is spelled, or ask the owner for a sign-in link.")
+# The same, on a FreeHand that can also send codes by email. Which of the
+# two is said depends only on how this FreeHand is set up, never on the
+# name typed. Its reader may be the owner themselves (a hosted FreeHand),
+# so it doesn't say "ask the owner".
+ASKED_WITH_EMAIL = ("If FreeHand knows you by that name or email address, a code is on its way to your Telegram, "
+                    "WhatsApp or email. It can take a minute. If none comes, check the spelling and your email's "
+                    "junk folder, or ask whoever looks after this FreeHand for a sign-in link.")
 NOT_THE_CODE = "That's not the code, or it has run out. Check it and try again, or ask for a new code."
+
+
+def asked() -> str:
+    """What the sign-in screen is told when a code is asked for."""
+    from core import mail_out
+    return ASKED_WITH_EMAIL if mail_out.configured() else ASKED
 
 _lock = threading.Lock()
 # Codes waiting to be typed in: person -> {"hash", "expires", "tries", "sent"}.
@@ -316,18 +334,44 @@ def code_destination(person_id: str) -> Optional[tuple[str, str]]:
     return None
 
 
-CHANNEL_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
+CHANNEL_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp", "email": "email"}
+
+
+def code_email(person_id: str) -> Optional[str]:
+    """The email address this person's code can go to, or None: they have
+    one, and this FreeHand has a mailbox to send from (core/mail_out.py)."""
+    from core import mail_out
+    person = people.get(person_id)
+    if person is None or not person.get("email") or not mail_out.configured():
+        return None
+    return person["email"]
+
+
+def code_ways(person_id: str, email_first: bool = False) -> list[tuple[str, str]]:
+    """Every (channel, address) a code can go to, in the order they're
+    tried: the person's own chat first, then their email. A chat is where
+    they already talk to FreeHand; email is for when there's no chat, or
+    it can't be reached just now.
+
+    Someone who typed their email address at the sign-in screen is asking
+    for it by email, so that's tried first: it's the way back in for
+    someone whose phone, with the chat app on it, is lost."""
+    chat, address = code_destination(person_id), code_email(person_id)
+    ways = ([chat] if chat else []) + ([("email", address)] if address else [])
+    return ways[::-1] if email_first else ways
 
 
 def named(typed: str) -> list[str]:
     """Whoever goes by the name typed at the sign-in screen: capitals and
     extra spaces don't matter. Usually one person or nobody; two people
-    with the same name are both returned, and the code tells them apart."""
+    with the same name are both returned, and the code tells them apart.
+    An email address FreeHand has for someone works as their name too."""
     wanted = " ".join(str(typed or "").split()).casefold()
-    if not wanted or len(wanted) > 60:
+    if not wanted or len(wanted) > 254:
         return []
     return [p["id"] for p in people.list_people()
-            if " ".join(p["name"].split()).casefold() == wanted or p["id"] == wanted]
+            if " ".join(p["name"].split()).casefold() == wanted or p["id"] == wanted
+            or ("@" in wanted and p.get("email", "").casefold() == wanted)]
 
 
 # ── Codes ────────────────────────────────────────────────────────────
@@ -358,13 +402,14 @@ def _sent_today(person_id: str) -> int:
     return _today(_sent, person_id)
 
 
-async def send_code(person_id: str) -> dict:
-    """Make a code and send it to the person's chat. What's returned is
-    for FreeHand itself: the sign-in screen is told the same whatever
-    happened here (ask_for_code)."""
-    where = code_destination(person_id)
-    if where is None:
-        return {"error": "There's no Telegram or WhatsApp linked for you. Ask the owner for a sign-in link."}
+async def send_code(person_id: str, email_first: bool = False) -> dict:
+    """Make a code and send it to the person's chat or email. What's
+    returned is for FreeHand itself: the sign-in screen is told the same
+    whatever happened here (ask_for_code)."""
+    ways = code_ways(person_id, email_first)
+    if not ways:
+        return {"error": "There's no Telegram, WhatsApp or email address for you here. "
+                         "Ask the owner for a sign-in link."}
     with _lock:
         if _wrong_today(person_id) >= WRONG_CODES_A_DAY:
             return {"error": "Too many wrong codes were typed for you today, so FreeHand has stopped sending "
@@ -379,19 +424,38 @@ async def send_code(person_id: str) -> dict:
         _codes[person_id] = {"hash": _hash(code), "expires": time.time() + CODE_MINUTES * 60,
                              "tries": 0, "sent": time.time()}
         _count(_sent, person_id)
-    from core import notices
+    # The same code to each place in turn, until one of them takes it.
+    for channel, to in ways:
+        try:
+            sent = await _send_code_to(channel, to, code, person_id)
+        except Exception:
+            sent = False
+        if sent:
+            return {"sent_to": CHANNEL_NAMES[channel]}
+    with _lock:
+        _codes.pop(person_id, None)
+    tried = " or ".join(CHANNEL_NAMES[channel] for channel, _ in ways)
+    return {"error": f"FreeHand couldn't send the code to your {tried}. Try again later."}
+
+
+async def _send_code_to(channel: str, to: str, code: str, person_id: str) -> bool:
     # In two halves, which is easier to read and to type.
-    text = (f"Your FreeHand sign-in code is {code[:4]} {code[4:]}. It works for {CODE_MINUTES} minutes. "
-            "If you didn't ask for it, ignore this message.")
-    try:
-        sent = await notices._send(where[0], where[1], text)
-    except Exception:
-        sent = False
-    if not sent:
-        with _lock:
-            _codes.pop(person_id, None)
-        return {"error": f"FreeHand couldn't send the code to your {CHANNEL_NAMES[where[0]]}. Try again later."}
-    return {"sent_to": CHANNEL_NAMES[where[0]]}
+    halves = f"{code[:4]} {code[4:]}"
+    if channel != "email":
+        from core import notices
+        return bool(await notices._send(channel, to, f"Your FreeHand sign-in code is {halves}. It works for "
+                                        f"{CODE_MINUTES} minutes. If you didn't ask for it, ignore this message."))
+    import asyncio
+    from core import mail_out
+    # By name: two people may share one address (a parent's, for a child).
+    # An owner who hasn't given a name is "Owner", which isn't one.
+    name = (people.get(person_id) or {}).get("name", "")
+    hello = f"Hello {name}," if name and name != "Owner" else "Hello,"
+    body = (f"{hello}\n\n"
+            f"Your FreeHand sign-in code is {halves}.\n\n"
+            f"It works once, within {CODE_MINUTES} minutes. Type it where FreeHand asked for it.\n\n"
+            "If you didn't ask for a code, ignore this email. Nobody can sign in without it.\n")
+    return await asyncio.to_thread(mail_out.send, to, "Your FreeHand sign-in code", body)
 
 
 def check_code(person_id: str, code: str, device: str = "") -> dict:
@@ -420,7 +484,7 @@ async def ask_for_code(typed: str) -> None:
     Says nothing back: the screen has already been told ASKED."""
     for person_id in named(typed):
         try:
-            await send_code(person_id)
+            await send_code(person_id, email_first="@" in str(typed))
         except Exception:
             pass
 

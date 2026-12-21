@@ -11,16 +11,19 @@ is simply tagged as the owner's, and nothing behaves differently.
 Settings (vault/settings.json), all optional:
 
     "owner_name": "Tracy",
+    "owner_email": "tracy@example.com",
     "people": [
         {"id": "thandi", "name": "Thandi", "role": "member",
          "telegram": ["123456789"], "whatsapp": ["+27 82 123 4567"],
-         "slack": ["U0123ABC"]}
+         "slack": ["U0123ABC"], "email": "thandi@example.com"}
     ]
 
 The owner always exists (id "owner"). The console (its API key), the CLI,
 and the existing ``{channel}_allow_from`` lists all belong to the owner, so
 older settings keep working unchanged. A chat ID or number listed under a
-person is allowed in, and its messages are that person's.
+person is allowed in, and its messages are that person's. An email address
+lets nobody in by itself: it's only where a sign-in code can be sent
+(core/sessions.py).
 """
 from __future__ import annotations
 
@@ -65,10 +68,21 @@ def identity(channel: str, value) -> str:
     return s
 
 
+def _email(value) -> str:
+    """An email address from settings, or "" if it isn't one. It's where a
+    sign-in code goes when FreeHand has a mailbox to send from
+    (core/mail_out.py), so anything odd typed into settings is left out."""
+    from core import mail_out
+    address = str(value or "").strip()
+    return address if mail_out.is_address(address) else ""
+
+
 def list_people(settings: Optional[dict] = None) -> list[dict]:
     """Everyone this FreeHand knows, the owner first."""
     s = settings if settings is not None else _settings()
     owner = {"id": OWNER_ID, "name": (s.get("owner_name") or "").strip() or "Owner", "role": "owner"}
+    if _email(s.get("owner_email")):
+        owner["email"] = _email(s.get("owner_email"))
     out = [owner]
     for p in s.get("people") or []:
         if not isinstance(p, dict):
@@ -86,6 +100,8 @@ def list_people(settings: Optional[dict] = None) -> list[dict]:
             "role": role,
             **{ch: [str(x) for x in (p.get(ch) or [])] for ch in CHANNELS},
         })
+        if _email(p.get("email")):
+            out[-1]["email"] = _email(p.get("email"))
         if isinstance(p.get("ai_per_month"), int) and not isinstance(p.get("ai_per_month"), bool):
             out[-1]["ai_per_month"] = p["ai_per_month"]  # their monthly limit (core/ai_use.py)
     return out
@@ -365,7 +381,17 @@ def _clean_name(name) -> str:
     return name[:60]
 
 
-def add_person(name, telegram=None, whatsapp=None) -> dict:
+def _clean_email(address) -> str:
+    """An email address for sign-in codes, or "" for none. Two people may
+    share one (a parent's, for a young child): each still gets their own
+    code, and the email says whose it is."""
+    address = str(address or "").strip()
+    if address and not _email(address):
+        raise PeopleError("Give the full email address, like thandi@example.com, or leave it empty.")
+    return address
+
+
+def add_person(name, telegram=None, whatsapp=None, email=None) -> dict:
     """Add a member. Returns them as list_people shows them."""
     from core import agent_config
     s = agent_config._load_settings()
@@ -374,13 +400,16 @@ def add_person(name, telegram=None, whatsapp=None) -> dict:
     entry = {"id": pid, "name": name, "role": "member",
              "telegram": _clean_links("telegram", telegram, pid, s),
              "whatsapp": _clean_links("whatsapp", whatsapp, pid, s)}
+    if _clean_email(email):
+        entry["email"] = _clean_email(email)
     s["people"] = list(s.get("people") or []) + [entry]
     agent_config._save_settings(s)
     return get(pid, s)
 
 
-def update_person(person_id: str, name=None, telegram=None, whatsapp=None) -> dict:
-    """Change a member's name or chat links. Other fields are kept."""
+def update_person(person_id: str, name=None, telegram=None, whatsapp=None, email=None) -> dict:
+    """Change a member's name, chat links or email address. Other fields
+    are kept, and so is anything passed as None."""
     from core import agent_config
     s = agent_config._load_settings()
     entries = list(s.get("people") or [])
@@ -393,11 +422,30 @@ def update_person(person_id: str, name=None, telegram=None, whatsapp=None) -> di
                 p["telegram"] = _clean_links("telegram", telegram, person_id, s)
             if whatsapp is not None:
                 p["whatsapp"] = _clean_links("whatsapp", whatsapp, person_id, s)
+            if email is not None:
+                p.pop("email", None)
+                if _clean_email(email):
+                    p["email"] = _clean_email(email)
             entries[i] = p
             s["people"] = entries
             agent_config._save_settings(s)
             return get(person_id, s)
     raise PeopleError("There's nobody with that id on this FreeHand.")
+
+
+def update_owner(name=None, email=None) -> dict:
+    """Change the owner's own name or email address (the People page).
+    Their chat apps are linked under Chat apps, as before."""
+    from core import agent_config
+    s = agent_config._load_settings()
+    if name is not None:
+        s["owner_name"] = _clean_name(name)
+    if email is not None:
+        s.pop("owner_email", None)
+        if _clean_email(email):
+            s["owner_email"] = _clean_email(email)
+    agent_config._save_settings(s)
+    return get(OWNER_ID, s)
 
 
 def remove_person(person_id: str) -> None:
