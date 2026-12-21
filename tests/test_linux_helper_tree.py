@@ -247,6 +247,6 @@ def test_roles_use_the_windows_words(role, word):
 
 
 def test_a_role_with_no_windows_match_keeps_its_own_name():
-    assert windows_word("rating") == "rating"
-    assert windows_word("math fraction") == "mathfraction"
+    assert windows_word("splitter-thing") == "splitterthing"
+    assert windows_word("odd new role") == "oddnewrole"
     assert windows_word("") == "custom"

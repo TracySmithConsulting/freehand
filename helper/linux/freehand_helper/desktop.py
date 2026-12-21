@@ -8,7 +8,12 @@ See docs/design/linux-helper.md, "Tests that run without a desktop".
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Iterable, Protocol
+
+
+class Refusal(Exception):
+    """Something the Helper cannot do. The message is plain words, safe to pass on."""
 
 
 class Element(Protocol):
@@ -34,3 +39,22 @@ class Element(Protocol):
 
     def children(self) -> Iterable["Element"]:
         """The elements inside this one, in order."""
+
+
+@dataclass(frozen=True)
+class Window:
+    """One open window: what to call it, which program owns it, and where to read it."""
+
+    title: str
+    app: str
+    in_front: bool
+    root: Element
+
+
+class Desktop(Protocol):
+    def windows(self) -> "list[Window]":
+        """The windows a person can see, in no particular order.
+
+        Leaves out the Helper's own windows and the desktop's own system
+        windows (the shell, and with it the lock screen and password prompts).
+        """
