@@ -2308,7 +2308,7 @@
         <p class="hint">The computer FreeHand runs on signs itself in, so it isn't listed. A device is signed
           out by itself after 30 days without use.</p>
         <div id="od-devices" aria-live="polite"><p class="empty-state">Loading...</p></div>
-        <details class="stack-top">
+        <details class="stack-top" id="od-notify-lately">
           <summary>What happened with notifications lately</summary>
           <p class="hint">When a device's notifications were switched on, switched off or ended, and why, and when
             one couldn't be sent. Newest first. Never what a notification said.</p>
@@ -8463,8 +8463,23 @@
             .then(function() { showStatus('Link copied.', 'success'); })
             .catch(function() { el('od-link-text').select(); showStatus('Press Control C to copy the link, which is selected.', 'success'); });
         };
-        // Coming to this page again shows who's signed in and what's happened with notifications as of now.
-        window.addEventListener('hashchange', function() { if (location.hash === '#other-devices') load(); });
+        // Who's signed in and what's happened with notifications, as of now:
+        // on coming to this page again, on opening "What happened with
+        // notifications lately", and when this device's notifications are
+        // switched on or off (below). Only those two lists: an address
+        // someone is halfway through typing is left alone.
+        function refreshLists() {
+          return apiFetch('/api/other-devices').then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(d) {
+              if (!d) return;
+              renderDevices(d.devices || []);
+              renderNotifications(d.notifications || []);
+            }).catch(function() {});
+        }
+        window.addEventListener('hashchange', function() { if (location.hash === '#other-devices') refreshLists(); });
+        var lately = document.getElementById('od-notify-lately');
+        if (lately) lately.addEventListener('toggle', function() { if (lately.open) refreshLists(); });
+        load.lists = refreshLists;
         return load;
       })();
 
@@ -8576,7 +8591,7 @@
         var kinds = document.getElementById('notify-kinds');
         if (!here || !state || !toggle || !test || !notice) return function() {};
         var BLOCKED = 'Notifications from FreeHand are blocked in this browser\'s settings. Allow them there, then open FreeHand again.';
-        var me = null, worker = null, on = false;
+        var me = null, worker = null, on = false, working = false;
 
         function who() { return (me && me.id) || 'owner'; }
         // Whoever switched it on. Someone else signing in on a shared tablet isn't notified until they ask.
@@ -8736,7 +8751,27 @@
           if (next) next.focus();
         }
 
-        toggle.addEventListener('click', function() { if (worker) (on ? switchOff : switchOn)(); });
+        // One at a time. A second press before the first had finished used to
+        // switch this browser on twice, leaving FreeHand with two for one
+        // browser (Dec 2026). Now it does nothing, and the first press says
+        // straight away that it's working, so nobody wonders whether it took.
+        function press(what, saying) {
+          if (!worker || working) return;
+          working = true;
+          toggle.setAttribute('aria-busy', 'true');
+          showStatus(saying, 'success');
+          function done() {
+            working = false;
+            toggle.removeAttribute('aria-busy');
+            // The owner's page lists who has notifications on, and what happened lately.
+            if (me && me.owner && loadOtherDevices.lists) loadOtherDevices.lists();
+          }
+          what().then(done, done);
+        }
+        toggle.addEventListener('click', function() {
+          if (on) press(switchOff, 'Switching notifications off...');
+          else press(switchOn, 'Switching notifications on...');
+        });
         test.addEventListener('click', function() {
           post('/api/push/test').then(function(d) {
             if (d.sent) showStatus('Sent. It should arrive in a moment.', 'success');
@@ -8745,7 +8780,7 @@
         });
         document.getElementById('notify-yes').addEventListener('click', function() {
           putAway();
-          if (worker) switchOn();
+          press(switchOn, 'Switching notifications on...');
         });
         document.getElementById('notify-later').addEventListener('click', function() {
           try { localStorage.setItem('freehand_notify_later', '1'); } catch (e) {}

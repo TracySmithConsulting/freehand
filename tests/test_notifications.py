@@ -331,8 +331,32 @@ def test_the_page_asks_permission_only_from_a_press():
     start = PAGE.index("function switchOn() {")
     assert "Notification.requestPermission()" in PAGE[start:start + 300]
     # Called from the two buttons' presses, and nowhere else.
-    assert "toggle.addEventListener('click', function() { if (worker) (on ? switchOff : switchOn)(); });" in PAGE
-    assert PAGE.count("switchOn") == 3 and "if (worker) switchOn();" in PAGE   # those two, and where it's written
+    assert PAGE.count("press(switchOn, 'Switching notifications on...');") == 2
+    assert PAGE.count("switchOn") == 3                                          # those two, and where it's written
+    press = PAGE[PAGE.index("function press(what, saying) {"):][:700]
+    assert "what().then(done, done);" in press                                  # run there and then, in the press itself
+
+
+def test_a_second_press_before_the_first_has_finished_does_nothing():
+    """Two quick presses used to switch one browser on twice (Dec 2026, Tracy's own computer)."""
+    press = PAGE[PAGE.index("function press(what, saying) {"):][:700]
+    assert "if (!worker || working) return;" in press and "working = true;" in press
+    assert "working = false;" in press[press.index("function done() {"):]
+    assert press.index("showStatus(saying, 'success');") < press.index("what().then(done, done);")   # says it's working, at once
+    assert "toggle.setAttribute('aria-busy', 'true');" in press and "toggle.removeAttribute('aria-busy');" in press
+    assert "disabled" not in press                       # never greyed out: it would lose the screen reader's place
+
+
+def test_switching_on_or_off_brings_the_owners_lists_up_to_date():
+    """The record said "Nothing yet." after notifications had just been switched on (Dec 2026)."""
+    press = PAGE[PAGE.index("function press(what, saying) {"):][:700]
+    assert "if (me && me.owner && loadOtherDevices.lists) loadOtherDevices.lists();" in press
+    assert '<details class="stack-top" id="od-notify-lately">' in PAGE
+    assert "lately.addEventListener('toggle', function() { if (lately.open) refreshLists(); });" in PAGE
+    assert "if (location.hash === '#other-devices') refreshLists();" in PAGE
+    refresh = PAGE[PAGE.index("function refreshLists() {"):][:500]
+    assert "renderDevices(" in refresh and "renderNotifications(" in refresh
+    assert "render(d)" not in refresh                    # not the address box: someone may be typing in it
 
 
 def test_the_offer_from_the_home_screen_can_be_put_away_and_comes_once():
