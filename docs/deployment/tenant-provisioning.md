@@ -57,7 +57,8 @@ Then, for each client:
 4. **Back up the key copy** it names, somewhere you control.
 5. **Send the welcome.** The end of the output is a ready-made message
    for the client: the link that signs them in the first time, their
-   address, user name and password, what happens the first time, and the
+   address, what happens the first time, the user name and password for
+   connecting apps, and the
    FreeHand app for help on their own computer. It's also saved as
    `WELCOME.txt`, without the link or the password (only a hash of each
    is kept), for sending those separately.
@@ -111,7 +112,7 @@ That creates, under `~/freehand-tenants/acme-corp/`:
 | `vault/encryption.key` | The tenant's Fernet key - **back this up** |
 | `vault/settings.json` | Settings skeleton; the client chooses their AI model in the welcome setup |
 | `vault/sign-in-links.json` | The hash of the owner's sign-in link, until FreeHand takes it in (see below) |
-| `Caddyfile.site` | The tenant's vhost: TLS, basic auth, access log |
+| `Caddyfile.site` | The tenant's vhost: TLS, what's closed, access log |
 | `TENANT.md` | Human-readable summary of the tenant |
 | `WELCOME.txt` | The message for the client, without the password |
 
@@ -159,14 +160,14 @@ The shared `caddy/Caddyfile` imports every tenant vhost from
 `caddy/sites/*.site`. With `--start`, the script copies the tenant's
 `Caddyfile.site` there as `<hostname>.site`, checks the configuration and
 reloads Caddy; if Caddy refuses it, it's taken out again so the other
-tenants keep working. `--destroy` removes it. By hand:
+tenants keep working. `--destroy` removes it. For a
+tenant you started yourself, without `--start`:
 
 ```bash
-cp ~/freehand-tenants/acme/Caddyfile.site caddy/sites/acme.example.com.site
-docker exec freehand-caddy caddy reload --config /etc/caddy/Caddyfile
+python3 scripts/provision_tenant.py --open-front-door acme
 ```
 
-### Three things that will bite you
+### Things that will bite you
 
 **`auto_https off` breaks certificates.** The shared Caddyfile deliberately
 leaves `auto_https` on. Turning it off globally suppresses automatic
@@ -187,13 +188,25 @@ network `freehand-proxy`, and the vhost proxies to
 memory and WhatsApp bridge stay on its own network. The loopback ports are
 still there, for checking a tenant from the server itself.
 
-**Chat webhooks skip the password.** Telegram and Slack cannot send
-basic-auth credentials, so the vhost exempts exactly `POST /api/gateway/telegram`
-and `POST /api/gateway/slack`. FreeHand authenticates those itself (Telegram
-secret-token header, Slack request signature) and then checks `allow_from`.
-Every other path stays behind basic auth. Tenants provisioned before this
-change need their `Caddyfile.site` regenerated (or edited by hand) and Caddy
-reloaded before Telegram or Slack will work.
+**FreeHand's address has no password in front of it.** People sign in to
+FreeHand itself ([the front door](../design/hosted-front-door.md)). Caddy
+passes everything on except what only FreeHand's own parts use, which it
+answers with 404: `/internal/`, `/api/gateway/whatsapp` and
+`/api/console-key`. The `connect.` address does still have a password.
+
+**The address is only added once FreeHand is ready for it.** `--start` and
+`--open-front-door` ask that tenant's FreeHand first (`front_door` in its
+`/health`). One from before this change says nothing there, so it isn't put
+on the internet, or keeps its password.
+
+**A visitor who keeps trying is made to wait:** 20 wrong codes, bad links
+or requests for a code in 15 minutes, for each internet address. FreeHand
+gets the address from Caddy (`FREEHAND_BEHIND_PROXY` in the tenant's
+compose file) and believes nobody else. If something else stands in front
+of Caddy, such as Cloudflare, every visitor seems to be that, and they all
+share the 20: set Caddy's `trusted_proxies` first. On many servers Docker
+hides the address of IPv6 visitors, so those are only held back by the
+limits for each person (20 wrong codes a day).
 
 **The public address is set for you.** The tenant `.env` sets
 `FREEHAND_PUBLIC_BASE_URL=https://<hostname>`, and every OAuth/Composio callback
@@ -204,7 +217,7 @@ with each OAuth provider. Tenants provisioned earlier: add that line to their
 
 **Two DNS records per tenant.** The OpenConnector console, where customers
 connect apps such as Slack, gets its own address: `connect.<hostname>` by
-default, or `--connect-hostname`. It sits behind the same password. Point
+default, or `--connect-hostname`. It sits behind the password. Point
 both `<hostname>` and `connect.<hostname>` at the box. (The console used to
 be linked at FreeHand's own address, where Caddy only serves FreeHand, so
 customers got "not found". It can't share FreeHand's address under a path,
@@ -304,9 +317,30 @@ keeps it in `~/freehand-mail.env`, readable only by you.
   the welcome message doesn't promise a code by email.
 - **Codes in the junk folder:** the address's domain needs its SPF and DKIM
   records, which the mail provider explains.
-- **Older tenants:** one made before this change needs the
-  `freehand-mail.env` entry under `env_file` in its `compose.yml`, copied
-  from a new tenant's.
+- **Older tenants:** `--open-front-door` adds what's missing from their
+  `compose.yml`.
+
+## Taking the password off an earlier tenant
+
+Tenants made before 21 December 2026 have a user name and password in front
+of the whole of FreeHand, which stops notifications and is awkward on
+phones. To move one over:
+
+```bash
+python3 scripts/provision_tenant.py --open-front-door acme
+```
+
+It adds what's missing to their `compose.yml`, brings the newest FreeHand,
+asks it whether it's ready, and only then changes their address in Caddy.
+If anything goes wrong, the password stays on. What was there before is
+kept beside it as `compose.yml.before` and `Caddyfile.site.before`; changes
+made by hand to `Caddyfile.site` need making again. The `connect.` address
+keeps its user name and password. `--list` shows who still has a password
+in front.
+
+Tell the client first: the next time, FreeHand may ask them to sign in.
+They need an email address on their People page, a linked chat app, or a
+link from `--sign-in-link`.
 
 ## WhatsApp
 
@@ -341,19 +375,12 @@ The [Helper](../../helper/windows/README.md) on a customer's PC calls out
 to their FreeHand at `https://<their hostname>`, so nothing on the PC is
 opened to the internet:
 
-- **Two paths skip the site password,** because a program on the PC can't
-  type it: `/api/helper/pair` (needs a one-use, ten-minute code from the
-  password-protected console; wrong codes are limited for everyone) and
-  `/api/helper/connect` (the WebSocket, which needs the computer's own
-  token). Everything else, including making a code and listing computers,
-  still needs the password. Checked against a real Caddy: the console, the
-  code and the list gave 401 without the password; pairing and a 40-second
-  connection worked through it; a wrong token was turned away.
+- **Pairing needs a one-use, ten-minute code** from the customer's own
+  signed-in console, and wrong codes are limited for everyone. The
+  connection needs the computer's own token.
 - **Each customer's computers are their own.** Pairings live in that
   tenant's `vault/helpers.json`; another tenant's token means nothing there.
-- **Older tenants:** tenants made before this change need the
-  `@freehand_helper` block in their Caddy site file. Run the script again,
-  or copy the block from a new site file, then reload Caddy.
+- **Older tenants:** `--open-front-door` writes their Caddy site again.
 - **Setting up a customer:** the welcome message has the app's download
   link and the steps (choose "Somewhere else", then Help on my computer,
   Add a computer). Sign in to their console with them the first time if
@@ -387,8 +414,10 @@ curl -s http://127.0.0.1:8100/ | head -3
 Through Caddy (after the vhost is installed and Caddy reloaded):
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" https://acme.example.com/   # 401 without credentials
-curl -s -u tenant:PASSWORD -o /dev/null -w "%{http_code}\n" https://acme.example.com/  # 200
+curl -s -o /dev/null -w "%{http_code}\n" https://acme.example.com/                 # 200
+curl -s -o /dev/null -w "%{http_code}\n" https://acme.example.com/api/me           # 401 without a sign-in
+curl -s -o /dev/null -w "%{http_code}\n" https://acme.example.com/api/console-key  # 404, closed
+curl -s -o /dev/null -w "%{http_code}\n" https://connect.acme.example.com/         # 401 without the password
 ```
 
 The per-tenant access log is at `/var/log/caddy/<customer>.log` inside the

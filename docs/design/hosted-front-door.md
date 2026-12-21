@@ -73,8 +73,11 @@ So the password comes off, and FreeHand's sign-in becomes the front door.
      FreeHand's own parts use (`/internal/`, `/api/gateway/whatsapp`,
      `/api/console-key`), which it closes.
    - FreeHand is told it's behind Caddy, so it knows the visitor's own
-     address and can slow down one that keeps trying.
-   - A command switches an existing hosted FreeHand over.
+     address and can slow down one that keeps trying: 20 tries in 15
+     minutes (`core/visitors.py`).
+   - A command switches an existing hosted FreeHand over
+     (`--open-front-door`). It asks that FreeHand first whether it's ready;
+     an older one keeps its password.
    - Tried against a real Caddy in Docker.
 4. **The "connect" address** (`connect.<hostname>`), where Gmail and other
    apps are connected. People's browsers pass through it during a
@@ -96,10 +99,14 @@ Each of these answers without a sign-in, so each is looked at in step 1 or 3.
 | `/api/helper/pair`, `/api/helper/connect` | A one-use code; the computer's own token. Open today. |
 | `/api/integrations/.../callback`, `/api/llm/openrouter/callback` | The one-time "state" made when the connection was started. |
 | `/workbench-view/...`, `/workbench-app/...` | A signed link, one person's project, 12 hours. |
+| `/mcp`, `/api/integrations` | FreeHand's key or a sign-in, except the callbacks above. |
 | `/internal/llm/...` | A token only the memory service has. Closed at Caddy in step 3. |
 | `/api/gateway/whatsapp` | The bridge's secret. The bridge never comes through Caddy, so closed there in step 3. |
 | `/api/console-key` | Already refused on a hosted FreeHand. Closed at Caddy in step 3. |
 | Everything else | FreeHand's key or a sign-in (`require_api_key`). |
+
+`tests/test_front_door.py` holds this list too, and fails when something new
+answers without a sign-in.
 
 ## Not in this work
 

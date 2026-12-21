@@ -350,8 +350,9 @@ has left.
   `icons/` (made by `scripts/make_app_icons.py`): what makes the page
   installable. The service worker keeps only the "can't be reached" page,
   never touches `/api/`, and shows notifications. It isn't switched on where a password sits in
-  front of FreeHand (hosted tenants), because a browser can't show its
-  password box through a worker.
+  front of FreeHand (a hosted one from before its own sign-in became the
+  front door), because a browser can't show its password box through a
+  worker.
 - `core/web_push.py`: notifications, by the web's own standard (Web Push),
   with no extra library. Each message is encrypted for one device
   (RFC 8291, checked against the standard's worked example in

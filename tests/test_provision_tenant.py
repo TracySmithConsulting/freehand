@@ -400,8 +400,13 @@ class TestBuildCaddySite:
     @pytest.fixture
     def site(self):
         return pt.build_caddy_site(
-            "acme.example.com", 8100, "tenant", "$2y$04$abc", "acme_corp"
+            "acme.example.com", 8100, "tenant", "$2y$04$abc", "acme_corp", 8101, "connect.acme.example.com"
         )
+
+    @pytest.fixture
+    def front(self, site):
+        """FreeHand's own address, without the connect one."""
+        return site.split("\n# OpenConnector console", 1)[0]
 
     def test_uses_basic_auth_not_deprecated_basicauth(self, site):
         assert "basic_auth" in site
@@ -438,39 +443,29 @@ class TestBuildCaddySite:
     def test_has_an_access_log(self, site):
         assert "/var/log/caddy/acme_corp.log" in site
 
-    def test_chat_webhooks_bypass_basic_auth_post_only(self, site):
-        """Telegram/Slack cannot send a basic-auth password; FreeHand
-        authenticates them itself. Exactly these two paths, POST only.
-        (Verified against a real Caddy 2 container: both POSTs proxied;
-        GET on them, /api/gateway/whatsapp, /api/gateway/settings,
-        /api/gateway/telegram/x and ../ tricks all 401.)"""
-        assert "@chat_webhooks {" in site
-        assert "method POST" in site
-        paths = [line.strip() for line in site.splitlines() if line.strip().startswith("path ")]
-        assert paths[0] == "path /api/gateway/telegram /api/gateway/slack"
-        assert "/api/gateway/*" not in site
-        assert "whatsapp" not in site
+    def test_freehands_own_address_has_no_password(self, site, front):
+        """FreeHand's own sign-in is the front door (Dec 2026). The browser's
+        password box stopped notifications, and phones kept asking for it."""
+        assert "basic_auth" not in front and "$2y$" not in front
+        assert pt.OPEN_FRONT_DOOR in front
+        # The connect address still has one.
+        assert site.split("https://connect.acme.example.com {", 1)[1].count("basic_auth {") == 1
 
-    def test_the_helper_bypasses_basic_auth_on_two_exact_paths(self, site):
-        """The FreeHand Helper can't send the site password; FreeHand checks
-        the one-use pairing code and the computer's token itself."""
-        paths = [line.strip() for line in site.splitlines() if line.strip().startswith("path ")]
-        assert paths == ["path /api/gateway/telegram /api/gateway/slack",
-                         "path /api/helper/pair /api/helper/connect"]
-        helper_block = site.split("handle @freehand_helper {", 1)[1].split("}", 1)[0]
-        assert "basic_auth" not in helper_block and "reverse_proxy" in helper_block
-        assert "/api/helper/*" not in site  # pair-code and the list stay behind the password
+    def test_what_only_freehands_own_parts_use_is_closed(self, front):
+        """Tried against a real Caddy too, with %2F, //, capitals and ../ in the address."""
+        assert "@own_parts path /internal /internal/* /api/gateway/whatsapp /api/console-key\n" in front
+        closed = front.split("handle @own_parts {", 1)[1].split("}", 1)[0]
+        assert closed.strip() == "respond 404"
+        assert front.index("handle @own_parts") < front.index("reverse_proxy")
 
-    def test_everything_else_stays_behind_basic_auth(self, site):
-        # Exactly one basic_auth, inside the catch-all `handle {` — never at
-        # the top level (which would also cover the webhooks) and never in
-        # the webhook handle.
-        assert site.count("basic_auth {") == 1
-        webhook_block = site.split("handle @chat_webhooks {", 1)[1].split("}", 1)[0]
-        assert "basic_auth" not in webhook_block
-        before_catch_all, catch_all = site.split("handle {\n", 1)
-        assert "basic_auth" not in before_catch_all
-        assert catch_all.index("basic_auth {") < catch_all.index("reverse_proxy")
+    def test_strangers_can_only_send_small_things(self, front):
+        assert ("@from_strangers path /api/sign-in/* /api/helper/pair /api/gateway/telegram "
+                "/api/gateway/slack\n") in front
+        assert "request_body @from_strangers {\n\t\tmax_size 1MB" in front
+
+    def test_the_helpers_open_connection_has_no_time_limit(self, front):
+        helper = front.split("handle /api/helper/connect {", 1)[1].split("}", 1)[0]
+        assert helper.strip() == "reverse_proxy freehand-app-acme_corp:8000"
 
     def test_has_security_headers(self, site):
         assert "X-Content-Type-Options nosniff" in site
@@ -808,6 +803,7 @@ def test_provisioning_writes_the_welcome_and_can_start_it(tmp_path, monkeypatch)
     monkeypatch.setattr(pt.subprocess, "run", fake_run)
     monkeypatch.setattr(pt, "wait_until_answering", lambda port, seconds=300: True)
     monkeypatch.setattr(pt, "caddy_running", lambda: True)
+    monkeypatch.setattr(pt, "front_door_ready", lambda port, seconds=30: True)
     monkeypatch.setattr(pt, "CADDY_DIR", tmp_path / "caddy")
     printed = []
     monkeypatch.setattr(pt, "log", lambda msg: printed.append(msg))
@@ -1190,3 +1186,153 @@ def test_the_owners_name_and_address_are_checked():
     for name, address in (("", "thandi"), ("x" * 61, "")):
         with pytest.raises(pt.ProvisionError):
             pt.clean_owner(name, address)
+
+
+# ── The password comes off FreeHand's address (Dec 2026) ─────────────────
+
+
+OLD_SITE = """https://acme.example.com {
+\thandle {
+\t\tbasic_auth {
+\t\t\tthandi $2a$14$oldhash
+\t\t}
+\t\treverse_proxy freehand-app-acme:8000
+\t}
+}
+
+https://apps.acme.example.com {
+\tbasic_auth {
+\t\tthandi $2a$14$oldhash
+\t}
+\treverse_proxy freehand-oc-acme:3001
+}
+"""
+
+
+@pytest.fixture
+def earlier(acme, tmp_path, monkeypatch):
+    """A tenant set up before Dec 2026, with the password in front of it."""
+    base, printed = acme
+    from scripts import provision_tenant as pt
+    monkeypatch.setattr(pt, "CADDY_DIR", tmp_path / "caddy")
+    monkeypatch.setattr(pt, "caddy_running", lambda: True)
+    monkeypatch.setattr(pt, "start_tenant", lambda name, port: True)
+    monkeypatch.setattr(pt, "front_door_ready", lambda port, seconds=30: True)
+    monkeypatch.setattr(pt, "reload_caddy", lambda: (True, ""))
+    (base / "Caddyfile.site").write_text(OLD_SITE, encoding="utf-8")
+    compose = (base / "compose.yml").read_text(encoding="utf-8")
+    assert compose.count(pt.BEHIND_PROXY_LINES) == 1 and compose.count(pt.mail_file_lines()) == 1
+    compose = compose.replace(pt.BEHIND_PROXY_LINES, "").replace(pt.mail_file_lines(), "")
+    (base / "compose.yml").write_text(compose + "# mine\n", encoding="utf-8")
+    installed = tmp_path / "caddy" / "sites" / "acme.example.com.site"
+    installed.parent.mkdir(parents=True)
+    installed.write_text(OLD_SITE, encoding="utf-8")
+    del printed[:]
+    return pt, base, installed, printed
+
+
+def test_taking_the_password_off_an_earlier_tenant(earlier):
+    pt, base, installed, printed = earlier
+    assert pt.open_front_door("acme") == 0
+    compose = (base / "compose.yml").read_text(encoding="utf-8")
+    assert "- FREEHAND_BEHIND_PROXY=freehand-caddy\n" in compose and "freehand-mail.env" in compose
+    assert compose.endswith("# mine\n")
+    site = installed.read_text(encoding="utf-8")
+    assert site == (base / "Caddyfile.site").read_text(encoding="utf-8") and pt.OPEN_FRONT_DOOR in site
+    # The connect address keeps its own name, user and password.
+    front, connect = site.split("https://apps.acme.example.com {", 1)
+    assert "basic_auth" not in front and "thandi $2a$14$oldhash" in connect
+    assert (base / "Caddyfile.site.before").read_text(encoding="utf-8") == OLD_SITE
+    assert "--sign-in-link acme" in "\n".join(printed)
+    # Again changes nothing, and keeps what was there before.
+    assert pt.open_front_door("acme") == 0
+    assert (base / "compose.yml").read_text(encoding="utf-8") == compose
+    assert (base / "Caddyfile.site.before").read_text(encoding="utf-8") == OLD_SITE
+
+
+def test_the_password_stays_on_until_freehand_is_ready(earlier, monkeypatch):
+    pt, base, installed, _ = earlier
+    monkeypatch.setattr(pt, "front_door_ready", lambda port, seconds=30: False)
+    with pytest.raises(pt.ProvisionError, match="its address was left as it was. It needs a newer version"):
+        pt.open_front_door("acme")
+    assert installed.read_text(encoding="utf-8") == OLD_SITE
+    assert (base / "Caddyfile.site").read_text(encoding="utf-8") == OLD_SITE
+
+
+def test_if_caddy_refuses_the_new_site_the_old_one_is_put_back(earlier, monkeypatch):
+    pt, base, installed, printed = earlier
+    monkeypatch.setattr(pt, "reload_caddy", lambda: (False, "no"))
+    assert pt.open_front_door("acme") == 1
+    assert installed.read_text(encoding="utf-8") == OLD_SITE
+    assert (base / "Caddyfile.site").read_text(encoding="utf-8") == OLD_SITE
+    assert "put back as it was" in "\n".join(printed)
+
+
+def test_a_compose_file_changed_by_hand_is_not_guessed_at(earlier):
+    pt, base, installed, _ = earlier
+    text = (base / "compose.yml").read_text(encoding="utf-8").replace("FREEHAND_CONSOLE_AUTO_KEY=0", "X=1")
+    (base / "compose.yml").write_text(text, encoding="utf-8")
+    with pytest.raises(pt.ProvisionError, match="changed by hand"):
+        pt.open_front_door("acme")
+    assert (base / "compose.yml").read_text(encoding="utf-8") == text
+    assert installed.read_text(encoding="utf-8") == OLD_SITE
+
+
+def test_opening_a_front_door_that_isnt_there(earlier, monkeypatch):
+    pt, base, _, _ = earlier
+    with pytest.raises(pt.ProvisionError, match="no tenant called 'nobody'"):
+        pt.open_front_door("nobody")
+    monkeypatch.setattr(pt, "caddy_running", lambda: False)
+    with pytest.raises(pt.ProvisionError, match="--setup-proxy"):
+        pt.open_front_door("acme")
+    (base / "Caddyfile.site").unlink()
+    with pytest.raises(pt.ProvisionError, match="no web address"):
+        pt.open_front_door("acme")
+
+
+def test_a_new_client_on_an_older_freehand_isnt_put_on_the_internet(tmp_path, monkeypatch):
+    from scripts import provision_tenant as pt
+    for name, value in (("TENANTS_ROOT", tmp_path / "t"), ("BACKUP_ROOT", tmp_path / "b"),
+                        ("CADDY_DIR", tmp_path / "caddy"), ("hash_password", lambda: ("$2a$14$hash", "pw")),
+                        ("port_in_use", lambda port: False), ("caddy_running", lambda: True),
+                        ("start_tenant", lambda name, port: True),
+                        ("front_door_ready", lambda port, seconds=30: False)):
+        monkeypatch.setattr(pt, name, value)
+    printed = []
+    monkeypatch.setattr(pt, "log", lambda msg: printed.append(msg))
+    assert pt.provision("acme", "acme.example.com", 8100, False, "tenant", start=True) == 0
+    assert not (tmp_path / "caddy" / "sites" / "acme.example.com.site").exists()
+    assert "isn't on the internet yet" in "\n".join(printed) and "--open-front-door acme" in "\n".join(printed)
+
+
+@pytest.mark.parametrize("answer, ready", [
+    ({"status": "healthy", "front_door": True}, True),
+    ({"status": "healthy", "front_door": False}, False),
+    ({"status": "healthy"}, False),                       # from before Dec 2026
+])
+def test_freehand_itself_says_whether_its_ready(monkeypatch, answer, ready):
+    import io
+    import urllib.request
+    from scripts import provision_tenant as pt
+    asked = []
+    monkeypatch.setattr(urllib.request, "urlopen",
+                        lambda url, timeout: asked.append(url) or io.BytesIO(json.dumps(answer).encode()))
+    assert pt.front_door_ready(8100, seconds=-1) is ready
+    assert asked == ["http://127.0.0.1:8100/health"]
+
+
+def test_the_welcome_asks_for_a_password_only_for_connecting_apps():
+    from scripts import provision_tenant as pt
+    w = pt.build_welcome("acme.example.com", "tenant", "the-password")
+    assert "Before FreeHand opens" not in w
+    assert w.index("When you connect another app to FreeHand") < w.index("the-password")
+
+
+def test_the_list_says_which_still_have_a_password_in_front(earlier):
+    pt, _, _, printed = earlier
+    pt.list_tenants()
+    assert "password in front (--open-front-door)" in "\n".join(printed)
+    pt.open_front_door("acme")
+    del printed[:]
+    pt.list_tenants()
+    assert "own sign-in" in "\n".join(printed)

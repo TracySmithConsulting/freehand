@@ -71,9 +71,9 @@ def test_console_gets_its_own_password_protected_vhost():
     connect = site.split("https://connect.acme.example.com {", 1)[1]
     assert connect.index("basic_auth {") < connect.index("reverse_proxy freehand-oc-acme_corp:3001")
     assert "redir https://connect.acme.example.com{uri} 308" in site
-    # FreeHand's own vhost is unchanged: still exactly one password there.
+    # FreeHand's own address has none: its sign-in is the front door (Dec 2026).
     freehand = site.split("https://connect.acme.example.com {", 1)[0]
-    assert freehand.count("basic_auth {") == 1
+    assert "basic_auth" not in freehand and connect.count("basic_auth {") == 1
 
 
 def test_console_vhost_is_optional():
