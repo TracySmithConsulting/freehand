@@ -1213,11 +1213,11 @@
     <section id="sign-in" aria-labelledby="sign-in-heading" hidden>
       <h2 id="sign-in-heading" tabindex="-1">Sign in to FreeHand</h2>
       <p class="hint">Type your name, then press Send me a code. The code comes to your own Telegram or
-        WhatsApp, to show it's you.</p>
+        WhatsApp, to show it's you. If FreeHand has your email address, you can type that instead of your name.</p>
       <!-- Typed, never chosen from a list: strangers can reach this screen,
            and a list would show them a family's names. -->
       <label for="sign-in-name">Your name, as FreeHand knows you</label>
-      <input type="text" id="sign-in-name" autocomplete="username" autocapitalize="words" spellcheck="false" maxlength="60">
+      <input type="text" id="sign-in-name" autocomplete="username" autocapitalize="words" spellcheck="false" maxlength="254">
       <button type="button" id="sign-in-send">Send me a code</button>
       <div id="sign-in-code-step" hidden>
         <label for="sign-in-code">The code we sent you</label>
@@ -1901,6 +1901,22 @@
       </p>
       <div id="people-newcomers" aria-live="polite"></div>
       <div id="people-list" aria-live="polite"><p class="empty-state">Loading...</p></div>
+      <form id="owner-form" novalidate class="stack-top" hidden>
+        <h3 id="owner-form-heading">Your name and email address</h3>
+        <div class="form-group">
+          <label for="owner-name">Your name</label>
+          <input type="text" id="owner-name" maxlength="60" autocomplete="off" aria-describedby="owner-name-hint">
+          <p class="hint" id="owner-name-hint">What you type to sign in on another device, and how FreeHand names you to the others.</p>
+        </div>
+        <div class="form-group">
+          <label for="owner-email">Your email address (optional)</label>
+          <input type="email" id="owner-email" maxlength="254" autocomplete="off" aria-describedby="owner-email-hint">
+          <p class="hint" id="owner-email-hint"></p>
+        </div>
+        <p class="error" id="owner-form-error" role="alert"></p>
+        <button type="submit" id="owner-save">Save</button>
+        <button type="button" class="secondary" id="owner-cancel">Cancel</button>
+      </form>
       <div id="people-unfinished"></div>
       <label class="stack-top"><input type="checkbox" id="people-team-sharing" aria-describedby="people-team-sharing-hint">
         Let people share their team members with others</label>
@@ -1965,6 +1981,11 @@
         <div class="form-group">
           <label for="person-whatsapp">Their WhatsApp number (optional)</label>
           <input type="tel" id="person-whatsapp" autocomplete="off" placeholder="+27 82 123 4567">
+        </div>
+        <div class="form-group">
+          <label for="person-email">Their email address (optional)</label>
+          <input type="email" id="person-email" maxlength="254" autocomplete="off" aria-describedby="person-email-hint">
+          <p class="hint" id="person-email-hint"></p>
         </div>
         <div class="form-group">
           <label for="person-role">They are</label>
@@ -7932,16 +7953,36 @@
           if (p.ai_per_month === null || p.ai_per_month === undefined) return 'Used AI ' + times + ' this month, with no limit.';
           return 'Used AI ' + n + ' of ' + p.ai_per_month + ' times this month.';
         }
+        // Whether this FreeHand has a mailbox to send sign-in codes from.
+        var codesByEmail = false;
         function chats(p) {
           var ways = [];
           if ((p.telegram || []).length) ways.push('Telegram');
           if ((p.whatsapp || []).length) ways.push('WhatsApp');
-          return ways.length ? 'Signs in with a code on ' + ways.join(' or ') + '.'
-                             : 'No chat linked: make a sign-in link for them.';
+          var byEmail = !!p.email && codesByEmail;
+          if (ways.length) return 'Signs in with a code on ' + ways.join(' or ') + (byEmail ? ', or by email.' : '.');
+          if (byEmail) return 'Signs in with a code by email.';
+          return (p.email ? 'This FreeHand can\'t send email yet, and no chat is linked' : 'No chat or email address linked') +
+            ': make a sign-in link for them.';
+        }
+        function emailHints() {
+          var cant = 'This FreeHand can\'t send email yet, so no code comes by email. Whoever set it up can switch that on.';
+          el('person-email-hint').textContent = codesByEmail
+            ? 'FreeHand can email them a sign-in code, for when they have no chat app or can\'t get to it.' : cant;
+          el('owner-email-hint').textContent = codesByEmail
+            ? 'FreeHand can email you a sign-in code. It\'s your way back in if a browser forgets you and you have no chat app to hand.'
+            : cant;
+        }
+        function closeOwnerForm(focusBack) {
+          el('owner-form').hidden = true;
+          el('owner-form-error').textContent = '';
+          var back = focusBack && document.getElementById('owner-change');
+          if (back) back.focus();
         }
         function reset() {
           editing = null;
           el('person-name').value = ''; el('person-telegram').value = ''; el('person-whatsapp').value = '';
+          el('person-email').value = '';
           el('person-ai-limit').value = '';
           fillChild(null);
           el('person-form-heading').textContent = 'Add a person';
@@ -8086,6 +8127,8 @@
         }
         function render(d) {
           everyone = [{ id: 'owner', name: d.owner.name }].concat(d.people || []);
+          codesByEmail = !!d.codes_by_email;
+          emailHints();
           renderNewcomers(d.newcomers || []);
           renderUnfinished(d.unfinished || []);
           el('people-team-sharing').checked = !!d.team_sharing_by_members;
@@ -8097,10 +8140,28 @@
           var oi = document.createElement('div');
           oi.className = 'task-info';
           oi.textContent = d.owner.name + ' (the owner). ' + (d.owner.code_by
-            ? 'Can sign in elsewhere with a code on ' + d.owner.code_by + '.'
+            ? 'Can sign in elsewhere with a code ' + (d.owner.code_by === 'email' ? 'by email.' : 'on ' + d.owner.code_by + '.')
+            : codesByEmail
+            ? 'Has no way to get a sign-in code yet. Add your email address here, or your Telegram under Chat apps, to sign in elsewhere.'
             : 'Signs in on this computer. Add your Telegram under Chat apps to sign in elsewhere.') +
             ' Used AI ' + ((d.owner.ai_this_month || 0) === 1 ? 'once' : (d.owner.ai_this_month || 0) + ' times') + ' this month.';
           owner.appendChild(oi);
+          var mine = document.createElement('button');
+          mine.type = 'button';
+          mine.className = 'secondary';
+          mine.id = 'owner-change';
+          mine.textContent = 'Change';
+          mine.setAttribute('aria-label', 'Change your name or email address');
+          mine.onclick = function() {
+            // "Owner" is what FreeHand calls an owner who hasn't given a name.
+            el('owner-name').value = d.owner.name_given ? d.owner.name : '';
+            el('owner-email').value = d.owner.email || '';
+            el('owner-form-error').textContent = '';
+            el('owner-form').hidden = false;
+            el('owner-name').focus();
+          };
+          owner.appendChild(document.createTextNode(' '));
+          owner.appendChild(mine);
           list.appendChild(owner);
           if (!d.people.length) {
             var none = document.createElement('p');
@@ -8127,6 +8188,7 @@
                 el('person-name').value = p.name;
                 el('person-telegram').value = (p.telegram || []).join(', ');
                 el('person-whatsapp').value = (p.whatsapp || []).join(', ');
+                el('person-email').value = p.email || '';
                 el('person-ai-limit').value = p.ai_per_month === null || p.ai_per_month === undefined ? '' : p.ai_per_month;
                 fillChild(p.child || null);
                 el('person-form-heading').textContent = 'Change ' + p.name;
@@ -8166,8 +8228,8 @@
             e.preventDefault();
             el('person-form-error').textContent = '';
             var body = { name: el('person-name').value, telegram: split(el('person-telegram').value),
-                         whatsapp: split(el('person-whatsapp').value), ai_per_month: el('person-ai-limit').value,
-                         role: el('person-role').value };
+                         whatsapp: split(el('person-whatsapp').value), email: el('person-email').value,
+                         ai_per_month: el('person-ai-limit').value, role: el('person-role').value };
             if (body.role === 'child') {
               body.parents = [].map.call(document.querySelectorAll('#person-parents input:checked'), function(c) { return c.value; });
               body.age_band = el('person-age').value;
@@ -8189,6 +8251,21 @@
               .catch(function(err) { el('person-form-error').textContent = err.message; el('person-name').focus(); });
           });
           el('person-cancel').onclick = reset;
+          el('owner-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            el('owner-form-error').textContent = '';
+            var mine = { email: el('owner-email').value };
+            // Left empty, the name stays as it was: an owner needn't have one.
+            if (el('owner-name').value.trim()) mine.name = el('owner-name').value;
+            send('PUT', '/api/people/owner', mine)
+              .then(function(d) {
+                showStatus('Saved.', 'success');
+                render(d);
+                closeOwnerForm(true);
+              })
+              .catch(function(err) { el('owner-form-error').textContent = err.message; el('owner-email').focus(); });
+          });
+          el('owner-cancel').onclick = function() { closeOwnerForm(true); };
           // The suggestion follows their age until the parent chooses.
           el('person-age').onchange = function() {
             if (!oversightChosen) el('person-oversight').value = el('person-age').value === 'under_13' ? 'full' : 'summary';

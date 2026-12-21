@@ -421,7 +421,7 @@ async def sign_in_code(body: dict, later: BackgroundTasks):
         raise HTTPException(status_code=400, detail="Type your name first.")
     # Sent after answering, so how long the answer takes says nothing either.
     later.add_task(sessions.ask_for_code, name)
-    return {"message": sessions.ASKED}
+    return {"message": sessions.asked()}
 
 
 @app.post("/api/sign-in/check")
@@ -470,16 +470,20 @@ async def me(request: Request):
 # ── The People page (owner only: not in MEMBER_ROUTES) ───────────────
 
 def _people_page() -> dict:
-    from core import ai_use, brush_strokes, children, leaving, newcomers, people, sessions, team
+    from core import ai_use, brush_strokes, children, leaving, mail_out, newcomers, people, sessions, team
     s = people._settings()
     everyone = people.list_people(s)
     owner = everyone[0]
     return {
-        "owner": {"id": owner["id"], "name": owner["name"],
-                  "code_by": (sessions.CHANNEL_NAMES[d[0]] if (d := sessions.code_destination(people.OWNER_ID)) else None),
+        "owner": {"id": owner["id"], "name": owner["name"], "email": owner.get("email", ""),
+                  "name_given": bool((s.get("owner_name") or "").strip()),
+                  "code_by": (sessions.CHANNEL_NAMES[w[0][0]] if (w := sessions.code_ways(people.OWNER_ID)) else None),
                   "ai_this_month": ai_use.used(owner["id"])["runs"]},
+        # Whether this FreeHand has a mailbox to send codes from (core/mail_out.py).
+        "codes_by_email": mail_out.configured(),
         "people": [{"id": p["id"], "name": p["name"], "role": p["role"],
                     "telegram": p.get("telegram", []), "whatsapp": p.get("whatsapp", []),
+                    "email": p.get("email", ""),
                     "ai_per_month": p.get("ai_per_month"), "ai_this_month": ai_use.used(p["id"])["runs"],
                     "timezone": people.timezone_of(p["id"], s),
                     **({"child": {**children.rules(p["id"], s), "messages_today": children.messages_today(p["id"]),
@@ -518,7 +522,8 @@ async def people_add(body: dict):
     try:
         cap = ai_use.parse_limit(body.get("ai_per_month"))  # a mistake adds nobody
         child = _child_rules(body)
-        person = people.add_person(body.get("name"), body.get("telegram") or [], body.get("whatsapp") or [])
+        person = people.add_person(body.get("name"), body.get("telegram") or [], body.get("whatsapp") or [],
+                                   body.get("email"))
         if cap is not None:
             ai_use.set_limit(person["id"], cap)
         if child:
@@ -537,12 +542,20 @@ async def people_update(person_id: str, body: dict):
     from core import people
     body = body or {}
     from core import ai_use, children
+    if person_id == people.OWNER_ID:
+        # The owner's own name and email address; nothing else of theirs is here.
+        try:
+            person = people.update_owner(body.get("name"), body.get("email"))
+        except people.PeopleError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"person": person, **_people_page()}
     try:
         known = people.get(person_id)
         child = _child_rules(body, person_id, known["role"] == children.ROLE if known else False)
         if "ai_per_month" in body and known is not None:
             ai_use.set_limit(person_id, body.get("ai_per_month"))
-        person = people.update_person(person_id, body.get("name"), body.get("telegram"), body.get("whatsapp"))
+        person = people.update_person(person_id, body.get("name"), body.get("telegram"), body.get("whatsapp"),
+                                      body.get("email"))
         if child:
             children.save_rules(person_id, child)
         elif body.get("role") == "member" and known and known["role"] == children.ROLE:

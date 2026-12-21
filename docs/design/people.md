@@ -132,6 +132,12 @@ In a sensible order:
      remember (the granny test). A code lasts 10 minutes, allows 5 tries
      and works once; a new one can be asked for once a minute, ten times
      a day.
+   - **A code by email** (Dec 2026), for someone with no chat app, when
+     FreeHand has a mailbox to send from (`core/mail_out.py`). The chat
+     comes first and email steps in if it can't be reached; typing the
+     email address instead of the name asks for email first. The same
+     limits apply. The owner sets addresses on the People page, their
+     own too.
    - **The sign-in screen tells strangers nothing** (Dec 2026). It used
      to list everyone to choose from. Now the name is typed, and asking
      for a code or typing one is answered the same way whoever was named,

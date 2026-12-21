@@ -94,9 +94,9 @@ The QR code is drawn by FreeHand itself. The link is never sent to a
 service on the internet.
 
 Other people on your FreeHand (family, an office) sign in as themselves
-from the sign-in screen, with a code sent to their own chat app, or with a
-link you make for them on the People page. Their link now uses the saved
-address too.
+from the sign-in screen, with a code sent to their own chat app or their
+email address, or with a link you make for them on the People page. Their
+link now uses the saved address too.
 
 ## Keep FreeHand on the home screen
 
@@ -124,6 +124,57 @@ The sign-in screen never lists who's on this FreeHand, and it answers the
 same way whatever name is typed, so someone who shouldn't be there learns
 nothing from it. If no code comes, check how your name is spelled. FreeHand
 sends one person at most ten codes a day.
+
+## A code by email
+
+For someone with no Telegram or WhatsApp, FreeHand can send the sign-in
+code by email instead. It's also the owner's way back in on a hosted
+FreeHand, when a browser has forgotten them.
+
+- **Give the address on the People page.** For someone else, it's **Their
+  email address** when you add or change them. For yourself, press
+  **Change** beside your own name: you can set your name there too, which
+  is what you type to sign in.
+- **At the sign-in screen, type your name, as before.** FreeHand tries
+  your chat app first. If you have none, or it can't be reached, the code
+  comes by email.
+- **Or type your email address instead of your name.** Then the code comes
+  by email first. Use this when the phone with your chat app is lost or
+  flat.
+- **The email is short:** "Your FreeHand sign-in code is 1234 5678", and
+  that it works once, within 10 minutes. It greets you by name, because
+  two people may share one address (a parent's, for a young child) and
+  each gets their own code. Look in the junk folder if it doesn't come.
+- The limits are the same as for a chat app: one code a minute, ten a day,
+  five tries each.
+
+An email address lets nobody in by itself. It's only where a code can be
+sent, so it's as safe as that mailbox is.
+
+### Giving FreeHand a mailbox to send from
+
+FreeHand needs a mailbox of its own to send these from. Until it has one,
+no code goes by email, and the People page says so. On a hosted FreeHand,
+whoever hosts it sets this up. On your own, set these where FreeHand is
+started (in Docker, the `.env` file beside `compose.yml`), then start
+FreeHand again:
+
+| Setting | What it is |
+|---|---|
+| `FREEHAND_MAIL_HOST` | The mail server, for example `smtp.example.com` |
+| `FREEHAND_MAIL_PORT` | `465` (used if you leave it out) or `587` |
+| `FREEHAND_MAIL_USER` | The name to log in with, usually the address |
+| `FREEHAND_MAIL_PASSWORD` | Its password. Many providers want an "app password" here |
+| `FREEHAND_MAIL_FROM` | The address the emails come from, if it isn't the user name |
+
+Use a mailbox kept for this, not your own: its password sits in that file
+on the computer. The connection to the mail server is always
+encrypted. (`FREEHAND_MAIL_TLS=off` is only for a mail relay on the same
+machine, and FreeHand then refuses to send a password at all.)
+
+This isn't the same as connecting your own email under Connections, which
+lets FreeHand read and write your email for you. FreeHand never sends
+sign-in codes from that.
 
 It then opens from its own icon, in its own window. It's still FreeHand's
 page: when the device can't get through to FreeHand's computer, a page
@@ -286,7 +337,13 @@ has left.
   read-only commands, the computer's network addresses), and making and
   sending the link.
 - `core/sessions.py`: sessions remember their device; `devices()` and
-  `end_device()`; `make_link(person, minutes=15)`.
+  `end_device()`; `make_link(person, minutes=15)`; `code_ways()` is where
+  a code can go, in the order tried. `code_destination()` is still a chat
+  only, because links and parents' approvals are sent there too.
+- `core/mail_out.py`: FreeHand's own outgoing email, set in the
+  environment so a hosted client's FreeHand can't read the host's mailbox
+  password from its vault. Email addresses are `owner_email` and each
+  person's `email` in settings.
 - `core/qr.py`: the QR code (bytes, medium error correction, sizes 1 to
   15), with no extra library.
 - `freehand/static/manifest.webmanifest`, `sw.js`, `offline.html` and
