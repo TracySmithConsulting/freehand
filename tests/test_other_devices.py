@@ -6,6 +6,7 @@ address other devices use, makes a one-time link, the phone opens it and
 is signed in as the owner without ever holding FreeHand's key, and the
 owner can see that phone and sign it out.
 """
+import asyncio
 import re
 import sqlite3
 from datetime import timedelta
@@ -79,10 +80,14 @@ def phone_of(owner, user_agent=IPHONE):
 
 def thandi_signs_in(sent, user_agent=ANDROID):
     raw = TestClient(app, headers={"user-agent": user_agent})
-    assert raw.post("/api/sign-in/code", json={"person": "thandi"}).status_code == 200
-    code = re.search(r"\b(\d{6})\b", sent[-1][2]).group(1)
-    session = raw.post("/api/sign-in/check", json={"person": "thandi", "code": code}).json()["session"]
+    assert raw.post("/api/sign-in/code", json={"name": "Thandi"}).status_code == 200
+    session = raw.post("/api/sign-in/check", json={"name": "Thandi", "code": code_in(sent)}).json()["session"]
     return TestClient(app, headers={SESSION_HEADER: session}), session
+
+
+def code_in(sent):
+    """The code in the last message FreeHand sent: eight digits, in two halves."""
+    return "".join(re.search(r"\b(\d{4}) (\d{4})\b", sent[-1][2]).groups())
 
 
 # ── The address other devices use ────────────────────────────────────
@@ -358,27 +363,32 @@ def test_after_twenty_wrong_codes_in_a_day_no_more_are_sent_but_a_link_still_wor
     monkeypatch.setattr(sessions, "CODE_EVERY_SECONDS", 0)
     raw = TestClient(app)
     for _ in range(sessions.WRONG_CODES_A_DAY // sessions.CODE_TRIES):
-        assert raw.post("/api/sign-in/code", json={"person": "thandi"}).status_code == 200
-        right = re.search(r"\b(\d{6})\b", sent[-1][2]).group(1)
-        wrong = "000000" if right != "000000" else "111111"
+        assert raw.post("/api/sign-in/code", json={"name": "Thandi"}).status_code == 200
+        right = code_in(sent)
+        wrong = "00000000" if right != "00000000" else "11111111"
         for _ in range(sessions.CODE_TRIES):
-            assert raw.post("/api/sign-in/check", json={"person": "thandi", "code": wrong}).status_code == 400
+            assert raw.post("/api/sign-in/check", json={"name": "Thandi", "code": wrong}).status_code == 400
     before = len(sent)
-    r = raw.post("/api/sign-in/code", json={"person": "thandi"})
-    assert r.status_code == 400 and "until tomorrow" in r.json()["detail"] and "sign-in link" in r.json()["detail"]
+    # The screen is told what it's always told; FreeHand itself knows why nothing was sent.
+    r = raw.post("/api/sign-in/code", json={"name": "Thandi"})
+    assert r.status_code == 200 and r.json() == {"message": sessions.ASKED} and "sign-in link" in sessions.ASKED
     assert len(sent) == before
+    assert "until tomorrow" in asyncio.run(sessions.send_code("thandi"))["error"]
     # Wrong codes for Thandi don't lock the owner out, and a link gets Thandi in.
-    assert raw.post("/api/sign-in/code", json={"person": "owner"}).status_code == 200
+    raw.post("/api/sign-in/code", json={"name": "Tracy"})
+    assert len(sent) == before + 1 and sent[-1][:2] == ("telegram", "111")
     token = owner.post("/api/people/thandi/sign-in-link").json()["link"].split("sign-in=", 1)[1]
     assert raw.post("/api/sign-in/link", json={"link": token}).status_code == 200
     # Tomorrow, codes are sent again.
     real_now = sessions._now
     monkeypatch.setattr(sessions, "_now", lambda: real_now() + timedelta(days=1))
-    assert raw.post("/api/sign-in/code", json={"person": "thandi"}).status_code == 200
+    raw.post("/api/sign-in/code", json={"name": "Thandi"})
+    assert len(sent) == before + 2 and sent[-1][:2] == ("telegram", "555")
 
 
 def test_right_codes_dont_count_towards_the_limit(sent, monkeypatch):
     monkeypatch.setattr(sessions, "CODE_EVERY_SECONDS", 0)
+    monkeypatch.setattr(sessions, "CODES_A_DAY", 100)   # this is about wrong codes, not how many are sent
     for _ in range(sessions.WRONG_CODES_A_DAY + 2):
         thandi_signs_in(sent)
     assert sessions._wrong_today("thandi") == 0
@@ -530,6 +540,7 @@ def test_the_computer_itself_still_gets_it():
 
 
 def test_people_still_arent_listed_with_their_numbers_for_other_devices(sent):
-    listed = TestClient(app).get("/api/sign-in/people").text
-    assert "555" not in listed and "111" not in listed
-    assert people.OWNER_ID in listed
+    """Nor with their names, now: nobody is listed at all (tests/test_sign_in.py)."""
+    listed = TestClient(app).get("/api/sign-in/people")
+    assert listed.status_code == 404
+    assert "555" not in listed.text and "111" not in listed.text and "Thandi" not in listed.text

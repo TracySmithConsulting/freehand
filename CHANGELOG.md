@@ -112,6 +112,18 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 - **Guessing sign-in codes is capped.** After 20 wrong codes for one
   person in a day, FreeHand sends that person no more codes until the next
   day. A link from the owner still works.
+- **The sign-in screen tells strangers nothing.** It can be reached by
+  people who shouldn't be there (on a shared Wi-Fi, and soon on a hosted
+  FreeHand without the password in front). It used to list everyone's
+  names to choose from, children's too. Now you type your name, and
+  FreeHand answers the same way whatever is typed, whether or not there's
+  such a person. A device that was signed in before fills the name in.
+- **Sign-in codes are harder to guess and can't be used to pester.** A
+  code now has eight digits (sent as two fours, such as 1234 5678), and
+  one person is sent at most ten a day.
+- **FreeHand's list of its own addresses is switched off.** `/docs`,
+  `/redoc` and `/openapi.json` answered anyone. People working on FreeHand
+  can switch them on with `FREEHAND_API_DOCS=1`.
 
 ### Added
 

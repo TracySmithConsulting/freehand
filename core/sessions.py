@@ -4,9 +4,10 @@ The owner's console on their own computer signs itself in with FreeHand's
 API key, as before, and that key is always the owner. Anyone else (and the
 owner on a hosted FreeHand) signs in as themselves:
 
-- **A code to their chat.** They pick their name, FreeHand sends a 6-digit
-  code to their linked Telegram or WhatsApp, and they type it in. Nothing
-  to remember (the granny test), and it reuses the chat links in settings.
+- **A code to their chat.** They type their name, FreeHand sends an
+  8-digit code to their linked Telegram or WhatsApp, and they type it in.
+  Nothing to remember (the granny test), and it reuses the chat links in
+  settings.
 - **A one-time link** the owner makes, for someone with no chat linked.
 
 Either way the browser gets a session: a long random token, kept only as
@@ -16,9 +17,16 @@ on this FreeHand, so removing someone from settings signs them out.
 
 Codes and links are kept only as hashes too, and each works once. A code
 lasts 10 minutes and allows 5 tries; a new code can be asked for once a
-minute, and after 20 wrong codes in a day no more are sent to that person
-until tomorrow (a link still works). A link lasts 24 hours; one made to
-add a phone or another device (core/other_devices.py) lasts 15 minutes.
+minute and ten times a day, and after 20 wrong codes in a day no more are
+sent to that person until tomorrow (a link still works). A link lasts 24
+hours; one made to add a phone or another device (core/other_devices.py)
+lasts 15 minutes.
+
+**The sign-in screen can be reached by strangers** (a hosted FreeHand, or
+a shared Wi-Fi), so it tells them nothing. Nobody is listed, and asking
+for a code or typing one is answered the same way whoever's name was
+typed, whether or not there's such a person (ASKED and NOT_THE_CODE). A
+family's names, children's among them, stay inside FreeHand.
 
 Each session remembers what kind of device it's on ("iPhone, Safari"), so
 people can see where they're signed in and sign one device out.
@@ -39,11 +47,23 @@ SESSION_DAYS = 30
 CODE_MINUTES = 10
 CODE_TRIES = 5
 CODE_EVERY_SECONDS = 60
+# Eight digits, not six: with 20 wrong codes allowed a day, six gave someone
+# who kept at it for a year about a 1 in 140 chance of getting in.
+CODE_DIGITS = 8
+# Codes sent to one person in a day. Anyone who can reach the sign-in
+# screen and knows a name can ask, and each one is a message to that
+# person's chat: once a minute all day would be 1,440 of them.
+CODES_A_DAY = 10
 # Wrong codes for one person in a day before no more codes are sent. Five
 # tries a code, a code a minute, would otherwise be thousands of guesses a
 # day for anyone who can reach the sign-in screen.
 WRONG_CODES_A_DAY = 20
 LINK_HOURS = 24
+
+# What the sign-in screen is told, whoever's name was typed.
+ASKED = ("If FreeHand knows you by that name, a code is on its way to your Telegram or WhatsApp. "
+         "It can take a minute. If none comes, check how your name is spelled, or ask the owner for a sign-in link.")
+NOT_THE_CODE = "That's not the code, or it has run out. Check it and try again, or ask for a new code."
 
 _lock = threading.Lock()
 # Codes waiting to be typed in: person -> {"hash", "expires", "tries", "sent"}.
@@ -51,6 +71,8 @@ _lock = threading.Lock()
 _codes: dict[str, dict] = {}
 # Wrong codes today: person -> (day, how many). In memory like the codes.
 _wrong: dict[str, tuple] = {}
+# Codes sent today: person -> (day, how many). In memory like the codes.
+_sent: dict[str, tuple] = {}
 # Databases whose sessions table already has its newer columns.
 _checked_tables: set = set()
 
@@ -297,14 +319,15 @@ def code_destination(person_id: str) -> Optional[tuple[str, str]]:
 CHANNEL_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
 
 
-def who_can_sign_in() -> list[dict]:
-    """Everyone, for the sign-in screen: name, and where a code would go."""
-    out = []
-    for p in people.list_people():
-        where = code_destination(p["id"])
-        out.append({"id": p["id"], "name": p["name"],
-                    "code_by": CHANNEL_NAMES[where[0]] if where else None})
-    return out
+def named(typed: str) -> list[str]:
+    """Whoever goes by the name typed at the sign-in screen: capitals and
+    extra spaces don't matter. Usually one person or nobody; two people
+    with the same name are both returned, and the code tells them apart."""
+    wanted = " ".join(str(typed or "").split()).casefold()
+    if not wanted or len(wanted) > 60:
+        return []
+    return [p["id"] for p in people.list_people()
+            if " ".join(p["name"].split()).casefold() == wanted or p["id"] == wanted]
 
 
 # ── Codes ────────────────────────────────────────────────────────────
@@ -314,17 +337,31 @@ def _wrong_key(person_id: str) -> str:
     return f"{database.DB_PATH}|{person_id}"  # this FreeHand's person
 
 
-def _wrong_today(person_id: str) -> int:
-    day, count = _wrong.get(_wrong_key(person_id), ("", 0))
+def _today(counts: dict, person_id: str) -> int:
+    day, count = counts.get(_wrong_key(person_id), ("", 0))
     return count if day == _now().strftime("%Y-%m-%d") else 0
 
 
+def _count(counts: dict, person_id: str) -> None:
+    counts[_wrong_key(person_id)] = (_now().strftime("%Y-%m-%d"), _today(counts, person_id) + 1)
+
+
+def _wrong_today(person_id: str) -> int:
+    return _today(_wrong, person_id)
+
+
 def _count_wrong(person_id: str) -> None:
-    _wrong[_wrong_key(person_id)] = (_now().strftime("%Y-%m-%d"), _wrong_today(person_id) + 1)
+    _count(_wrong, person_id)
+
+
+def _sent_today(person_id: str) -> int:
+    return _today(_sent, person_id)
 
 
 async def send_code(person_id: str) -> dict:
-    """Make a code and send it to the person's chat."""
+    """Make a code and send it to the person's chat. What's returned is
+    for FreeHand itself: the sign-in screen is told the same whatever
+    happened here (ask_for_code)."""
     where = code_destination(person_id)
     if where is None:
         return {"error": "There's no Telegram or WhatsApp linked for you. Ask the owner for a sign-in link."}
@@ -332,14 +369,19 @@ async def send_code(person_id: str) -> dict:
         if _wrong_today(person_id) >= WRONG_CODES_A_DAY:
             return {"error": "Too many wrong codes were typed for you today, so FreeHand has stopped sending "
                              "codes until tomorrow. Ask the owner for a sign-in link instead."}
+        if _sent_today(person_id) >= CODES_A_DAY:
+            return {"error": "FreeHand has sent you as many codes as it sends in a day. "
+                             "Ask the owner for a sign-in link instead."}
         waiting = _codes.get(person_id)
         if waiting and time.time() - waiting["sent"] < CODE_EVERY_SECONDS:
             return {"error": "A code was just sent. Wait a minute before asking for another."}
-        code = f"{secrets.randbelow(1_000_000):06d}"
+        code = f"{secrets.randbelow(10 ** CODE_DIGITS):0{CODE_DIGITS}d}"
         _codes[person_id] = {"hash": _hash(code), "expires": time.time() + CODE_MINUTES * 60,
                              "tries": 0, "sent": time.time()}
+        _count(_sent, person_id)
     from core import notices
-    text = (f"Your FreeHand sign-in code is {code}. It works for {CODE_MINUTES} minutes. "
+    # In two halves, which is easier to read and to type.
+    text = (f"Your FreeHand sign-in code is {code[:4]} {code[4:]}. It works for {CODE_MINUTES} minutes. "
             "If you didn't ask for it, ignore this message.")
     try:
         sent = await notices._send(where[0], where[1], text)
@@ -371,6 +413,26 @@ def check_code(person_id: str, code: str, device: str = "") -> dict:
     if people.get(person_id) is None:
         return {"error": "You're not on this FreeHand any more."}
     return {"session": start(person_id, device), "person": person_id}
+
+
+async def ask_for_code(typed: str) -> None:
+    """Someone at the sign-in screen typed a name and asked for a code.
+    Says nothing back: the screen has already been told ASKED."""
+    for person_id in named(typed):
+        try:
+            await send_code(person_id)
+        except Exception:
+            pass
+
+
+def sign_in_with_code(typed: str, code: str, device: str = "") -> dict:
+    """Swap a name and its right code for a session. Anything else is
+    answered with NOT_THE_CODE, so a stranger learns nothing from it."""
+    for person_id in named(typed):
+        result = check_code(person_id, code, device)
+        if result.get("session"):
+            return result
+    return {"error": NOT_THE_CODE}
 
 
 # ── One-time links the owner makes ───────────────────────────────────

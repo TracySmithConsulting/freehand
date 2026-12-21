@@ -126,11 +126,16 @@ In a sensible order:
      someone leaves").
    - **On your own computer**, the console still signs itself in with
      FreeHand's API key. The key is always the owner.
-   - **A code to your chat:** you choose your name, and FreeHand sends a
-     6-digit code to your own Telegram or WhatsApp. The owner's are the
+   - **A code to your chat:** you type your name, and FreeHand sends an
+     8-digit code to your own Telegram or WhatsApp. The owner's are the
      old allow-from lists. A code is never sent to a group. Nothing to
      remember (the granny test). A code lasts 10 minutes, allows 5 tries
-     and works once; a new one can be asked for once a minute.
+     and works once; a new one can be asked for once a minute, ten times
+     a day.
+   - **The sign-in screen tells strangers nothing** (Dec 2026). It used
+     to list everyone to choose from. Now the name is typed, and asking
+     for a code or typing one is answered the same way whoever was named,
+     whether or not there's such a person.
    - **A one-time link** the owner makes (`POST
      /api/people/<id>/sign-in-link`), for someone with no chat linked.
      It works once, within 24 hours.

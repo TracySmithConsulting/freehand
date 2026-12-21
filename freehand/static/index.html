@@ -632,8 +632,6 @@
     [data-owner-only][hidden] { display: none !important; }
     #bs-card-text p, #bs-card-warning p { margin: 0.6rem 0; }
     #bs-card-warning ul { margin: 0.4rem 0 0.8rem; }
-    .sign-in-people { border: none; padding: 0; margin: 0 0 1rem; }
-    .sign-in-people label { display: block; padding: 0.4rem 0; font-size: 1.1rem; }
     .signed-in-as { margin: 0 0 1rem; }
     .model-results { list-style: none; padding-left: 0; margin: 0.25rem 0 0.75rem; }
     .model-results li { margin: 0.15rem 0; }
@@ -1214,16 +1212,16 @@
     <!-- Signing in as a person (core/sessions.py): a code to their own chat. -->
     <section id="sign-in" aria-labelledby="sign-in-heading" hidden>
       <h2 id="sign-in-heading" tabindex="-1">Sign in to FreeHand</h2>
-      <p class="hint">Choose your name, then press Send me a code. The code comes to your own Telegram or
+      <p class="hint">Type your name, then press Send me a code. The code comes to your own Telegram or
         WhatsApp, to show it's you.</p>
-      <fieldset class="sign-in-people">
-        <legend>Who are you?</legend>
-        <div id="sign-in-people"></div>
-      </fieldset>
+      <!-- Typed, never chosen from a list: strangers can reach this screen,
+           and a list would show them a family's names. -->
+      <label for="sign-in-name">Your name, as FreeHand knows you</label>
+      <input type="text" id="sign-in-name" autocomplete="username" autocapitalize="words" spellcheck="false" maxlength="60">
       <button type="button" id="sign-in-send">Send me a code</button>
       <div id="sign-in-code-step" hidden>
         <label for="sign-in-code">The code we sent you</label>
-        <input type="text" id="sign-in-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+        <input type="text" id="sign-in-code" inputmode="numeric" autocomplete="one-time-code" maxlength="12">
         <button type="button" id="sign-in-check">Sign in</button>
       </div>
       <p id="sign-in-message" role="status" aria-live="polite"></p>
@@ -8867,10 +8865,12 @@
                             body: JSON.stringify(body || {}) })
           .then(function(r) { return r.json().then(function(d) { if (!r.ok) throw new Error(d.detail || 'That did not work.'); return d; }); });
       }
-      function chosenPerson() {
-        var r = document.querySelector('input[name="sign-in-person"]:checked');
-        return r ? r.value : '';
-      }
+      // The name is typed. The screen used to list everyone to choose from,
+      // which showed a family's names (children's too) to any stranger who
+      // could reach it. A device that was signed in before fills in the name
+      // it knew, so there's less to type.
+      var NAME_STORAGE = 'freehand_name';
+      function typedName() { return String(document.getElementById('sign-in-name').value || '').trim(); }
       function showSignIn() {
         showSignedOut(false);
         // Signed out, the sign-in screen is all there is.
@@ -8879,35 +8879,28 @@
         });
         var box = document.getElementById('sign-in');
         box.hidden = false;
-        fetch('/api/sign-in/people').then(function(r) { return r.json(); }).then(function(d) {
-          var list = document.getElementById('sign-in-people');
-          list.textContent = '';
-          (d.people || []).forEach(function(p, i) {
-            var label = document.createElement('label');
-            var input = document.createElement('input');
-            input.type = 'radio'; input.name = 'sign-in-person'; input.value = p.id;
-            input.dataset.codeBy = p.code_by || '';
-            if (i === 0) input.checked = true;
-            label.appendChild(input);
-            label.appendChild(document.createTextNode(' ' + p.name));
-            list.appendChild(label);
-          });
-          document.getElementById('sign-in-heading').focus();
-        }).catch(function() { signInSay('FreeHand isn\'t answering. Try again in a moment.'); });
+        var name = document.getElementById('sign-in-name');
+        try { if (!name.value) name.value = localStorage.getItem(NAME_STORAGE) || ''; } catch (e) {}
+        document.getElementById('sign-in-heading').focus();
       }
-      document.getElementById('sign-in-send').addEventListener('click', function() {
-        var who = chosenPerson();
-        if (!who) { signInSay('Choose your name first.'); return; }
-        signInSay('Sending...');
-        postJson('/api/sign-in/code', { person: who }).then(function(d) {
-          signInSay('We sent a code to your ' + d.sent_to + '. Type it in below.');
+      function askForCode() {
+        var who = typedName();
+        if (!who) { signInSay('Type your name first.'); document.getElementById('sign-in-name').focus(); return; }
+        signInSay('Asking...');
+        postJson('/api/sign-in/code', { name: who }).then(function(d) {
+          // The same words whoever's name it was: FreeHand doesn't say who it knows.
+          signInSay(d.message + ' Type the code in below.');
           document.getElementById('sign-in-code-step').hidden = false;
           document.getElementById('sign-in-code').focus();
         }).catch(function(e) { signInSay(e.message); });
+      }
+      document.getElementById('sign-in-send').addEventListener('click', askForCode);
+      document.getElementById('sign-in-name').addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') askForCode();
       });
       function checkCode() {
         var code = document.getElementById('sign-in-code').value;
-        postJson('/api/sign-in/check', { person: chosenPerson(), code: code }).then(function(d) {
+        postJson('/api/sign-in/check', { name: typedName(), code: code }).then(function(d) {
           storeSession(d.session);
           signInSay('Signed in.');
           location.reload();
@@ -9000,6 +8993,7 @@
           .then(function(me) {
             signedInAs = me;
             if (me && storedSession()) {
+              try { localStorage.setItem(NAME_STORAGE, me.name); } catch (e) {}
               document.getElementById('signed-in-name').textContent = me.name;
               document.getElementById('signed-in-use').textContent = me.ai_per_month === null || me.ai_per_month === undefined
                 ? '' : 'You have used AI ' + me.ai_this_month + ' of ' + me.ai_per_month + ' times this month.';
