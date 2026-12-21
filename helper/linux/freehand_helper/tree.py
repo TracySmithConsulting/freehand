@@ -15,14 +15,20 @@ will say which element to click, so `TreeResult.seen` keeps the elements in
 numbered order.
 
 Passwords. A password field is written `[password, hidden]` and its value is
-never read, not even to be thrown away. That is checked by a test whose fake
-password field fails if anything asks for its value.
+never read, not even to be thrown away. Nothing inside it is read either: its
+children are never visited, because a program may put the typed text in one. That is checked by a test whose fake
+password field fails if anything asks for its value. One further case is
+caught after reading: some programs mask a text box (GTK's "invisible" entry)
+without giving it the password role, and AT-SPI then shows only bullets. Text
+that is nothing but bullets or stars is written as hidden too. The toolkit
+has already masked it, so no secret is in what was read.
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 
-from .desktop import Element
+from .desktop import Element, Refusal
 from .roles import CHOICE_ROLES, CONTAINER_WORDS, EDIT_WORDS, TOGGLE_ROLES, windows_word
 
 MAX_NODES = 600
@@ -30,17 +36,21 @@ MAX_CHARS = 7000
 MAX_DEPTH = 30
 MAX_NAME = 120
 MAX_VALUE = 200
+MAX_SECONDS = 20  # a program that stops answering must not hold the Helper up
 
 # Some programs hide what is typed without using the password role. Until that
-# is checked on a real session, a text box whose name has one of these words is
+# is checked in more programs, a text box whose name has one of these words is
 # treated as hidden too: when in doubt, hide.
 PASSWORD_WORDS = ("password", "passwd", "passphrase", "passcode")
 
-CUT_NOTE = "Only part of the window is shown: it's large. Ask about a smaller part."
+# What toolkits draw in place of hidden characters.
+MASK_CHARS = frozenset("\u2022\u25cf\u25cb\u2217\u00b7*")
+
+CUT_NOTE = "Only part of the window is shown: it's large, or slow to answer. Ask about a smaller part."
 
 
-class TreeError(Exception):
-    """The window itself could not be read. The message is safe to pass on."""
+class TreeError(Refusal):
+    """The window itself could not be read."""
 
 
 @dataclass
@@ -62,12 +72,18 @@ def is_hidden(role: str, word: str, name: str) -> bool:
     return word in EDIT_WORDS and any(w in (name or "").lower() for w in PASSWORD_WORDS)
 
 
-def _describe(el: Element, role: str, word: str, name: str) -> str:
-    """The markers after the name: value, state, focus, keys."""
+def _is_masked(value: str | None) -> bool:
+    return bool(value) and all(c in MASK_CHARS for c in value)
+
+
+def _describe(el: Element, role: str, word: str, name: str) -> tuple:
+    """The markers after the name (value, state, focus, keys), and whether the field is hidden."""
     if is_hidden(role, word, name):
-        return " [password, hidden]"
+        return " [password, hidden]", True
     out = []
     value = el.value()
+    if word in EDIT_WORDS and _is_masked(value):
+        return " [password, hidden]", True
     if value:
         out.append(f' value="{_clip(value, MAX_VALUE)}"')
     states = el.states
@@ -89,17 +105,22 @@ def _describe(el: Element, role: str, word: str, name: str) -> str:
         out.append(f" key={el.access_key}")
     if el.shortcut:
         out.append(f" shortcut={el.shortcut}")
-    return "".join(out)
+    return "".join(out), False
 
 
 class _Writer:
-    def __init__(self) -> None:
+    def __init__(self, max_seconds: float, clock) -> None:
         self.lines: list[str] = []
         self.length = 0
         self.seen: list = []
+        self.clock = clock
+        self.deadline = clock() + max_seconds
+        self.out_of_time = False
 
     def full(self) -> bool:
-        return len(self.seen) >= MAX_NODES or self.length > MAX_CHARS
+        if self.clock() > self.deadline:
+            self.out_of_time = True
+        return self.out_of_time or len(self.seen) >= MAX_NODES or self.length > MAX_CHARS
 
     def walk(self, el: Element, depth: int, top: bool = False) -> None:
         if self.full() or depth > MAX_DEPTH:
@@ -116,35 +137,38 @@ class _Writer:
                 # Build the whole line before numbering the element, so an
                 # element that fails half way never leaves a gap in the numbers.
                 label = f' "{_clip(name, MAX_NAME)}"' if name else " (no name)"
-                details = _describe(el, role, word, name)
+                details, hidden = _describe(el, role, word, name)
                 self.seen.append(el)
                 line = f"{'  ' * depth}#{len(self.seen)} {word}{label}{details}\n"
                 self.lines.append(line)
                 self.length += len(line)
                 next_depth = depth + 1
-            children = list(el.children())
+                if hidden:
+                    # Some programs put the typed text in an element inside the field. Never go in.
+                    return
+            # Children are read one at a time, so a list of ten thousand rows
+            # costs only as many reads as the limits allow.
+            for child in el.children():
+                if self.full():
+                    break
+                self.walk(child, next_depth)
         except Exception:
             if top:
                 raise TreeError("The window couldn't be read. It may have just closed, or still be starting.")
-            return
-        for child in children:
-            if self.full():
-                break
-            self.walk(child, next_depth)
 
 
-def write_tree(root: Element) -> TreeResult:
+def write_tree(root: Element, max_seconds: float = MAX_SECONDS, clock=time.monotonic) -> TreeResult:
     """Write the window under `root`. Raises TreeError if it cannot be read at all."""
-    writer = _Writer()
+    writer = _Writer(max_seconds, clock)
     writer.walk(root, 0, top=True)
     text = "".join(writer.lines)
-    cut = len(text) > MAX_CHARS or len(writer.seen) >= MAX_NODES
+    cut = writer.out_of_time or len(text) > MAX_CHARS or len(writer.seen) >= MAX_NODES
     return TreeResult(text[:MAX_CHARS], writer.seen, cut)
 
 
-def look_result(window: str, app: str, root: Element) -> dict:
+def look_result(window: str, app: str, root: Element, max_seconds: float = MAX_SECONDS, clock=time.monotonic) -> dict:
     """The answer to a `look` request: the same keys as the Windows Helper."""
-    tree = write_tree(root)
+    tree = write_tree(root, max_seconds, clock)
     answer = {"window": window, "app": app, "tree": tree.text}
     if tree.cut:
         answer["note"] = CUT_NOTE
