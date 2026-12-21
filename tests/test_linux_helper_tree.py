@@ -250,3 +250,54 @@ def test_a_role_with_no_windows_match_keeps_its_own_name():
     assert windows_word("splitter-thing") == "splitterthing"
     assert windows_word("odd new role") == "oddnewrole"
     assert windows_word("") == "custom"
+
+
+# --- nothing inside a hidden field is read ----------------------------------
+
+class Spy(Fake):
+    """Records every question asked of it, so a test can say nothing was asked."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.asked = []
+
+    def value(self):
+        self.asked.append("value")
+        return "hunter2-SECRET"
+
+    def children(self):
+        self.asked.append("children")
+        return iter(self._children)
+
+
+def test_the_children_of_a_password_field_are_never_visited():
+    inner = Spy("text", "", value="hunter2-SECRET")
+    field = Fake("password text", "Password", [inner])
+    out = text_of(Fake("frame", "Sign in", [field]))
+    assert out == '#1 window "Sign in"\n  #2 edit "Password" [password, hidden]\n'
+    assert inner.asked == [] and "hunter2" not in out
+
+
+def test_the_children_of_a_field_named_like_a_password_are_never_visited():
+    inner = Spy("text", "", value="hunter2-SECRET")
+    out = text_of(Fake("frame", "W", [Fake("entry", "Your password", [inner], value="x")]))
+    assert out.count("[password, hidden]") == 1 and inner.asked == [] and "hunter2" not in out
+
+
+def test_the_children_of_a_masked_field_are_never_visited():
+    inner = Spy("text", "", value="hunter2-SECRET")
+    out = text_of(Fake("frame", "W", [Fake("text", "Pin", [inner], value="\u2022" * 6)]))
+    assert out.count("[password, hidden]") == 1 and inner.asked == [] and "hunter2" not in out
+
+
+def test_a_hidden_field_does_not_hide_its_siblings():
+    inner = Spy("text", "", value="hunter2-SECRET")
+    root = Fake("frame", "W", [Fake("password text", "Pass", [inner]), Fake("push button", "OK")])
+    assert text_of(root) == '#1 window "W"\n  #2 edit "Pass" [password, hidden]\n  #3 button "OK"\n'
+
+
+def test_the_seen_list_still_holds_the_hidden_field_but_not_what_was_inside():
+    inner = Spy("text", "", value="hunter2-SECRET")
+    field = Fake("password text", "Pass", [inner])
+    result = tree.write_tree(Fake("frame", "W", [field]))
+    assert field in result.seen and inner not in result.seen

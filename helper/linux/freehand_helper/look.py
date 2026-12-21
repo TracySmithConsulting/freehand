@@ -28,12 +28,14 @@ def list_windows(desktop: Desktop) -> list:
 def _find_once(desktop: Desktop, title: str) -> Window:
     named = [w for w in desktop.windows() if w.title]
     if not title:
+        if not named:
+            raise Refusal("There's no window open to look at.")
         for w in named:
             if w.in_front:
                 return w
-        if named:
-            return named[0]
-        raise Refusal("There's no window open to look at.")
+        # The list is in no particular order, so guessing could read a private window that the
+        # person was not looking at (a bank page, for example). Ask instead.
+        raise Refusal("I can't tell which window is in front. Say which one to look at.")
     for w in named:
         if title.lower() in w.title.lower():
             return w

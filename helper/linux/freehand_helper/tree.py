@@ -15,7 +15,8 @@ will say which element to click, so `TreeResult.seen` keeps the elements in
 numbered order.
 
 Passwords. A password field is written `[password, hidden]` and its value is
-never read, not even to be thrown away. That is checked by a test whose fake
+never read, not even to be thrown away. Nothing inside it is read either: its
+children are never visited, because a program may put the typed text in one. That is checked by a test whose fake
 password field fails if anything asks for its value. One further case is
 caught after reading: some programs mask a text box (GTK's "invisible" entry)
 without giving it the password role, and AT-SPI then shows only bullets. Text
@@ -75,14 +76,14 @@ def _is_masked(value: str | None) -> bool:
     return bool(value) and all(c in MASK_CHARS for c in value)
 
 
-def _describe(el: Element, role: str, word: str, name: str) -> str:
-    """The markers after the name: value, state, focus, keys."""
+def _describe(el: Element, role: str, word: str, name: str) -> tuple:
+    """The markers after the name (value, state, focus, keys), and whether the field is hidden."""
     if is_hidden(role, word, name):
-        return " [password, hidden]"
+        return " [password, hidden]", True
     out = []
     value = el.value()
     if word in EDIT_WORDS and _is_masked(value):
-        return " [password, hidden]"
+        return " [password, hidden]", True
     if value:
         out.append(f' value="{_clip(value, MAX_VALUE)}"')
     states = el.states
@@ -104,7 +105,7 @@ def _describe(el: Element, role: str, word: str, name: str) -> str:
         out.append(f" key={el.access_key}")
     if el.shortcut:
         out.append(f" shortcut={el.shortcut}")
-    return "".join(out)
+    return "".join(out), False
 
 
 class _Writer:
@@ -136,12 +137,15 @@ class _Writer:
                 # Build the whole line before numbering the element, so an
                 # element that fails half way never leaves a gap in the numbers.
                 label = f' "{_clip(name, MAX_NAME)}"' if name else " (no name)"
-                details = _describe(el, role, word, name)
+                details, hidden = _describe(el, role, word, name)
                 self.seen.append(el)
                 line = f"{'  ' * depth}#{len(self.seen)} {word}{label}{details}\n"
                 self.lines.append(line)
                 self.length += len(line)
                 next_depth = depth + 1
+                if hidden:
+                    # Some programs put the typed text in an element inside the field. Never go in.
+                    return
             # Children are read one at a time, so a list of ten thousand rows
             # costs only as many reads as the limits allow.
             for child in el.children():

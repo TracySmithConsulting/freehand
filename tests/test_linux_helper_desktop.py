@@ -67,8 +67,16 @@ def test_with_no_title_the_front_window_is_chosen():
     assert look.find_window(desktop).title == "Notes"
 
 
-def test_with_no_title_and_none_in_front_the_first_named_window_is_chosen():
-    assert look.find_window(FakeDesktop([win(""), win("Mail"), win("Notes")])).title == "Mail"
+def test_with_no_title_and_none_in_front_it_refuses_rather_than_guess():
+    # The list has no order, so the first window could be one the person was not looking at.
+    for windows in ([win("Bank - Accounts"), win("Notes")], [win("Bank - Accounts")]):
+        with pytest.raises(Refusal) as caught:
+            look.find_window(FakeDesktop(windows))
+        assert str(caught.value) == "I can't tell which window is in front. Say which one to look at."
+
+
+def test_naming_the_window_still_works_when_none_is_in_front():
+    assert look.find_window(FakeDesktop([win("Bank - Accounts"), win("Notes")]), "notes").title == "Notes"
 
 
 def test_with_no_windows_at_all_the_answer_is_plain():
@@ -121,7 +129,7 @@ def test_look_asks_a_busy_program_again_and_then_gives_up():
 
     pauses = []
     with pytest.raises(tree.TreeError):
-        look.look(FakeDesktop([win("Notes", root=Busy("frame", "Notes"))]), sleep=pauses.append)
+        look.look(FakeDesktop([win("Notes", front=True, root=Busy("frame", "Notes"))]), sleep=pauses.append)
     assert pauses == pytest.approx([0.7, 1.4, 2.1])
 
 
@@ -135,7 +143,7 @@ def test_look_succeeds_when_the_program_stops_being_busy():
                 raise RuntimeError("starting")
             return iter([])
 
-    answer = look.look(FakeDesktop([win("Notes", root=Wakes("frame", "Notes"))]), sleep=lambda _: None)
+    answer = look.look(FakeDesktop([win("Notes", front=True, root=Wakes("frame", "Notes"))]), sleep=lambda _: None)
     assert answer["tree"] == '#1 window "Notes"\n'
 
 
