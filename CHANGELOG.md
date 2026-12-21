@@ -154,6 +154,10 @@ The first two items below reach Windows in the FreeHand app 0.6.0
 - **FreeHand no longer stalls while another part of it is stopped or
   starting.** Opening the page could hold everyone up for 4 to 12 seconds
   while it looked for OpenConnector or the WhatsApp part.
+- **One person's request no longer makes everyone else wait.** Using a
+  connected app such as Gmail, asking for a yes in Telegram, Slack or
+  WhatsApp, a tool used over MCP, and every message to the AI could each stop
+  FreeHand for everyone until the other service answered.
 - **Notifications that are on no longer show as off** just after the browser
   was started.
 - **Connecting apps on a hosted FreeHand needs no password.** The `connect.`

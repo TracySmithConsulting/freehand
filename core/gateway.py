@@ -377,7 +377,7 @@ async def _route_to_agent(text: str, source: str = "", caller_id: str = "") -> s
 
 
     if text.startswith("/sweep"):
-        result = process_scribble()
+        result = await asyncio.to_thread(process_scribble)
         return f"Sweep done: {result['processed']} entries, {result['tasks_created']} tasks, {result['threads_updated']} threads"
 
     if text.startswith("/sync"):
