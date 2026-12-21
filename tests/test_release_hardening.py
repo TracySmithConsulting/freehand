@@ -2,7 +2,7 @@
 
 - Nothing secret is baked into the Docker image (.env, WhatsApp session).
 - Tenant boxes get their own Composio file, never the operator's key.
-- The OpenConnector console has its own address behind the password.
+- The connect address lets only a connection's way back through.
 - compose.yml pins OpenConnector and has no public test passwords.
 - scripts/setup_env.py creates .env with random secrets.
 """
@@ -65,28 +65,23 @@ def test_composio_env_starts_blank_and_warns_against_sharing():
 
 # ── OpenConnector console address ──────────────────────────────────────
 
-def test_console_gets_its_own_password_protected_vhost():
-    site = pt.build_caddy_site("acme.example.com", 8100, "tenant", "$2y$04$abc", "acme_corp",
-                               8101, "connect.acme.example.com")
+def test_the_connect_address_has_its_own_vhost():
+    site = pt.build_caddy_site("acme.example.com", "acme_corp", "connect.acme.example.com")
     connect = site.split("https://connect.acme.example.com {", 1)[1]
-    assert connect.index("basic_auth {") < connect.index("reverse_proxy freehand-oc-acme_corp:3001")
+    assert "reverse_proxy freehand-oc-acme_corp:3001" in connect
     assert "redir https://connect.acme.example.com{uri} 308" in site
-    # FreeHand's own address has none: its sign-in is the front door (Dec 2026).
-    freehand = site.split("https://connect.acme.example.com {", 1)[0]
-    assert "basic_auth" not in freehand and connect.count("basic_auth {") == 1
 
 
 def test_console_vhost_is_optional():
-    site = pt.build_caddy_site("acme.example.com", 8100, "tenant", "$2y$04$abc", "acme_corp")
+    site = pt.build_caddy_site("acme.example.com", "acme_corp")
     assert "connect." not in site
 
 
 def test_provision_points_the_console_link_at_the_connect_address(tmp_path, monkeypatch):
     monkeypatch.setattr(pt, "TENANTS_ROOT", tmp_path / "tenants")
     monkeypatch.setattr(pt, "BACKUP_ROOT", tmp_path / "backups")
-    monkeypatch.setattr(pt, "hash_password", lambda: ("$2y$04$abc", "pw"))
     monkeypatch.setattr(pt, "port_in_use", lambda port: False)
-    assert pt.provision("acme", "acme.example.com", 8100, False, "tenant") == 0
+    assert pt.provision("acme", "acme.example.com", 8100, False) == 0
     base = tmp_path / "tenants" / "acme"
     env = (base / ".env").read_text(encoding="utf-8")
     assert "OOMOL_CONNECT_CONSOLE_URL=https://connect.acme.example.com" in env

@@ -81,8 +81,11 @@ So the password comes off, and FreeHand's sign-in becomes the front door.
    - Tried against a real Caddy in Docker.
 4. **The "connect" address** (`connect.<hostname>`), where Gmail and other
    apps are connected. People's browsers pass through it during a
-   connection, so only that round trip is let through, and the rest stays
-   behind a password that only whoever runs the server has.
+   connection, so only that round trip is let through
+   (`/oauth/callback`), and the rest is closed. The plan was to keep the
+   rest behind a password for whoever runs the server, but OpenConnector's
+   console can't be signed in to through one (both use the Authorization
+   header), so they open it from the server itself, through SSH.
 5. **Notifications on a hosted FreeHand,** tried for real, and the guide
    brought up to date.
 

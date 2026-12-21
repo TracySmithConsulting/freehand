@@ -22,18 +22,10 @@ Why the auth layer
 ------------------
 People sign in to FreeHand itself (core/sessions.py), and Caddy stands in
 front of it: TLS termination (needed anyway for Meta OAuth), the addresses
-nobody outside may use closed, a password on the "connect" address, and a
-per-tenant access log. FreeHand's own port stays bound to 127.0.0.1 and is
+nobody outside may use closed, and a per-tenant access log. No password is kept
+or handed out for any of it. FreeHand's own port stays bound to 127.0.0.1 and is
 never exposed directly - the Caddy vhost is the only way in. The site is only
 added to Caddy once that FreeHand says its sign-in is ready for the internet.
-
-Password hashing uses Caddy's own `caddy hash-password` rather than a Python
-bcrypt dependency, because the container already has the canonical
-implementation and version drift between the two produces hashes Caddy
-silently rejects. The plaintext is fed to Caddy on STDIN, never as a command
-line argument - argv is world-readable in /proc on a shared VPS. If Caddy is
-not running, the script still completes and tells you to hash the password
-later.
 
 Usage
 -----
@@ -48,8 +40,8 @@ Usage
 
 Setting up a client is one command (with --start): it writes the tenant,
 downloads FreeHand's published images, starts it, and prints a welcome
-message to send the client (also saved, without the password or the
-sign-in link, as WELCOME.txt). The link in it signs the client in the
+message to send the client (also saved, without the sign-in link, as
+WELCOME.txt). The link in it signs the client in the
 first time; their FreeHand then opens at its own welcome setup, where
 they choose how it thinks; no AI key is needed beforehand.
 
@@ -59,9 +51,7 @@ Design rules
   so it exists before first boot and can be backed up immediately.
 - The key is never printed to stdout. It is written to the vault and to the
   operator backup directory, both mode 0600.
-- The basic-auth password IS shown once, at provision time, because the
-  operator has to hand it to the customer. Only the bcrypt hash is persisted.
-- The owner's sign-in link is shown once too, and only its hash is kept.
+- The owner's sign-in link IS shown once, and only its hash is kept.
   It's left in the vault for FreeHand to take in; nothing is run inside
   the container to make it.
 - `--dry-run` prints the plan without touching the filesystem.
@@ -127,6 +117,8 @@ APP_DOWNLOAD = "https://github.com/TracySmithConsulting/freehand/releases/downlo
 CADDY_CONTAINER = "freehand-caddy"
 # In a tenant's Caddy site when FreeHand's own sign-in is the front door.
 OPEN_FRONT_DOOR = "FreeHand's own sign-in is the front door"
+# And when the connect address lets only the round trip through.
+CONNECT_CLOSED = "The connect address: one page, and the rest is closed"
 # The one Caddy on a server reaches each tenant over this shared Docker
 # network, by container name. Not through the host: a tenant's ports are
 # published on the host's 127.0.0.1 only, which a container can't reach on
@@ -942,57 +934,6 @@ COMPOSIO_BASE_URL=https://backend.composio.dev
 """
 
 
-def hash_password() -> tuple[str | None, str]:
-    """Return (bcrypt_hash_or_None, plaintext_password).
-
-    Uses Caddy's own `caddy hash-password` so the hash is guaranteed to be
-    one Caddy accepts. The plaintext is passed on STDIN, not as a command
-    line argument: argv is visible to every user on the box via /proc, and
-    this is a multi-tenant VPS. Caddy reads stdin when --plaintext is
-    omitted, and requires a trailing newline.
-
-    The stdin write must be BYTES, not text: with text=True Python
-    translates "\n" to os.linesep, so on Windows Caddy receives
-    "password\r\n" and hashes "password\r" - a hash that does not match
-    the password the customer was given.
-
-    Returns None for the hash when the container is not reachable - the
-    caller then writes the plaintext to a 0600 file and tells the operator
-    to hash it later, so provisioning never blocks on container state.
-    """
-    password = secrets.token_urlsafe(18)
-    try:
-        proc = subprocess.run(
-            [
-                "docker",
-                "exec",
-                "-i",
-                CADDY_CONTAINER,
-                "caddy",
-                "hash-password",
-            ],
-            # BYTES, not text. With text=True, Python translates "\n" to
-            # os.linesep when writing to the pipe - which is "\r\n" on
-            # Windows. Caddy then hashes "password\r" instead of
-            # "password", so the hash it returns does not match the
-            # plaintext we recorded and every customer is locked out.
-            # Verified: with text=True the hash MISMATCHES the password;
-            # with bytes it MATCHES.
-            input=(password + "\n").encode("utf-8"),
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-        return None, password
-    if proc.returncode != 0:
-        return None, password
-    digest = proc.stdout.decode("utf-8", errors="replace").strip()
-    if not digest.startswith("$2"):
-        return None, password
-    return digest, password
-
-
 def connect_hostname_for(hostname: str) -> str:
     """Default address of a tenant's OpenConnector console."""
     return f"connect.{hostname}" if hostname else ""
@@ -1000,11 +941,7 @@ def connect_hostname_for(hostname: str) -> str:
 
 def build_caddy_site(
     hostname: str,
-    freehand_port: int,
-    auth_user: str,
-    auth_hash: str,
     log_name: str,
-    oc_port: int | None = None,
     connect_hostname: str = "",
 ) -> str:
     """One Caddy vhost: TLS, limits and an access log in front of FreeHand.
@@ -1033,32 +970,43 @@ def build_caddy_site(
     and not host.docker.internal: the tenant's ports are published on the
     host's 127.0.0.1 only, and on a Linux server host.docker.internal is
     the Docker bridge address, so every request got 502. That only worked
-    on Docker Desktop. freehand_port and oc_port stay as arguments: the
-    console block is written only when oc_port is given.
+    on Docker Desktop.
 
     The OpenConnector console gets its own address (connect.<hostname> by
-    default), and that one is still behind a password. FreeHand sends
-    people there to connect apps such as Slack. The console can't live
-    under a path on FreeHand's address: both use /api and the site root.
-    Note `basic_auth`, not `basicauth` - the latter is deprecated in Caddy 2
-    and logs a deprecation warning on every load.
+    default; it can't live under a path on FreeHand's address, because both
+    use /api and the site root). People never open the console: FreeHand
+    starts a connection itself, and the browser goes to Google (or whoever)
+    and comes back to one page there, /oauth/callback, which only works
+    with the one-time "state" of a connection that was started. So that
+    page is let through and the rest is closed. It used to be behind a
+    password, but the console couldn't be used through one: it signs in
+    with the same Authorization header the browser's password box fills in
+    (found Dec 2026). Whoever runs the server opens it from the server
+    itself (console_steps).
     """
     app = f"freehand-app-{log_name}:8000"
     console = f"freehand-oc-{log_name}:3001"
     connect_block = ""
-    if oc_port and connect_hostname:
+    if connect_hostname:
         connect_block = f"""
-# OpenConnector console: where customers connect apps such as Slack.
+# {CONNECT_CLOSED}.
+# Where browsers come back to after connecting an app such as Gmail.
 # Needs its own DNS record pointing at this box.
 http://{connect_hostname} {{
 \tredir https://{connect_hostname}{{uri}} 308
 }}
 
 https://{connect_hostname} {{
-\tbasic_auth {{
-\t\t{auth_user} {auth_hash}
+\t@coming_back {{
+\t\tmethod GET
+\t\tpath /oauth/callback
 \t}}
-\treverse_proxy {console}
+\thandle @coming_back {{
+\t\treverse_proxy {console}
+\t}}
+\thandle {{
+\t\trespond 404
+\t}}
 
 \tlog {{
 \t\toutput file /var/log/caddy/{log_name}-connect.log {{
@@ -1161,14 +1109,23 @@ def build_caddy_main() -> str:
     )
 
 
+def console_steps(oc_port: int) -> str:
+    """How whoever runs the server opens a tenant's OpenConnector console:
+    from their own computer, through SSH, never over the internet."""
+    return f"""On your own computer (put your own user and server in):
+
+    ssh -L {oc_port}:127.0.0.1:{oc_port} you@your-server
+
+Leave that open, and go to http://localhost:{oc_port} in your browser. The
+token it asks for is OC_ADMIN_TOKEN in this tenant's .env file."""
+
+
 def build_summary(
     customer: str,
     freehand_port: int,
     oc_port: int,
     vault: Path,
     hostname: str,
-    auth_user: str,
-    hashed: bool,
     connect_hostname: str = "",
 ) -> str:
     url_line = (
@@ -1183,17 +1140,10 @@ def build_summary(
 Point BOTH of these at this box, or connecting apps won't work:
 
     {hostname}
-    {connect_hostname}   (the OpenConnector console, behind the password)
+    {connect_hostname}   (where browsers come back to after connecting an app)
 """
         if hostname and connect_hostname
         else ""
-    )
-    auth_note = (
-        "- Auth: FreeHand's own sign-in. The user and password (its bcrypt hash is in "
-        "Caddyfile.site) are only for the connect address"
-        if hashed
-        else "- Auth: PLAINTEXT password written to vault/basic-auth.txt "
-        "(hash it before exposing this tenant)"
     )
     return f"""# FreeHand tenant: {customer}
 
@@ -1202,8 +1152,7 @@ Provisioned {datetime.date.today().isoformat()}.
 - FreeHand port: {freehand_port}
 - OpenConnector port: {oc_port}
 {url_line}
-- Auth user: {auth_user}
-{auth_note}
+- Auth: FreeHand's own sign-in
 - Vault directory: {vault}
 - Encryption key: {vault / 'encryption.key'} (BACK THIS UP)
 
@@ -1222,6 +1171,11 @@ Put THIS customer's own Composio project key in `composio.env`, then run
 
 (It joins the `{PROXY_NETWORK}` network, which `--setup-proxy` makes once
 per server.)
+
+## Setting up apps in OpenConnector
+
+Clients never see OpenConnector's own console. You need it to set up an app
+they'll sign in to, such as Google. {console_steps(oc_port)}
 
 ## If the owner can't sign in
 
@@ -1261,16 +1215,15 @@ Store that copy somewhere Tracy controls, not only on this box.
 """
 
 
-def build_welcome(hostname: str, auth_user: str, password: str = "", link: str = "",
+def build_welcome(hostname: str, link: str = "",
                   owner_name: str = "", owner_email: str = "") -> str:
     """The message to send a new client, in plain words: where their
     FreeHand is, how to sign in, what happens the first time, and the
-    FreeHand app for help on their own computer. Without ``password`` or
-    ``link`` it says they come separately (WELCOME.txt is kept that way;
-    only the hash of each is stored). ``owner_email`` is given only when a
+    FreeHand app for help on their own computer. Without ``link`` it says
+    that comes separately (WELCOME.txt is kept that way; only its hash is
+    stored). ``owner_email`` is given only when a
     code can be sent there."""
     address = f"https://{hostname}" if hostname else "(its web address, once it has one)"
-    secret = password or "(I'll send it to you separately)"
     first_link = link or "(I'll send it to you separately)"
     if owner_email:
         way_back = f"""FreeHand remembers the device you signed in on. If it ever asks you to
@@ -1300,11 +1253,6 @@ thinks. The free choice works well to start with; it explains each
 step. After that, just type (or say) what you'd like.
 
 {way_back}
-
-When you connect another app to FreeHand, your browser may ask for a user
-name and password. They're only for that:
-  User name:  {auth_user}
-  Password:   {secret}
 
 To let FreeHand help on your own Windows computer too (optional):
   1. Download the FreeHand app: {APP_DOWNLOAD}
@@ -1485,17 +1433,15 @@ def open_front_door(customer: str) -> int:
     base, port = meta["path"], meta["freehand_port"]
     hostname = meta["hostname"].split("://", 1)[-1].strip("/")
     kept = base / "Caddyfile.site"
-    if not hostname or not port or not kept.exists():
-        raise ProvisionError(f"'{customer}' has no web address (or no Caddyfile.site), so there's no front door to open.")
+    if not hostname or not port:
+        raise ProvisionError(f"'{customer}' has no web address, so there's no front door to open.")
     if not caddy_running():
         raise ProvisionError("The server's Caddy isn't running. Run this first:\n"
                              "  python3 scripts/provision_tenant.py --setup-proxy")
-    old = kept.read_text(encoding="utf-8")
-    login = re.search(r"basic_auth \{\s*(\S+) (\$2\S+)", old)
-    if not login:
-        raise ProvisionError(f"The user name and password for the connect address aren't in {kept}, "
-                             "so it can't be written again. Nothing was changed.")
-    connect = [h for h in re.findall(r"^https://(\S+) \{", old, re.M) if h != hostname]
+    old = kept.read_text(encoding="utf-8") if kept.exists() else ""
+    # The address it was set up with, which its sign-ins come back to.
+    env = (base / ".env").read_text(encoding="utf-8")
+    connect = re.search(r"^OOMOL_CONNECT_CONSOLE_URL=https://(\S+)$", env, re.M)
 
     compose = base / "compose.yml"
     now = compose.read_text(encoding="utf-8")
@@ -1506,16 +1452,16 @@ def open_front_door(customer: str) -> int:
     if not start_tenant(customer, port) or not front_door_ready(port):
         raise ProvisionError(NOT_READY.format(what="its address was left as it was", customer=customer))
 
-    site = build_caddy_site(hostname, port, login[1], login[2], container_suffix(customer),
-                            port + 1, connect[0] if connect else "")
-    if site != old:
+    site = build_caddy_site(hostname, container_suffix(customer), connect[1] if connect else "")
+    if old and site != old:
         (base / "Caddyfile.site.before").write_text(old, encoding="utf-8")
-        kept.write_text(site, encoding="utf-8")
+    kept.write_text(site, encoding="utf-8")
     if not install_site(customer, hostname):
-        kept.write_text(old, encoding="utf-8")
+        if old:
+            kept.write_text(old, encoding="utf-8")
         return 1
-    log("There's no password in front of it any more: people sign in to FreeHand itself.")
-    if site != old:
+    log("There's no password in front of it: people sign in to FreeHand itself.")
+    if old and site != old:
         log(f"What was there before is in {base / 'Caddyfile.site.before'}.")
     log("If the owner can't get in, make them a link:")
     log(f"  python3 scripts/provision_tenant.py --sign-in-link {customer}")
@@ -1551,7 +1497,6 @@ def provision(
     hostname: str,
     freehand_port: int,
     dry_run: bool,
-    auth_user: str,
     connect_hostname: str = "",
     start: bool = False,
     from_source: bool = False,
@@ -1587,9 +1532,8 @@ def provision(
         f"vault:       {vault}",
         f"freehand:    127.0.0.1:{freehand_port} (loopback only)",
         f"openconn:    127.0.0.1:{oc_port} (loopback only)",
-        f"hostname:    {hostname or '(none - no TLS, no auth vhost)'}",
-        f"connect:     {connect_hostname or '(none)'} (OpenConnector console)",
-        f"auth user:   {auth_user}",
+        f"hostname:    {hostname or '(none - no web address)'}",
+        f"connect:     {connect_hostname or '(none)'} (where connecting an app comes back to)",
         f"owner:       {owner_name or '(no name given)'}, {owner_email or 'no email address'}",
         f"mailbox:     {MAIL_FILE if MAIL_FILE.exists() else 'none (--setup-mail), so no sign-in codes by email'}",
         "fernet key:  generated (never printed)",
@@ -1604,13 +1548,13 @@ def provision(
             log(f"  {line}")
         return 0
 
-    # On the server for real: the client's password is made by Caddy, and
-    # their site is added to Caddy, so it must be running first. Checked
-    # before anything is written, so there's nothing to undo.
+    # On the server for real: the client's address is added to Caddy, so it
+    # must be running first. Checked before anything is written, so there's
+    # nothing to undo.
     if start and hostname and not caddy_running():
         raise ProvisionError(
-            "The server's Caddy isn't running, and it's needed to set up the "
-            "client's password and address. Run this once first:\n"
+            "The server's Caddy isn't running, and it's needed for the "
+            "client's address. Run this once first:\n"
             "  python3 scripts/provision_tenant.py --setup-proxy"
         )
 
@@ -1658,47 +1602,11 @@ def provision(
         encoding="utf-8",
     )
 
-    # 6. Auth + Caddy vhost, only when a hostname is available (TLS needs a
-    #    real domain; Caddy cannot obtain a cert for an IP or bare hostname).
-    auth_hash, auth_password = hash_password()
-    hashed = auth_hash is not None
+    # 6. Caddy vhost, only when a hostname is available (TLS needs a real
+    #    domain; Caddy cannot obtain a cert for an IP or bare hostname).
     if hostname:
-        if hashed:
-            (base / "Caddyfile.site").write_text(
-                build_caddy_site(
-                    hostname,
-                    freehand_port,
-                    auth_user,
-                    auth_hash or "",
-                    container_suffix(customer),
-                    oc_port,
-                    connect_hostname,
-                ),
-                encoding="utf-8",
-            )
-        else:
-            # Caddy unavailable: persist the plaintext so the operator can
-            # hash it once the container is up. Never lose the credential.
-            write_secret_file(
-                vault / "basic-auth.txt",
-                f"{auth_user}:{auth_password}\n",
-            )
-            log(
-                "\n  NOTE: Caddy container not reachable, so the password was "
-                "not hashed."
-            )
-            log(
-                "        Plaintext saved to "
-                f"{vault / 'basic-auth.txt'} (owner-only on the VPS; see the"
-            )
-            log(
-                "        permission warning above if you staged this on Windows)."
-            )
-            log("        This tenant has no Caddy site yet. It's new, so nothing")
-            log("        is lost by starting again: run --setup-proxy, then")
-            log(f"        --destroy {customer} --confirm, then provision it again.")
-    else:
-        auth_password = ""
+        (base / "Caddyfile.site").write_text(
+            build_caddy_site(hostname, container_suffix(customer), connect_hostname), encoding="utf-8")
 
     # 7. Operator summary.
     (base / "TENANT.md").write_text(
@@ -1708,18 +1616,16 @@ def provision(
             oc_port,
             vault,
             hostname,
-            auth_user,
-            hashed and bool(hostname),
             connect_hostname,
         ),
         encoding="utf-8",
     )
 
-    # 8. The welcome message for the client. Kept without the password
+    # 8. The welcome message for the client. Kept without the sign-in link
     #    (only its hash is stored); the one printed below has it.
     code_to = owner_email if MAIL_FILE.exists() else ""
     (base / "WELCOME.txt").write_text(
-        build_welcome(hostname, auth_user, owner_name=owner_name, owner_email=code_to), encoding="utf-8")
+        build_welcome(hostname, owner_name=owner_name, owner_email=code_to), encoding="utf-8")
 
     try:
         os.chmod(vault, 0o700)
@@ -1728,7 +1634,7 @@ def provision(
 
     if start:
         start_tenant(customer, freehand_port)
-        if hostname and hashed:
+        if hostname:
             if front_door_ready(freehand_port):
                 install_site(customer, hostname)
             else:
@@ -1738,21 +1644,15 @@ def provision(
         log("\nDone. Nothing is running yet. To start it:\n")
         log(f"  cd {base}")
         log("  docker compose up -d")
-        if hostname and hashed:
+        if hostname:
             log("Then put its address on the internet, from FreeHand's folder:")
             log(f"  python3 scripts/provision_tenant.py --open-front-door {customer}")
     log("\nThe encryption key was written to:")
     log(f"  {vault / 'encryption.key'}")
     log(f"  {backup / 'encryption.key'}")
 
-    if hostname and hashed:
+    if hostname:
         log(f"\nThe client's FreeHand:\n  https://{hostname}")
-        log(f"For connecting apps only (https://{connect_hostname}):\n  user: {auth_user}")
-        log(f"  pass: {auth_password}")
-        log("\nThis password is shown ONCE. Hand it over now; only the hash")
-        log("is stored.")
-    elif hostname:
-        log(f"\nCustomer sign-in: https://{hostname} (password not hashed - see note above)")
 
     log("\nThe owner's first sign-in link (they need it to get past FreeHand's")
     log("own sign-in screen the first time):")
@@ -1776,10 +1676,9 @@ def provision(
 
     if hostname:
         log("\n" + "-" * 70)
-        log("The message to send the client (also saved, without the password")
-        log(f"or the link, as {base / 'WELCOME.txt'}):\n")
-        log(build_welcome(hostname, auth_user, auth_password if hashed else "", first_link,
-                          owner_name, code_to))
+        log("The message to send the client (also saved, without the link,")
+        log(f"as {base / 'WELCOME.txt'}):\n")
+        log(build_welcome(hostname, first_link, owner_name, code_to))
         log("-" * 70)
     return 0
 
@@ -1871,17 +1770,13 @@ def list_tenants() -> int:
             else "stopped"
         )
         key = "key ok" if meta["vault_exists"] else "NO KEY"
-        # Three distinct auth states, not two. "hash pending" means a
-        # hostname was requested but Caddy wasn't reachable to hash the
-        # password — reporting that as "no vhost" hides a half-finished
-        # tenant that must not be exposed yet.
+        # Who still has a password in front, and who isn't on the internet yet.
         if meta["caddy_site"]:
             site = (meta["path"] / "Caddyfile.site").read_text(encoding="utf-8", errors="replace")
-            auth = "own sign-in" if OPEN_FRONT_DOOR in site else "password in front (--open-front-door)"
-        elif (meta["path"] / "vault" / "basic-auth.txt").exists():
-            auth = "HASH PENDING"
+            ok = OPEN_FRONT_DOOR in site and CONNECT_CLOSED in site
+            auth = "own sign-in" if ok else "password in front (--open-front-door)"
         elif meta["hostname"]:
-            auth = "auth missing"
+            auth = "no address yet (--open-front-door)"
         else:
             auth = "no hostname"
         host = meta["hostname"] or "-"
@@ -1905,9 +1800,6 @@ def main() -> int:
     parser.add_argument(
         "--connect-hostname",
         help="Address for the OpenConnector console (default connect.<hostname>)",
-    )
-    parser.add_argument(
-        "--auth-user", default="tenant", help="Basic-auth username"
     )
     parser.add_argument(
         "--port",
@@ -2030,7 +1922,7 @@ def main() -> int:
                 "OpenConnector console needs its own address."
             )
         return provision(
-            customer, hostname, args.port, args.dry_run, args.auth_user,
+            customer, hostname, args.port, args.dry_run,
             connect_hostname, args.start, args.from_source, owner_name, owner_email,
         )
     except ProvisionError as exc:

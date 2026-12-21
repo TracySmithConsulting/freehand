@@ -640,6 +640,15 @@ def _open_connector_connect(service: str, label: str, request: Request):
     if error in ("no_admin_token", "unsupported_auth_type", "oauth_client_config_required"):
         # No way to start it from here: an API-key app, an OAuth app that
         # isn't set up in OC yet, or no admin token. OC's page handles these.
+        # On a hosted FreeHand that page is closed to everyone but whoever
+        # runs the server (docs/design/hosted-front-door.md, step 4).
+        from core import visitors as _visitors
+        if _visitors.proxy_name():
+            message = (f"The {service} connection isn't set up on this FreeHand yet. "
+                       f"Ask whoever looks after your FreeHand to set up {service} in OpenConnector.")
+            if _wants_html(request):
+                return _simple_page("Not set up yet", message, 503)
+            return JSONResponse({"detail": message}, status_code=503)
         return RedirectResponse(_oc_console_target(service, name), status_code=302)
 
     message = f"FreeHand couldn't start the {service} sign-in ({error}). Check that OpenConnector is running, then try again."
