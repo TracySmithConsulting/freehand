@@ -1,10 +1,17 @@
 # The FreeHand Helper for Linux: design note
 
 Status: a proposal for Tracy to read and change, before any code is written.
-It follows the agreement on issue #236: the Linux Helper lives in this
+It follows the agreement on issue #236, and covers the five things Tracy asked
+the note to cover (each has its own section below): the Linux Helper lives in this
 repository (`helper/linux/`), is written in Python, and starts with Ubuntu
 GNOME. This note is the Linux counterpart of
 [computer-helper.md](computer-helper.md) and keeps its rules.
+
+1. [What FreeHand's side assumes about Windows](#what-freehands-side-assumes-about-windows)
+2. [Passwords](#passwords)
+3. [Tests that run without a desktop](#tests-that-run-without-a-desktop)
+4. [Nothing new in FreeHand's main install](#nothing-new-in-freehands-main-install)
+5. [Marked "Early" until real people have used it](#marked-early-until-real-people-have-used-it)
 
 ## What it is for
 
@@ -14,10 +21,11 @@ same on a Linux desktop. The person pairs it once, FreeHand asks it
 questions ("which windows are open?", "what is in this one?"), and the Helper
 asks the person before it does anything.
 
-Nothing about FreeHand's server changes. The Helper speaks the same
+Stage 1 needs no change to FreeHand's server. The Helper speaks the same
 connection (`/api/helper/pair`, `/api/helper/connect`) and answers the same
-requests (`windows`, `look`, `about` first), so `core/helper_hub.py` and the
-tools it offers stay as they are.
+requests (`windows`, `look`, `about` first). Some of the server's wording and
+tools do assume Windows, though, so a few small server changes will be wanted
+later. The next section lists them, so none is a surprise.
 
 ## What exists today (checked on Ubuntu 26.04, GNOME, Wayland)
 
@@ -65,6 +73,50 @@ Windows control names (`push button` to `button`, `frame` to `window`, and so
 on), and states to the same markers (`[focus]`, `[selected]`, `[unavailable]`,
 `value="..."`). Windows' limits (600 elements, 7,000 characters, depth 30) are
 reused so the cost to the model is the same.
+
+## What FreeHand's side assumes about Windows
+
+I read `core/helper_hub.py`, the agent's instructions and the "Help on my
+computer" page. This is everything I found that assumes Windows. None of it
+stops Stage 1 from working; each item says when it would start to matter.
+
+**In `core/helper_hub.py` (tool descriptions the model reads):**
+
+| Where | Assumes | Matters from |
+|---|---|---|
+| `computer_look`: "through Windows accessibility" | Windows UI Automation | Stage 1: wording only |
+| `computer_open`: "like notepad, chrome, outlook" | Windows program names | Stage 2 |
+| `computer_about`: "Windows version" | Windows | Stage 1: wording only |
+| `computer_programs`: "Windows' installer (winget)", ids "like Zoom.Zoom" | winget and its ids | Stage 3 |
+| `computer_package`: "Windows may show its own" prompt | Windows' prompt | Stage 3 |
+| `computer_fix`: the `taskbar` fix, "restart Windows Explorer" | Windows Explorer | Stage 3 |
+| `KEYWORDS`: `notepad`, `word`, `excel`, `outlook`, `chrome` | Windows apps decide when the computer tools are offered | Stage 1: a Linux user asking about "gedit" or "LibreOffice" may not bring the tools in |
+| `CHANGE_KEYWORDS`: `taskbar`, `start`, `zoom`, `teams` | Windows words | Stage 3 |
+
+**Elsewhere:**
+
+- **One computer at a time.** `device_now()` picks the person's most
+  recently connected computer, and the tools take no device argument. If the
+  same person has a Windows PC and a Linux laptop connected, the model cannot
+  choose between them, and the Windows-only wording above could send the wrong
+  request to the wrong machine. Neither Helper tells FreeHand which system it
+  is on. This is the item most worth deciding early: the simplest fix is for
+  the Helper to say what it runs on (`os: "linux"`) when it connects, and for
+  the tool wording and the fix list to follow that.
+- **The agent's instructions** (`core/agent_config.py`) say only "the FreeHand
+  Helper works the screen of the person's computer", which is true on Linux.
+- **The "Help on my computer" page** (`freehand/static/index.html`) tells people
+  to download `FreeHand.exe` or build `FreeHandHelper.exe` with `build.cmd`. It
+  needs a Linux line, but only once Stage 1 is merged and marked Early (see
+  below).
+- **`helper/windows/README.md`** and `docs/design/computer-helper.md` are
+  Windows documents and stay as they are; the Linux Helper gets its own.
+
+**What the Linux Helper does about it:** Stage 1 changes none of this. A later,
+separate pull request makes the wording and keyword lists system-neutral, and
+adds the `os` field. The Linux Helper answers `fix: taskbar` with a plain
+"this computer has no taskbar fix" instead of failing, and refuses winget ids
+the same way, until Stage 3 gives it its own.
 
 ## What it can do, in stages
 
@@ -118,8 +170,7 @@ The rules are Windows' rules, carried over:
 
 - **It asks first** for looking, and for acting or changing.
 - **Only FreeHand:** no person sees the computer through the Helper.
-- **It never types passwords.** It refuses password fields (AT-SPI marks them
-  with their own role) and the system's password and lock screens.
+- **It never reads out or types a password.** See "Passwords" below.
 - **It never acts in its own window** or in FreeHand's console.
 - **It cannot run commands of its own.** FreeHand can only name a program
   or one of the fixed fixes.
@@ -128,6 +179,41 @@ The rules are Windows' rules, carried over:
 - **The token** is kept in the desktop's secret store (GNOME Keyring) where
   there is one, otherwise in a file only the person's user can read, as
   FreeHand does for its own key.
+
+## Passwords
+
+The Linux Helper must never read out a password box or type into one, as on
+Windows. What the Windows Helper does (`FreeHandHelper.cs`) is: it writes
+`[password, hidden]` in place of a password field's value (`IsPassword`); it
+refuses to type into one ("FreeHand never types passwords: please type it
+yourself"); it leaves password fields out of screenshots; and it marks a window
+or field whose name looks secret (`LooksSecret`: "password", "token", ".env",
+"recovery code" and so on) so the asking dialog adds a "CAREFUL" warning. The
+Linux Helper does the same, in layers, so that one failing does not expose
+anything:
+
+1. **The role.** AT-SPI gives a password entry its own role, `PASSWORD_TEXT`.
+   When the tree writer meets one, it writes `[password, hidden]` and never
+   asks for the value. A test checks this with a fake password entry whose
+   value is a known string, and fails if that string appears anywhere in the
+   output.
+2. **Masked fields that are not marked.** Some programs may hide what is typed
+   without using the password role. How common that is on Ubuntu GNOME, and
+   whether AT-SPI shows it in some other way, is to be found out on a real
+   session in Stage 1. Until then the tree writer errs on the side of hiding:
+   an entry whose name contains one of the password words is written as hidden
+   too.
+3. **Typing** (Stage 2). The Helper refuses to type into a password field, with
+   the same plain message, and the asking dialog shows the same "CAREFUL"
+   warning for names that look secret (`LooksSecret` ported with its word list).
+4. **Whole windows.** It refuses to read or act in the desktop's own password
+   and authorisation prompts (the polkit "authenticate" box, the GNOME keyring
+   prompt) and the lock screen. These are recognised by the program that owns
+   them; the exact names are checked on a real Ubuntu session in Stage 1.
+5. **Screenshots** are not planned yet. When they are, password fields are left
+   out, as on Windows.
+6. **Installing** (Stage 3). The Helper never passes a password. The system's
+   own prompt asks for it, in its own window, and the Helper only waits.
 
 ## Screen readers
 
@@ -174,34 +260,79 @@ this note.
 ## How it is built and tested
 
 - **Where:** `helper/linux/`, with its own README beside `helper/windows/`.
-- **Language:** Python, with PyGObject for the dialogs and AT-SPI. No new
-  server code.
-- **Tests:**
-  - The parts that need no desktop (the tree writer, the role mapping, the
-    request handling, the connection, the pairing) get ordinary pytest tests
-    with a fake AT-SPI tree, in `tests/`, so they run on all three CI systems.
-  - The AT-SPI part is checked by a small script run by hand on a real
-    session, and later, if it can be made to work, in CI with a virtual
-    display.
-  - The test guard stays satisfied: no tests are removed or switched off.
-- **Packaging:** Stage 1 runs from the source tree with one command. A proper
-  install (a `.deb`, or a one-line script like `install.sh`) is a later step,
-  and is the least settled part of this note.
-- **Starting with the computer:** an XDG autostart entry or a systemd user
-  service, as the Windows Helper starts with Windows. Off by default until the
-  person chooses.
+- **Language:** Python, with PyGObject for the dialogs and AT-SPI.
+- **Small pull requests.** Stage 1 is several, in this order, each reviewable on
+  its own:
+  1. The tree writer, the role mapping and the password rules, tested against
+     a fake desktop. No connection and no real AT-SPI.
+  2. Pairing and the connection to FreeHand.
+  3. The real AT-SPI reader behind the same interface.
+  4. The asking dialog and Stop, tested with Orca.
+  5. The Linux README, marked Early.
+
+### Tests that run without a desktop
+
+GitHub's test machines have no screen, and Windows and macOS have no AT-SPI at
+all. So the Helper's logic never touches AT-SPI directly. It talks to a small
+`Desktop` interface (list the windows, walk one window's elements, read an
+element's role, name, states and value), and there are two implementations:
+
+- **A fake desktop** that builds a tree in plain Python. Every test in
+  `tests/` uses this one, so they run on all three CI systems and with both
+  Python versions, with no `gi` module installed. The tests cover the tree
+  text, the role and state mapping, the size limits, the password rules, the
+  request handling and the pairing.
+- **The real one**, which imports `gi.repository.Atspi` only when it is created.
+  It is checked by a short script run by hand on a real Ubuntu GNOME session,
+  and the result is written in the pull request. If a virtual display in CI
+  turns out to work, it can be added later.
+
+The test guard stays satisfied: no test is removed, skipped or marked
+expected-failure. (That is why the real-desktop check is a script, not a
+`pytest` test that would have to be skipped on CI.)
+
+## Nothing new in FreeHand's main install
+
+What the Linux Helper needs stays in `helper/linux/`. The root `pyproject.toml`,
+`requirements-docker.txt` and the Docker image do not change.
+
+- PyGObject and the AT-SPI bindings come from Ubuntu's own packages
+  (`python3-gi`, `gir1.2-atspi-2.0`, `gir1.2-gtk-3.0` or 4.0), not from pip, so
+  they are listed in `helper/linux/README.md` and not in any Python
+  requirements file the server uses.
+- The WebSocket connection uses a library the main install already has, if one
+  does; otherwise the Helper's own small requirements file lists it, in
+  `helper/linux/`. This is checked before Stage 1's second pull request.
+- The Helper's code is not packaged into `freehand-agent` on PyPI and is not
+  in the Docker image.
+- Its tests import nothing outside the standard library and what the main test
+  setup already installs.
+
+## Marked "Early" until real people have used it
+
+The Linux Helper has not been used by anyone, and Tracy cannot test it on Linux
+herself. So until real people have used it, including with Orca:
+
+- `helper/linux/README.md` starts with a plain line: "Early: not yet tried by
+  people using a screen reader. It may not work for you. Please tell us."
+- The "Help on my computer" page in FreeHand and the main README say Early too,
+  and only get a Linux line once Stage 1 is merged.
+- Each stage's pull request lists what was tried, on what (Ubuntu version,
+  desktop, screen reader) and by whom, and what was not tried.
+- "Early" comes off only when Tracy agrees, after people using Orca have tried
+  it and said it works.
 
 ## Questions for Tracy
 
 1. **Stage 1 scope.** Is "pair, `windows`, `look`, `about`, the asking dialog
-   and Stop" the right first pull request?
-2. **Package systems.** For Stage 3, should the Linux Helper start with `apt`
-   only, or include Snap and Flatpak too?
-3. **The tree text.** Is it right to copy the Windows format exactly, including
-   the Windows control names, so the agent sees one format?
-4. **Where the Helper is told about.** Should the README and the
-   "Help on my computer" page in FreeHand mention the Linux Helper only once
-   Stage 1 is merged?
+   and Stop" the right first stage, in the five small pull requests above?
+2. **The `os` field.** Is it right for the Helper to tell FreeHand what system
+   it is on when it connects, so the tool wording can follow? It touches
+   `core/helper_hub.py` in a later, separate pull request.
+3. **Two computers.** If one person has a Windows PC and a Linux laptop
+   connected at once, should FreeHand ask which one, or is "the most recent" fine
+   for now?
+4. **Package systems.** For Stage 3, `apt` only, or Snap and Flatpak too?
 5. **Anything on Windows' list you would not want on Linux** (for example the
    30-minute allowance for acting).
 
