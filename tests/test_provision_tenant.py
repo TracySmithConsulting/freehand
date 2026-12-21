@@ -676,6 +676,26 @@ class TestComposeResolves:
         assert ("127.0.0.1", "8100") in published
         assert ("127.0.0.1", "8200") in published
 
+    def test_docker_passes_the_mailbox_on_exactly_and_only_to_freehand(self, server):
+        import subprocess
+        pt = server.pt
+        pt.provision("acme", "acme.example.com", 8100, False, "tenant")
+
+        def services():
+            proc = subprocess.run(["docker", "compose", "config", "--format", "json"],
+                                  cwd=str(pt.TENANTS_ROOT / "acme"), capture_output=True, text=True, timeout=180)
+            assert proc.returncode == 0, proc.stderr
+            return json.loads(proc.stdout)["services"]
+
+        assert "FREEHAND_MAIL_HOST" not in services()["freehand"]["environment"]     # none yet, and it still starts
+        pt.setup_mail()                                                             # afterwards: no new files needed
+        assert "--update all" in server.said()
+        found = services()
+        env = found.pop("freehand")["environment"]
+        assert env["FREEHAND_MAIL_PASSWORD"].replace("$$", "$") == HARD_PASSWORD     # config writes $ as $$
+        assert env["FREEHAND_MAIL_HOST"] == "smtp.example.com"
+        assert "FREEHAND_MAIL" not in json.dumps(found)
+
 
 def test_each_tenant_gets_its_own_locked_down_memory():
     """Nov 2026: every customer has their own Hindsight and memory volume,
@@ -1170,25 +1190,3 @@ def test_the_owners_name_and_address_are_checked():
     for name, address in (("", "thandi"), ("x" * 61, "")):
         with pytest.raises(pt.ProvisionError):
             pt.clean_owner(name, address)
-
-
-@pytest.mark.skipif(not _docker_compose_available(), reason="docker compose not available")
-def test_docker_passes_the_mailbox_on_exactly_and_only_to_freehand(server):
-    import subprocess
-    pt = server.pt
-    pt.provision("acme", "acme.example.com", 8100, False, "tenant")
-
-    def services():
-        proc = subprocess.run(["docker", "compose", "config", "--format", "json"],
-                              cwd=str(pt.TENANTS_ROOT / "acme"), capture_output=True, text=True, timeout=180)
-        assert proc.returncode == 0, proc.stderr
-        return json.loads(proc.stdout)["services"]
-
-    assert "FREEHAND_MAIL_HOST" not in services()["freehand"]["environment"]     # none yet, and it still starts
-    pt.setup_mail()                                                             # afterwards: no new files needed
-    assert "--update all" in server.said()
-    found = services()
-    env = found.pop("freehand")["environment"]
-    assert env["FREEHAND_MAIL_PASSWORD"].replace("$$", "$") == HARD_PASSWORD     # config writes $ as $$
-    assert env["FREEHAND_MAIL_HOST"] == "smtp.example.com"
-    assert "FREEHAND_MAIL" not in json.dumps(found)
