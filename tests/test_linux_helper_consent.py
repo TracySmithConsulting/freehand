@@ -415,3 +415,34 @@ def test_closing_the_listener_ends_its_thread_without_an_error(short_path, monke
     server._thread.join(2)
     server._accept(listening)  # the loop on a closed socket ends quietly
     assert not server._thread.is_alive() and errors == []
+
+
+class FakeWindow:
+    def __init__(self, parent=None):
+        self.parent, self.title = parent, None
+
+    def get_transient_for(self):
+        return self.parent
+
+    def set_title(self, title):
+        self.title = title
+
+
+def test_the_question_window_gets_the_heading_as_its_name():
+    from freehand_helper.window import name_new_windows
+    helper = FakeWindow()
+    other = FakeWindow()  # a window that was already open
+    question = FakeWindow(parent=helper)
+    elsewhere = FakeWindow(parent=other)  # new, but not on top of the Helper
+    assert name_new_windows([helper, other], [helper, other, question, elsewhere], helper,
+                            "FreeHand wants to see what's on your screen.") == 1
+    assert question.title == "FreeHand wants to see what's on your screen."
+    assert helper.title is other.title is elsewhere.title is None
+
+
+def test_a_window_already_open_is_not_renamed():
+    from freehand_helper.window import name_new_windows
+    helper = FakeWindow()
+    old_question = FakeWindow(parent=helper)
+    assert name_new_windows([helper, old_question], [helper, old_question], helper, "x") == 0
+    assert old_question.title is None
