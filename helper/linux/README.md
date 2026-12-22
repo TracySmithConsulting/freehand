@@ -8,6 +8,28 @@ can, this page will say so, and so will FreeHand's own pages.
 
 ## What is here so far
 
+Stage 1, piece two (first half): **pairing**. You can pair this computer with a
+FreeHand and see or undo that. It cannot connect or answer yet; that is the
+next pull request. Run these from this folder (`helper/linux`):
+
+```
+python3 -m freehand_helper pair      # asks for FreeHand's address and the code it shows
+python3 -m freehand_helper status
+python3 -m freehand_helper unpair
+```
+
+`pair` takes `--server`, `--code` and `--name` if you would rather not be asked.
+The same rules as the Windows Helper apply to the address: `https://` always;
+plain `http://` only for this computer, or for another computer on your home
+network after a plain "are you sure" (the answer is No unless you say yes);
+never over the internet. The computer's key is kept in GNOME Keyring where
+there is one, and otherwise in a file that only your user can read
+(`~/.config/freehand-helper/`). It is never printed.
+
+Pairing needs only what Ubuntu already has (Python, and `python3-gi` for the
+keyring). Connecting will also need `python3-aiohttp`.
+
+
 Stage 1, piece three: **the real AT-SPI reader**. `freehand_helper/atspi.py`
 reads an Ubuntu GNOME session through AT-SPI and answers `windows` and `look`
 (`freehand_helper/look.py`) with the same keys as the Windows Helper. It
@@ -24,7 +46,7 @@ It needs the Ubuntu packages `python3-gi` and `gir1.2-atspi-2.0`, which a normal
 desktop already has.
 
 
-Piece one: **the tree writer**. It turns a window into the same
+Stage 1, piece one: **the tree writer**. It turns a window into the same
 indented text the [Windows Helper](../windows/README.md) writes, so the AI
 sees one format:
 
@@ -46,7 +68,7 @@ read.
 
 ## What is not here yet
 
-Pairing and connecting to FreeHand, the asking dialog and Stop. Each is its own pull request.
+Connecting to FreeHand and answering it, the asking dialog and Stop. Each is its own pull request.
 
 ## Tests
 
