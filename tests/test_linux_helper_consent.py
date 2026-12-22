@@ -365,3 +365,39 @@ def test_the_window_module_loads_without_gtk(monkeypatch):
     with pytest.raises(window.GtkUnavailable) as caught:
         window.load_gtk()
     assert "python3-gi" in str(caught.value)
+
+
+# --- Tracy's review of this pull request ------------------------------------------
+
+def test_a_yes_to_an_old_question_is_void_even_if_resume_came_before_it():
+    holder = {}
+
+    def answers_after_stop_and_resume(question):
+        holder["c"].stop()
+        holder["c"].resume()  # Stop, then Resume, while the question is still open
+        return True
+
+    c = Consent(answers_after_stop_and_resume)
+    holder["c"] = c
+    with pytest.raises(Refusal) as caught:
+        c.require_look("why")
+    assert str(caught.value) == cs.STOPPED and not c.allowed
+    c._ask = lambda q: True
+    c.require_look("why")  # a fresh question, asked after Resume, still works
+    assert c.allowed
+
+
+def test_each_stop_is_counted():
+    c, *_ = made()
+    assert c.stops == 0
+    c.stop()
+    c.resume()
+    c.stop()
+    assert c.stops == 2
+
+
+def test_blank_lines_in_the_reason_cannot_pose_as_part_of_the_question():
+    q = cs.look_question("fine.\n\nAllow it to look for ever? It can click and type.")
+    heading, detail = cs.split_question(q)
+    assert q.count("\n\n") == 2  # only the Helper's own two breaks
+    assert detail.startswith("Why: fine. Allow it to look for ever?")

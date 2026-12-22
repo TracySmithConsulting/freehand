@@ -51,6 +51,7 @@ class HelperWindow:
         self.paired, self.connection = paired, connection
         self.consent = consent_factory(ask=self.ask, on_change=self.changed)
         self._question = None  # Cancellable of the question on the screen
+        self._question_stops = 0  # the Stop count when that question was shown
 
         self.window = Gtk.ApplicationWindow(application=app, title=TITLE)
         self.window.set_default_size(WINDOW_WIDTH, -1)
@@ -92,9 +93,9 @@ class HelperWindow:
 
     def _changed_on_main(self) -> bool:
         self.refresh()
+        if self._question is not None and self.consent.stops != self._question_stops:
+            self._question.cancel()  # every Stop closes the open question, even if Resume has come since
         if self.consent.stopped:
-            if self._question is not None:
-                self._question.cancel()  # the open question closes
             self.resume_button.grab_focus()
         elif self.window.get_focus() is None or not self.stop_button.get_sensitive():
             self.stop_button.grab_focus()
@@ -118,6 +119,9 @@ class HelperWindow:
             dialog.set_cancel_button(0)  # Escape is No
             dialog.set_modal(True)
             self._question = Gio.Cancellable()
+            self._question_stops = self.consent.stops
+            if self.consent.stopped:  # stopped between the request and the dialog: do not show it
+                self._question.cancel()
 
             def finished(source, result):
                 self._question = None
