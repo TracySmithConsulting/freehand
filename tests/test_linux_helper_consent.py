@@ -244,12 +244,22 @@ def test_a_connection_that_says_nothing_cannot_hold_things_up():
     a.close()
 
 
-def test_an_oversized_or_garbled_message_changes_nothing():
+def test_a_garbled_message_changes_nothing():
     c, *_ = made(True)
     a, b = socket.socketpair()
-    a.sendall(b"\xff\xfe" * 100)
+    a.sendall(b"\xff\xfe" * 20)  # short enough that the Helper reads all of it
+    a.sendall(b"\n")
     control.serve_connection(b, c, lambda: "x")
     assert "don't know" in a.recv(200).decode() and not c.stopped
+    a.close()
+
+
+def test_an_oversized_message_changes_nothing():
+    c, *_ = made(True)
+    a, b = socket.socketpair()
+    a.sendall(b"stop" * 100)  # no newline and far too long: it is cut off and not understood
+    control.serve_connection(b, c, lambda: "x")
+    assert not c.stopped  # (Windows may reset the connection instead of sending the reply, so only this is checked)
     a.close()
 
 
