@@ -194,3 +194,23 @@ def test_nothing_private_is_in_the_answer(tmp_path):
     put(tmp_path, "proc/net/arp", "192.168.1.5 aa:bb:cc:dd:ee:ff\n")
     text = str(ab.about(tmp_path, hostname=lambda: "laptop", usage=lambda m: (1.0, 0, 1.0)))
     assert "HASH-SECRET" not in text and "secret-host" not in text and "192.168" not in text and "aa:bb" not in text
+
+
+# --- Tracy's review of this pull request ---------------------------------------------
+
+def test_a_drive_mounted_under_the_persons_name_never_shows_the_name(tmp_path):
+    put(tmp_path, "proc/mounts", "/dev/sdb1 /media/cole/USB\\0401 vfat rw 0 0\n".replace("vfat", "exfat")
+        + "/dev/sdc1 /run/media/cole/Backup\\040Disk ext4 rw 0 0\n"
+        + "/dev/sdd1 /home/cole ext4 rw 0 0\n"
+        + "/dev/sde1 /home/cole/Games ext4 rw 0 0\n"
+        + "/dev/sdf1 /media/usb ext4 rw 0 0\n")  # an older style, with no user in the path
+    shown = ab.disks(tmp_path, lambda mount: (8 * GB, 0, 1 * GB))
+    assert shown == ["USB 1 1.0 GB free of 8.0 GB", "Backup Disk 1.0 GB free of 8.0 GB", "home folder 1.0 GB free of 8.0 GB",
+                     "Games 1.0 GB free of 8.0 GB", "/media/usb 1.0 GB free of 8.0 GB"]
+    assert not any("cole" in line for line in shown)
+
+
+def test_the_whole_answer_has_no_user_name_when_a_drive_is_under_it(tmp_path):
+    put(tmp_path, "proc/mounts", "/dev/sdb1 /media/cole/USB exfat rw 0 0\n")
+    answer = ab.about(tmp_path, lambda: "laptop", lambda mount: (8 * GB, 0, 1 * GB))
+    assert "cole" not in str(answer["disks"]).lower()

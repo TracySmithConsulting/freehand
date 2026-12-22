@@ -57,6 +57,19 @@ def memory(root: Path) -> str:
     return f"{free / GB:.1f} GB free of {total / GB:.1f} GB ({round(100 * (total - free) / total)}% in use)"
 
 
+def shown_name(mount: str) -> str:
+    """The mount point as it is shown. A drive mounted under the person's own name keeps only its own name,
+    so the user name never appears: /media/cole/USB becomes USB, and a disk that is /home/cole becomes "home folder"."""
+    parts = [p for p in mount.split("/") if p]
+    if len(parts) >= 4 and parts[:2] == ["run", "media"]:  # /run/media/<user>/<label>
+        return "/".join(parts[3:])
+    if len(parts) >= 3 and parts[0] == "media":  # /media/<user>/<label>; a plain /media/usb has no user in it
+        return "/".join(parts[2:])
+    if len(parts) >= 2 and parts[0] == "home":  # /home/<user> or /home/<user>/<folder>
+        return "/".join(parts[2:]) or "home folder"
+    return mount
+
+
 def disks(root: Path, usage: Callable = shutil.disk_usage) -> list:
     """One line for each real disk that is mounted, once even if several folders share it."""
     found, seen = [], set()
@@ -70,7 +83,7 @@ def disks(root: Path, usage: Callable = shutil.disk_usage) -> list:
         except OSError:
             continue
         seen.add(parts[0])
-        found.append(f"{mount} {free / GB:.1f} GB free of {total / GB:.1f} GB")
+        found.append(f"{shown_name(mount)} {free / GB:.1f} GB free of {total / GB:.1f} GB")
     return found
 
 
