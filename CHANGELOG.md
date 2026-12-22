@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.46] — 2026-12-22
+
+The short version is in the
+[release notes](https://github.com/TracySmithConsulting/freehand/releases/tag/v0.1.46).
+
+### Added
+
+- **More of the Linux Helper, not usable yet.** Cole Rodney Migisha added
+  pairing with a FreeHand, asking before FreeHand looks at the screen, a
+  Stop command and window, and the computer's details. It can't connect to
+  FreeHand yet, and nobody using a screen reader has tested it.
+
 ### Fixed
 
 - **FreeHand never goes quiet on you.** Some AI models can spend a whole
