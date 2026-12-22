@@ -3382,7 +3382,9 @@
             responseEl.innerHTML += toolHtml;
           }
           if (data.error) {
-            responseEl.innerHTML += '<div class="js-error-text">Error: ' + escapeHtml(data.error) + '</div>';
+            responseEl.innerHTML += '<div class="js-error-text">That didn\u2019t work: ' + escapeHtml(data.error) + '</div>';
+            // Nothing typed is lost: it goes back in the box to try again.
+            if (!data.text && !input.value) input.value = value;
           }
           // For tinkerers ("Show all settings and tools" on): what the reply
           // cost, so the economy principle can be checked, not just hoped for.
@@ -3394,7 +3396,8 @@
               (u.completion_tokens || 0).toLocaleString() + ' written), in ' + u.calls +
               (u.calls === 1 ? ' model call.' : ' model calls.') + '</p>';
           }
-          if (!voiceReads && !data.questions) showStatus('Agent responded.', 'success');
+          if (data.error && !data.text) showStatus('FreeHand couldn\u2019t answer that. Your message is back in the box.', 'error');
+          else if (!voiceReads && !data.questions) showStatus('Agent responded.', 'success');
           if (data.questions) {
             var first = responseEl.querySelector('.ask-form input');
             if (first && !voiceReads) first.focus();
