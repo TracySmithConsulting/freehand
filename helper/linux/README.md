@@ -8,6 +8,32 @@ can, this page will say so, and so will FreeHand's own pages.
 
 ## What is here so far
 
+Stage 1, piece four (first half): **who is in charge**. `freehand_helper/consent.py`
+holds the rules, with no window: FreeHand must be allowed before it looks; the
+person is asked once, in plain words, and a yes holds for the rest of the
+session; a no is not remembered, so FreeHand has to ask again; only one question
+is on the screen at a time; and **Stop** ends the permission, so FreeHand can
+neither see nor do anything until Resume. A yes that arrives after Stop does not
+count, and does not come back with Resume.
+
+`freehand_helper/control.py` is how Stop works from anywhere. On Wayland a
+program cannot watch for a key press everywhere, so there is no built-in
+Ctrl+Alt+Escape as on Windows. Instead the running Helper listens on a private
+socket in your own runtime folder (only your user can use it), and a command
+sends it one word: `stop`, `resume` or `status`. Once the Helper runs, you will
+bind a key of your choice to that command in GNOME's keyboard settings. The windows are in `freehand_helper/window.py`, drawn and agreed before they were
+built. A status window opens with focus on **Stop**, shows one line saying what is
+happening, and has **Stop** and **Resume** buttons (the one that does not apply
+is dimmed, so a screen reader says so). The question FreeHand asks before it
+looks is a modal dialog that opens with focus on **No**, so a stray Enter refuses;
+Escape is also No. Stopping while a question is open closes it. The windows use
+GTK 4 and follow your desktop theme. To try them (needs `python3-gi` and
+`gir1.2-gtk-4.0`): `python3 -m freehand_helper.window`. Nothing connects to
+FreeHand yet, so no real question appears. `check_windows.py` opens them, asks one
+question and prints what a screen reader's interface sees. **Early:** not yet
+tested by a person using Orca.
+
+
 Stage 1, piece three: **the real AT-SPI reader**. `freehand_helper/atspi.py`
 reads an Ubuntu GNOME session through AT-SPI and answers `windows` and `look`
 (`freehand_helper/look.py`) with the same keys as the Windows Helper. It
