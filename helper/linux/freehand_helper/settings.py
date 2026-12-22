@@ -117,9 +117,10 @@ def choose_tokens(directory: Path | None = None, keyring=KeyringTokens) -> Token
 class Store:
     """Settings and the key, kept apart.
 
-    The key lives in one place, but both are always looked in: the desktop's secret store (the first
-    choice) and the private file. So a key saved in the file while there was no keyring is still found,
-    and cleared, when a keyring works later. A keyring that refuses or fails falls back to the file.
+    The key lives in one place: the desktop's secret store (the first choice) or the private file.
+    settings.json notes which (`key_in`), so a new key in the file is never shadowed by an old one
+    the keyring would not let go of. With no note (a key saved before there was one), both places
+    are looked in, the keyring first. A keyring that refuses or fails falls back to the file.
     """
 
     def __init__(self, directory: Path | None = None, tokens: TokenStore | None = None):
@@ -128,37 +129,58 @@ class Store:
         self.tokens = tokens or choose_tokens(self.directory)
         self.file = self.tokens if isinstance(self.tokens, FileTokens) else FileTokens(self.directory)
 
-    def load(self) -> Settings:
+    def _data(self) -> dict:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            return Settings(str(data.get("server", "")), str(data.get("device_id", "")), str(data.get("name", "")))
-        except (OSError, ValueError, AttributeError):
-            return Settings()
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def load(self) -> Settings:
+        data = self._data()
+        return Settings(str(data.get("server", "")), str(data.get("device_id", "")), str(data.get("name", "")))
 
     def token(self) -> str:
+        if self._data().get("key_in") == "file":
+            return self.file.get()
         try:
             found = self.tokens.get()
         except Exception:
             found = ""
         return found or self.file.get()
 
+    def _write(self, settings: Settings, key_in: str = "") -> None:
+        data = {"server": settings.server, "device_id": settings.device_id, "name": settings.name}
+        if key_in:
+            data["key_in"] = key_in
+        _write_private(self.path, json.dumps(data, indent=2))
+
     def save(self, settings: Settings, token: str) -> None:
         # The key first: settings that point at a key that was never kept would look paired.
         try:
             self.tokens.set(token)
+            key_in = "file" if self.tokens is self.file else "keyring"
             if self.file is not self.tokens:
                 self.file.clear()  # never leave an old copy in the other place
         except Exception:
             self.file.set(token)  # the secret store would not keep it: the private file will
-        _write_private(self.path, json.dumps({"server": settings.server, "device_id": settings.device_id,
-                                              "name": settings.name}, indent=2))
+            key_in = "file"
+            try:
+                self.tokens.clear()  # an old key there must not be mistaken for this one
+            except Exception:
+                pass  # and if it will not go, the note below says to use the file
+        self._write(settings, key_in)
 
-    def forget(self) -> None:
-        """Unpair: the key (wherever it is) and the device id go; the address stays, so pairing again is quicker."""
-        try:
-            self.tokens.clear()
-        except Exception:
-            pass
+    def forget(self) -> bool:
+        """Unpair: the key (wherever it is) and the device id go; the address stays, so pairing again is
+        quicker. Returns False if the keyring would not give up a key it may hold."""
+        cleared = True
+        if self.tokens is not self.file:
+            try:
+                self.tokens.clear()
+            except Exception:
+                cleared = False
         self.file.clear()
         current = self.load()
-        _write_private(self.path, json.dumps({"server": current.server, "device_id": "", "name": current.name}, indent=2))
+        self._write(Settings(current.server, "", current.name))
+        return cleared

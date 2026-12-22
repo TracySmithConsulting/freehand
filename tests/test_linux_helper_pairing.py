@@ -519,3 +519,50 @@ def test_ctrl_d_or_ctrl_c_at_a_question_ends_politely(tmp_path):
         r.ask = ask
         assert r.run("pair") == 1 and "Nothing changed" in r.out
         assert not r.store.load().paired
+
+
+# --- Tracy's second look --------------------------------------------------------
+
+class Stubborn(KeyringTokens):
+    """A keyring that already holds a key and will neither take a new one nor let the old one go."""
+
+    def __init__(self, old="OLD-KEY"):
+        super().__init__(FakeSecret())
+        super().set(old)
+
+    def set(self, token):
+        raise RuntimeError("GLib.Error: the keyring said no")
+
+    def clear(self):
+        raise RuntimeError("GLib.Error: the keyring said no")
+
+
+def test_a_new_key_in_the_file_is_used_even_if_the_keyring_keeps_an_old_one(tmp_path):
+    store = Store(tmp_path, Stubborn())
+    store.save(Settings("https://f.example.com", "ab12cd", "L"), "NEW-KEY")
+    assert store.token() == "NEW-KEY"
+    assert Store(tmp_path, Stubborn()).token() == "NEW-KEY"  # and on the next run, too
+
+
+def test_the_note_of_where_the_key_is_moves_back_when_the_keyring_works_again(tmp_path):
+    Store(tmp_path, Stubborn()).save(Settings("https://f.example.com", "ab12cd", "L"), "FILE-KEY")
+    store = Store(tmp_path, KeyringTokens(FakeSecret()))
+    store.save(Settings("https://f.example.com", "ab12cd", "L"), "KEYRING-KEY")
+    assert store.token() == "KEYRING-KEY" and not (tmp_path / "token").exists()
+    assert '"key_in": "keyring"' in store.path.read_text()
+
+
+def test_unpair_says_so_when_the_keyring_will_not_let_go(tmp_path):
+    r = Run(tmp_path, answers=["y"])
+    r.store = Store(tmp_path, Stubborn())
+    r.store.save(Settings("https://f.example.com", "ab12cd", "L"), "NEW-KEY")
+    assert r.run("unpair") == 0
+    assert "would not let go" in r.out and "Passwords and Keys" in r.out
+    assert not r.store.load().paired and not (tmp_path / "token").exists()
+
+
+def test_unpair_with_a_working_keyring_just_says_unpaired(tmp_path):
+    r = Run(tmp_path, answers=["y"])
+    r.store = Store(tmp_path, KeyringTokens(FakeSecret()))
+    r.store.save(Settings("https://f.example.com", "ab12cd", "L"), "KEY")
+    assert r.run("unpair") == 0 and r.said[-1] == "Unpaired." and r.store.token() == ""

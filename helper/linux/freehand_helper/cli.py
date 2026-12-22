@@ -57,8 +57,11 @@ def _run(argv: list | None = None, *, store: Store | None = None, ask: Callable 
         if not _yes(ask("Unpair this computer? FreeHand won't be able to reach it until you pair it again. [y/N] ")):
             say("Nothing changed.")
             return 0
-        store.forget()
-        say("Unpaired.")
+        if store.forget():
+            say("Unpaired.")
+        else:
+            say("Unpaired, but the keyring would not let go of this computer's key. To remove it yourself, "
+                "open Passwords and Keys and delete \"FreeHand Helper\".")
         return 0
 
     if command != "pair":
