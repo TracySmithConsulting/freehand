@@ -72,7 +72,9 @@ read.
 
 ## What is not here yet
 
-Pairing and connecting to FreeHand, the asking dialog and Stop. Each is its own pull request.
+Pairing and connecting to FreeHand, each its own pull request. Until the Helper
+connects, FreeHand cannot ask its question, so the asking dialog and Stop are
+there but not yet in use. The asking dialog also needs a name that Orca reads.
 
 ## Tests
 

@@ -401,3 +401,17 @@ def test_blank_lines_in_the_reason_cannot_pose_as_part_of_the_question():
     heading, detail = cs.split_question(q)
     assert q.count("\n\n") == 2  # only the Helper's own two breaks
     assert detail.startswith("Why: fine. Allow it to look for ever?")
+
+
+def test_closing_the_listener_ends_its_thread_without_an_error(short_path, monkeypatch):
+    if not hasattr(socket, "AF_UNIX"):
+        return
+    errors = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: errors.append(args.exc_value))
+    server = control.ControlServer(made(True)[0], lambda: "x", short_path)
+    server.start()
+    listening = server._server
+    server.close()  # clears server._server, as it does while the thread may be accepting
+    server._thread.join(2)
+    server._accept(listening)  # the loop on a closed socket ends quietly
+    assert not server._thread.is_alive() and errors == []
