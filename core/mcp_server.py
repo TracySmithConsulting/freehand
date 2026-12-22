@@ -26,6 +26,7 @@ Reference: https://modelcontextprotocol.io/specification/2025-06-18
 
 import json
 import logging
+import asyncio
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
@@ -379,7 +380,9 @@ async def mcp_endpoint(request: Request):
         params = req.get("params") or {}
 
         try:
-            response = _dispatch(method, params, req_id)
+            # In a thread: a tool can run for a minute, and it's waited for
+            # there (_run_async_in_thread), not on everyone's time.
+            response = await asyncio.to_thread(_dispatch, method, params, req_id)
             if response is not None:
                 responses.append(response)
         except Exception as e:

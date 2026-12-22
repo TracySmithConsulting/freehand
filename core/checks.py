@@ -103,7 +103,7 @@ def _matches(msg: dict, sender: str, words: list[str]) -> bool:
 
 async def check_email(action: dict) -> tuple[list[dict], dict]:
     from core.tools.integrations import read_email
-    service, label = _account(action.get("account", ""))
+    service, label = await asyncio.to_thread(_account, action.get("account", ""))
     sender, words = str(action.get("sender") or "").strip(), _words(action.get("words"))
     query = ""
     if service == "google":

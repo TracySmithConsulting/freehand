@@ -724,7 +724,9 @@ async def execute_tool(name: str, args: dict) -> dict:
         # (oc_github_default_* tools).
         if name.startswith("oc_"):
             from core.tools import dispatch as _oc_dispatch
-            oc_result = _oc_dispatch.dispatch_oc_tool(name, args)
+            # In a thread: reading someone's mail can take seconds, and
+            # nobody else should wait for it.
+            oc_result = await asyncio.to_thread(_oc_dispatch.dispatch_oc_tool, name, args)
             if oc_result.get("ok"):
                 return {"content": oc_result["content"]}
             # Error envelope — surface as the dispatch contract expects.
@@ -855,7 +857,9 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         system_prompt = team.prompt(member, scheduled=job, delegated=delegated)
         model_cfg = team.model_config(member)
     else:
-        system_prompt = build_job_prompt() if job else build_system_prompt(lean=lean, query=command)
+        # In a thread: it asks OpenConnector which accounts there are.
+        system_prompt = (await asyncio.to_thread(build_job_prompt) if job else
+                         await asyncio.to_thread(build_system_prompt, lean=lean, query=command))
         model_cfg = None
 
     # A child: guidance for their age, for them only (core/children.py).
@@ -907,7 +911,10 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         # Only its own tools: no load_tools, scheduling, Helper or other team members.
         from core import team
         allowed = set(team.tool_names(member))
-        tools, tool_state = tool_selection.select(
+        # select() and wanted_groups() ask OpenConnector which apps there are,
+        # so they run in threads.
+        tools, tool_state = await asyncio.to_thread(
+            tool_selection.select,
             [s for s in _usable_tools() if s["function"]["name"] in allowed], [command], lean=False)
     else:
         allowed = None
@@ -915,9 +922,9 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         # the work tools, whatever words the message uses.
         from core import work_notes
         working = ("work",) if work_notes.under_way(history) else ()
-        tools, tool_state = tool_selection.select(_usable_tools(), [command, *earlier], lean=lean,
-                                                  by_topic=tool_selection.tools_by_topic(get_llm_config()),
-                                                  also=working)
+        tools, tool_state = await asyncio.to_thread(
+            tool_selection.select, _usable_tools(), [command, *earlier], lean=lean,
+            by_topic=tool_selection.tools_by_topic(get_llm_config()), also=working)
     if not job and not delegated:
         tools = [*tools, ask_user.schema()]
     # Coding in the workbench: the same good way of working for every model
@@ -930,7 +937,8 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         messages[0]["content"] += _workbench.way_of_working(
             _wb_people.current(), (model_cfg or get_llm_config()).get("model", ""))
         workbench_mark = _workbench.change_mark()
-    elif not job and not member and "workbench" in tool_selection.wanted_groups([command, *earlier]):
+    elif not job and not member and "workbench" in await asyncio.to_thread(
+            tool_selection.wanted_groups, [command, *earlier]):
         # Coding words with the workbench off: say how to switch it on,
         # rather than "I can't" or a workaround.
         from core.tools import workbench as _workbench

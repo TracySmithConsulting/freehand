@@ -597,7 +597,7 @@ async def save_key_form(service: str, request: Request):
             return _key_form_page(form, label, f"{f['label']} is needed.", answers)
         if value:
             values[f["key"]] = value
-    worked, why = _oc.connect_with_key(form["service"], label, form["auth_type"], values)
+    worked, why = await asyncio.to_thread(_oc.connect_with_key, form["service"], label, form["auth_type"], values)
     if not worked:
         return _key_form_page(form, label, why, answers)
     return HTMLResponse(
@@ -735,15 +735,15 @@ async def get_authorize_url(service: str, label: str = "default", request: Reque
     if service not in ALLOWED_SERVICES:
         from core.oauth import broker as _broker
         try:
-            _cid, _sec, _src = _broker.get_client_credentials(service)
+            _cid, _sec, _src = await asyncio.to_thread(_broker.get_client_credentials, service)
             if _src == "shared_app" and get_connector(service) is not None:
                 # Tier-1b resolves to a FreeHand-shared app. The provider
                 # connector (if any) will pick up the credentials through
                 # the broker. Fall through to the existing allowlist +
                 # connector.authorize_url() path. NOT a 302.
                 pass
-            elif _broker.is_known_to_open_connector(service):
-                return _open_connector_connect(service, label, request)
+            elif await asyncio.to_thread(_broker.is_known_to_open_connector, service):
+                return await asyncio.to_thread(_open_connector_connect, service, label, request)
             else:
                 # Neither tier-1b nor tier-5 has it. Round 8 honest-option-A
                 # fallback. Round 15.6: browsers get the HTML page (no JSON
@@ -1006,7 +1006,8 @@ async def disconnect(service: str, label: str = "default"):
     if service not in ALLOWED_SERVICES:
         # OpenConnector accounts (Gmail, Outlook, Zoom, ...).
         from core.oauth import open_connector as _oc
-        if _find_oc_account(service, label) and _oc.disconnect_account(service, label):
+        if (await asyncio.to_thread(_find_oc_account, service, label)
+                and await asyncio.to_thread(_oc.disconnect_account, service, label)):
             from core import accounts
             accounts.forget(service, label)
             return {"status": "disconnected", "service": service, "label": label,
@@ -1039,7 +1040,7 @@ async def test_connection(service: str, label: str = "default"):
     if service not in ALLOWED_SERVICES:
         # OpenConnector checks an account when it is connected and renews
         # its sign-in itself; here we confirm OC still has it.
-        if _find_oc_account(service, label):
+        if await asyncio.to_thread(_find_oc_account, service, label):
             return {"service": service, "label": label, "valid": True, "backend": "open_connector"}
         raise HTTPException(status_code=404, detail=f"Not connected: {service} ({label})")
     import importlib

@@ -1,6 +1,7 @@
 import json
 import logging
 import sqlite3
+import contextvars
 import threading
 from enum import Enum
 from pathlib import Path
@@ -171,10 +172,15 @@ def intercept_action(
 
     # Send external notification if source is telegram/slack
     if source in ("telegram", "slack", "whatsapp"):
-        _send_external_approval(
-            action_type, description, approval_id, source,
-            caller_id=caller_id, payload=payload,
-        )
+        # Sent alongside: whoever asked needn't wait for Telegram, Slack or
+        # WhatsApp to take the message, and nor should everyone else. As the
+        # same person (a new thread starts with nobody's context). Not a
+        # daemon: from the command line, FreeHand may end right after this.
+        threading.Thread(
+            target=contextvars.copy_context().run, name="freehand-ask",
+            args=(_send_external_approval, action_type, description, approval_id, source),
+            kwargs={"caller_id": caller_id, "payload": payload},
+        ).start()
     else:
         _notify_devices()
 

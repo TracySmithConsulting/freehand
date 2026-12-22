@@ -1545,7 +1545,7 @@ async def _connections_auth(request: Request) -> None:
             # An account nobody claimed is the owner's (core/accounts.py), so
             # one already connected under this name isn't the member's to
             # take over, even when its name starts with theirs.
-            if who not in current and router_module.is_connected(service, label):
+            if who not in current and await asyncio.to_thread(router_module.is_connected, service, label):
                 raise HTTPException(status_code=403, detail="That account is someone else's.")
             accounts.claim(router_module.kind_for(service), service, label, who)
         return
@@ -1578,7 +1578,7 @@ app.include_router(oauth_router, dependencies=[Depends(_connections_auth)])
 @app.get("/api/broker/status", dependencies=[Depends(require_api_key)])
 async def broker_status_endpoint():
     """Report which services have credentials configured and where from."""
-    return oauth_broker.broker_status()
+    return await asyncio.to_thread(oauth_broker.broker_status)
 
 
 @app.post("/api/broker/config", dependencies=[Depends(require_api_key)])
@@ -1594,7 +1594,7 @@ async def broker_write_config_endpoint(body: dict):
     providers = body.get("providers", {})
     if not isinstance(providers, dict):
         raise HTTPException(status_code=400, detail="'providers' must be an object")
-    return oauth_broker.write_broker_config(providers)
+    return await asyncio.to_thread(oauth_broker.write_broker_config, providers)
 
 
 @app.delete("/api/broker/config", dependencies=[Depends(require_api_key)])
@@ -1603,7 +1603,7 @@ async def broker_clear_endpoint():
     p = oauth_broker._broker_config_path()
     if p.exists():
         p.unlink()
-    return oauth_broker.broker_status()
+    return await asyncio.to_thread(oauth_broker.broker_status)
 # MCP server surface (JSON-RPC 2.0 over HTTP POST at /mcp). Same X-API-Key
 # auth as /api/* — the user's settings["api_key"] doubles as their MCP
 # credential. Auth dependency is mounted here (not on the router itself)
@@ -1852,7 +1852,7 @@ async def create_task(body: dict):
             job = schedule_job.build({**body, "what": title}, tz=tz)
             if job["kind"] == "check":
                 from core import checks
-                checks.validate(job["action"])
+                await asyncio.to_thread(checks.validate, job["action"])
             schedule_job.resolve_member(job)
         except Exception as e:  # ValueError or checks.CheckError: plain words
             if not isinstance(e, ValueError) and type(e).__name__ != "CheckError":
@@ -3024,7 +3024,7 @@ async def delete_skill(skill_id: int):
 
 @app.post("/api/sweep", dependencies=[Depends(require_api_key)])
 async def api_sweep():
-    result = process_scribble()
+    result = await asyncio.to_thread(process_scribble)
     return result
 
 
@@ -3124,7 +3124,7 @@ async def whatsapp_power(request: Request):
 @app.post("/api/gateway/settings", dependencies=[Depends(require_api_key)])
 async def gateway_settings(body: dict):
     try:
-        return update_gateway_settings(body)
+        return await asyncio.to_thread(update_gateway_settings, body)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
