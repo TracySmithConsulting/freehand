@@ -58,6 +58,17 @@ question and prints what a screen reader's interface sees. **Early:** not yet
 tested by a person using Orca.
 
 
+Stage 1, `about`: **the computer's details**, as the Windows Helper gives them
+(`freehand_helper/about.py`): the system name and version, the computer's name,
+how long it has been on, memory, free space on each real disk, the battery
+(laptops only) and whether it is on a network. Each fact comes from plain files
+under `/etc`, `/proc` and `/sys`, so it needs no extra package, and a fact that
+cannot be read is left out, not guessed. It does not include the person's name
+(a drive mounted at `/media/<name>/USB` is shown as just `USB`), their network's
+name or address, or any file. Nothing answers it yet; the
+connection comes in a later pull request.
+
+
 Stage 1, piece three: **the real AT-SPI reader**. `freehand_helper/atspi.py`
 reads an Ubuntu GNOME session through AT-SPI and answers `windows` and `look`
 (`freehand_helper/look.py`) with the same keys as the Windows Helper. It
