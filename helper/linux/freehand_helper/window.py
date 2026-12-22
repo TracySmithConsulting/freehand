@@ -27,6 +27,22 @@ WINDOW_PADDING, STACK_GAP, BUTTON_GAP, BUTTON_HEIGHT = 16, 12, 8, 36  # S1, S3, 
 WINDOW_WIDTH = 420  # W1
 
 
+def name_new_windows(before, after, parent, name: str) -> int:
+    """Give a name to the windows that opened on top of `parent` since `before` was taken.
+
+    Gtk.AlertDialog makes its window itself and offers no way to name it, so a screen reader
+    announced the question as a dialog with no name. Its window is new, and stands on top of
+    the Helper's window; its title is the name a screen reader reads. Returns how many were named.
+    """
+    known = [id(w) for w in before]
+    named = 0
+    for window in after:
+        if id(window) not in known and window.get_transient_for() is parent:
+            window.set_title(name)
+            named += 1
+    return named
+
+
 class GtkUnavailable(Exception):
     """GTK 4 or PyGObject is not installed. The message says what to install."""
 
@@ -131,7 +147,9 @@ class HelperWindow:
                     answer["yes"] = False  # closed, cancelled or dismissed
                 done.set()
 
+            before = list(Gtk.Window.get_toplevels())
             dialog.choose(self.window, self._question, finished)
+            name_new_windows(before, list(Gtk.Window.get_toplevels()), self.window, heading)
             return False
 
         self.GLib.idle_add(show)
