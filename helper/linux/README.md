@@ -74,7 +74,7 @@ read.
 
 Pairing and connecting to FreeHand, each its own pull request. Until the Helper
 connects, FreeHand cannot ask its question, so the asking dialog and Stop are
-there but not yet in use. The asking dialog also needs a name that Orca reads.
+there but not yet in use.
 
 ## Tests
 
