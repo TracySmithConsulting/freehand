@@ -1,4 +1,5 @@
 import json
+import logging
 import asyncio
 import re
 from typing import Dict, List, Optional, Any
@@ -31,6 +32,8 @@ from core import conversation, long_memory, page_guard, skills
 
 # Background memory saves; kept referenced so they aren't garbage-collected.
 _background_tasks: set = set()
+
+log = logging.getLogger("freehand.agent")
 
 _THINK_RE = re.compile(r"<think>.*?(</think>|$)", re.DOTALL | re.IGNORECASE)
 
@@ -102,6 +105,10 @@ def _failure_reason(status: Optional[int], timed_out: bool = False) -> str:
     return f"it refused the request (error {status})"
 
 
+# Every try came back with nothing in it (see _run_agent).
+NO_ANSWER = "The AI model didn't give an answer, even when FreeHand asked again."
+
+
 async def call_llm(messages: List[Dict], tools: List[Dict] = None, config: dict = None) -> dict:
     """Call the AI model, switching to backup models if it fails.
 
@@ -130,14 +137,15 @@ async def call_llm(messages: List[Dict], tools: List[Dict] = None, config: dict 
                 LAST_SWITCH.update({**switched, "at": datetime.now().isoformat(timespec="minutes")})
             return msg
         if first_failure is None:
-            first_failure = _failure_reason(status, timed_out)
+            first_failure = msg.get("_why") or _failure_reason(status, timed_out)
             first_error = msg["error"]
     if len(chain) > 1:
         return {"error": f"{first_error} (your backup models didn't answer either)"}
     return {"error": first_error}
 
 
-async def _call_one(messages: List[Dict], tools: Optional[List[Dict]], config: dict, last: bool) -> tuple:
+async def _call_one(messages: List[Dict], tools: Optional[List[Dict]], config: dict, last: bool,
+                    seconds: Optional[int] = None) -> tuple:
     """One model. Returns (message or {"error"}, HTTP status or None, timed out?).
 
     H1 fix: retries with backoff on transient errors (HTTP 429/5xx,
@@ -168,7 +176,7 @@ async def _call_one(messages: List[Dict], tools: Optional[List[Dict]], config: d
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
 
-    seconds = 120 if last else 60
+    seconds = seconds or (120 if last else 60)
     timeout = aiohttp.ClientTimeout(total=seconds)
 
     # H1: retry configuration
@@ -190,11 +198,20 @@ async def _call_one(messages: List[Dict], tools: Optional[List[Dict]], config: d
                         choice = (data.get("choices") or [{}])[0] or {}
                         msg = dict(choice.get("message", {}) or {})
                         if _cut_off(choice, msg, data.get("usage"), max_tokens):
+                            if not last and _only_thought(msg, data.get("usage")):
+                                # It used all its room thinking and wrote
+                                # nothing (Dec 2026: a chord sheet, three
+                                # times over). More room means more minutes
+                                # of the same, so the backup answers.
+                                log.warning("%s used its whole answer on thinking (%s tokens)", model, max_tokens)
+                                return {"error": "The AI model spent its whole answer thinking and wrote nothing.",
+                                        "_why": "it spent its whole answer thinking"}, 200, False
                             if max_tokens < LONG_ANSWER_TOKENS:
                                 # The answer didn't fit (a whole chapter's edits
                                 # can need ~5,000 tokens): once more, with room.
                                 longer = dict(config, max_tokens=LONG_ANSWER_TOKENS)
-                                again, again_status, again_timeout = await _call_one(messages, tools, longer, last)
+                                again, again_status, again_timeout = await _call_one(
+                                    messages, tools, longer, last, seconds=LONG_ANSWER_SECONDS)
                                 if "error" not in again:
                                     return again, again_status, again_timeout
                             msg["_cut_off"] = True
@@ -236,6 +253,21 @@ async def _call_one(messages: List[Dict], tools: Optional[List[Dict]], config: d
 
 
 LONG_ANSWER_TOKENS = 16384
+LONG_ANSWER_SECONDS = 180  # four times the words don't fit in the usual minute
+
+
+def _only_thought(msg: dict, usage) -> bool:
+    """A cut-off answer that was all private reasoning."""
+    if msg.get("tool_calls"):
+        return False
+    text = str(msg.get("content") or "")
+    if text.strip() and not strip_reasoning(text):
+        return True
+    details = (usage or {}).get("completion_tokens_details") if isinstance(usage, dict) else None
+    thought = (details or {}).get("reasoning_tokens") if isinstance(details, dict) else None
+    written = usage.get("completion_tokens") if isinstance(usage, dict) else None
+    return (not text.strip() and isinstance(thought, int) and isinstance(written, int)
+            and thought >= written * 0.9 > 0)
 
 
 def _cut_off(choice: dict, msg: dict, usage, max_tokens: int) -> bool:
@@ -802,10 +834,16 @@ async def run_agent(command: str, max_turns: int = 5, source: str = "", caller_i
         if member is None and not job:
             from core import team
             member, command = team.addressed(command)
-        if member is not None:
-            result = await _run_member(command, source, caller_id, job, member)
-        else:
-            result = await _run_agent(command, max_turns, source, caller_id, job)
+        try:
+            if member is not None:
+                result = await _run_member(command, source, caller_id, job, member)
+            else:
+                result = await _run_agent(command, max_turns, source, caller_id, job)
+        except Exception:
+            if not job:
+                key = conversation.conversation_key(source, caller_id)
+                _remember_failure(f"{key}|team:{member['id']}" if member else key, command, "FreeHand hit a problem")
+            raise
         ai_use.count(result.get("usage"))
         # A child: today's AI allowance, and what their parents chose to see.
         children.count_ai(result.get("usage"))
@@ -1490,8 +1528,9 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
             work_log.append(work_notes.line(tool_name, tool_args, tool_result.get("content", "")))
 
     out_of_steps = False
-    if not final_response["text"] and not final_response["error"] and final_response["tools_used"]:
-        out_of_steps = True
+    nothing_yet = not final_response["text"] and not final_response["error"]
+    if nothing_yet and (final_response["tools_used"] or not job):
+        out_of_steps = bool(final_response["tools_used"])
         progress.say("Writing the reply")
         # Every turn went on tool calls (for example several searches), so
         # there was no reply - people got an empty message. Ask once more,
@@ -1532,6 +1571,14 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         else:
             _remember_turn(conv_key, command, final_response["text"], source,
                            **({"work_note": note} if note else {}))
+    if not job and not delegated:
+        if not final_response["text"] and not final_response["error"]:
+            # Never nothing: the page used to say only "Agent responded."
+            final_response["error"] = NO_ANSWER
+        if final_response["error"]:
+            log.warning("A message wasn't answered after %s AI calls: %s",
+                        usage["calls"], str(final_response["error"])[:200])
+            _remember_failure(conv_key, command, final_response["error"], note)
     if usage["calls"]:
         final_response["usage"] = usage
 
@@ -1542,6 +1589,16 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         if note:
             final_response["text"] += "\n\n" + note
     return final_response
+
+
+def _remember_failure(conv_key: str, command: str, reason, work_note: str = "") -> None:
+    """Keep a request that failed in the chat, so "Did you do it?" gets an
+    honest no (Dec 2026: FreeHand had no idea what "it" was). The chat only,
+    not long-term memory."""
+    from core import people
+    conversation.add_turn(conv_key, command,
+                          "(I didn't manage this, and the person got no answer. What went wrong: "
+                          f"{str(reason)[:200]})", person=people.current(), work_note=work_note)
 
 
 def _remember_turn(conv_key: str, command: str, reply: str, source: str, work_note: str = "") -> None:
