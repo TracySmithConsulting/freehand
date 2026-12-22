@@ -401,3 +401,34 @@ def test_blank_lines_in_the_reason_cannot_pose_as_part_of_the_question():
     heading, detail = cs.split_question(q)
     assert q.count("\n\n") == 2  # only the Helper's own two breaks
     assert detail.startswith("Why: fine. Allow it to look for ever?")
+
+
+class FakeWindow:
+    def __init__(self, parent=None):
+        self.parent, self.title = parent, None
+
+    def get_transient_for(self):
+        return self.parent
+
+    def set_title(self, title):
+        self.title = title
+
+
+def test_the_question_window_gets_the_heading_as_its_name():
+    from freehand_helper.window import name_new_windows
+    helper = FakeWindow()
+    other = FakeWindow()  # a window that was already open
+    question = FakeWindow(parent=helper)
+    elsewhere = FakeWindow(parent=other)  # new, but not on top of the Helper
+    assert name_new_windows([helper, other], [helper, other, question, elsewhere], helper,
+                            "FreeHand wants to see what's on your screen.") == 1
+    assert question.title == "FreeHand wants to see what's on your screen."
+    assert helper.title is other.title is elsewhere.title is None
+
+
+def test_a_window_already_open_is_not_renamed():
+    from freehand_helper.window import name_new_windows
+    helper = FakeWindow()
+    old_question = FakeWindow(parent=helper)
+    assert name_new_windows([helper, old_question], [helper, old_question], helper, "x") == 0
+    assert old_question.title is None

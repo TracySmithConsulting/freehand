@@ -26,7 +26,8 @@ built. A status window opens with focus on **Stop**, shows one line saying what 
 happening, and has **Stop** and **Resume** buttons (the one that does not apply
 is dimmed, so a screen reader says so). The question FreeHand asks before it
 looks is a modal dialog that opens with focus on **No**, so a stray Enter refuses;
-Escape is also No. Stopping while a question is open closes it. The windows use
+Escape is also No. The question's window takes its heading as its name, so a
+screen reader announces what is being asked. Stopping while a question is open closes it. The windows use
 GTK 4 and follow your desktop theme. To try them (needs `python3-gi` and
 `gir1.2-gtk-4.0`): `python3 -m freehand_helper.window`. Nothing connects to
 FreeHand yet, so no real question appears. `check_windows.py` opens them, asks one
