@@ -35,7 +35,7 @@ def _yes(answer: str) -> bool:
     return answer.strip().lower() in ("y", "yes")
 
 
-def main(argv: list | None = None, *, store: Store | None = None, ask: Callable = input,
+def _run(argv: list | None = None, *, store: Store | None = None, ask: Callable = input,
          post: Callable = post_json, say: Callable = print) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help", "help"):
@@ -96,3 +96,12 @@ def main(argv: list | None = None, *, store: Store | None = None, ask: Callable 
         return 1
     say(f'Paired with FreeHand as "{paired.settings.name}". This early version cannot connect or answer yet.')
     return 0
+
+
+def main(argv: list | None = None, *, store: Store | None = None, ask: Callable = input,
+         post: Callable = post_json, say: Callable = print) -> int:
+    try:
+        return _run(argv, store=store, ask=ask, post=post, say=say)
+    except (EOFError, KeyboardInterrupt):
+        say("\nNothing changed.")  # Ctrl+D or Ctrl+C at a question
+        return 1

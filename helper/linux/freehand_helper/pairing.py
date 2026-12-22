@@ -5,6 +5,7 @@ name for this computer and gets back a device id and a key. Same as the Windows 
 """
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -49,6 +50,8 @@ def pair(server: str, code: str, name: str, post: Callable = post_json) -> Paire
         status, reply = post(server + "/api/helper/pair", {"code": code.strip(), "name": name.strip()})
     except OSError:
         raise PairingFailed(f"Couldn't reach FreeHand at {server}. Check the address, and that FreeHand is running.")
+    except (http.client.HTTPException, ValueError):
+        raise PairingFailed(f"Something answered at {server}, but it doesn't look like FreeHand. Is that the right address?")
     if status != 200 or not reply.get("ok", True) or not reply.get("token") or not reply.get("device_id"):
         detail = reply.get("detail") or reply.get("message")
         raise PairingFailed(str(detail) if detail and status != 200 else

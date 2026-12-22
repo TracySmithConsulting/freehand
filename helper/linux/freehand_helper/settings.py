@@ -115,12 +115,18 @@ def choose_tokens(directory: Path | None = None, keyring=KeyringTokens) -> Token
 
 
 class Store:
-    """Settings and the key, kept apart."""
+    """Settings and the key, kept apart.
+
+    The key lives in one place, but both are always looked in: the desktop's secret store (the first
+    choice) and the private file. So a key saved in the file while there was no keyring is still found,
+    and cleared, when a keyring works later. A keyring that refuses or fails falls back to the file.
+    """
 
     def __init__(self, directory: Path | None = None, tokens: TokenStore | None = None):
         self.directory = directory or config_dir()
         self.path = self.directory / "settings.json"
         self.tokens = tokens or choose_tokens(self.directory)
+        self.file = self.tokens if isinstance(self.tokens, FileTokens) else FileTokens(self.directory)
 
     def load(self) -> Settings:
         try:
@@ -130,16 +136,29 @@ class Store:
             return Settings()
 
     def token(self) -> str:
-        return self.tokens.get()
+        try:
+            found = self.tokens.get()
+        except Exception:
+            found = ""
+        return found or self.file.get()
 
     def save(self, settings: Settings, token: str) -> None:
         # The key first: settings that point at a key that was never kept would look paired.
-        self.tokens.set(token)
+        try:
+            self.tokens.set(token)
+            if self.file is not self.tokens:
+                self.file.clear()  # never leave an old copy in the other place
+        except Exception:
+            self.file.set(token)  # the secret store would not keep it: the private file will
         _write_private(self.path, json.dumps({"server": settings.server, "device_id": settings.device_id,
                                               "name": settings.name}, indent=2))
 
     def forget(self) -> None:
-        """Unpair: the key and the device id go; the address stays, so pairing again is quicker."""
-        self.tokens.clear()
+        """Unpair: the key (wherever it is) and the device id go; the address stays, so pairing again is quicker."""
+        try:
+            self.tokens.clear()
+        except Exception:
+            pass
+        self.file.clear()
         current = self.load()
         _write_private(self.path, json.dumps({"server": current.server, "device_id": "", "name": current.name}, indent=2))

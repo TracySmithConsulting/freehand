@@ -19,6 +19,7 @@ NOT_ENCRYPTED = ("This address isn't encrypted (it starts with http://). Anyone 
 INTERNET_NEEDS_HTTPS = ("For a FreeHand on the internet, the address must start with https:// "
                         "(for example https://yourname.example.com).")
 NOT_AN_ADDRESS = "That doesn't look like an address. It should look like https://yourname.example.com."
+NO_PASSWORD = "Leave any user name and password out of the address. This computer's key does that job, and an address is saved in plain view."
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,8 @@ def is_home_network(url: str) -> bool:
 def check_address(text: str) -> Address:
     """Tidy what the person typed and say whether pairing with it is safe."""
     typed = (text or "").strip()
+    if any(ch.isspace() for ch in typed):
+        return Address("", REFUSE, NOT_AN_ADDRESS)  # an address never has a space or a line break in it
     if not typed or ("://" in typed and not typed.split("://", 1)[1].strip("/")):
         return Address("", REFUSE, NOT_AN_ADDRESS)  # nothing, or a scheme with no address after it
     typed = typed.rstrip("/")
@@ -78,6 +81,8 @@ def check_address(text: str) -> Address:
         host = None
     if parts.scheme not in ("http", "https") or not host or parts.path not in ("", "/") or parts.query:
         return Address("", REFUSE, NOT_AN_ADDRESS)
+    if parts.username is not None or parts.password is not None:
+        return Address("", REFUSE, NO_PASSWORD)
     if parts.scheme == "https" or is_this_computer(typed):
         return Address(typed, OK)
     if is_home_network(typed):

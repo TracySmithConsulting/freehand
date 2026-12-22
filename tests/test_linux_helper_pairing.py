@@ -440,3 +440,82 @@ def test_the_whole_command_against_the_real_freehand(real_freehand, tmp_path):
     code = real_freehand.new_code()
     assert r.run("pair", "--server", "http://localhost", "--code", code, "--name", "Linux laptop") == 0
     assert r.store.load().name == "Linux laptop" and real_freehand.hub.device_for_token(r.store.token())
+
+
+# --- Tracy's review of this pull request ---------------------------------------
+
+def test_an_address_with_a_space_in_it_is_not_an_address():
+    for typed in ("my server", "https://my server", "https://host.example.com/ x", "https://a.example.com\nb"):
+        assert address.check_address(typed).verdict == address.REFUSE
+
+
+def test_a_password_in_the_address_is_refused_not_saved():
+    for typed in ("https://user:pass@host.example.com", "https://user@host.example.com", "user:pass@host.example.com"):
+        checked = address.check_address(typed)
+        assert checked.verdict == address.REFUSE and checked.message == address.NO_PASSWORD and checked.url == ""
+
+
+def test_something_that_is_not_a_web_server_gets_a_plain_message():
+    import http.client
+
+    for oops in (http.client.BadStatusLine("garbage"), http.client.InvalidURL("nonnumeric port"), ValueError("unknown url type")):
+        def post(url, body, oops=oops):
+            raise oops
+
+        with pytest.raises(pairing.PairingFailed) as caught:
+            pairing.pair("https://f.example.com", "734-219", "Laptop", post)
+        assert "doesn't look like FreeHand" in str(caught.value)
+
+
+def test_a_keyring_that_refuses_the_key_falls_back_to_the_private_file(tmp_path):
+    class Refuses(KeyringTokens):
+        def set(self, token):
+            raise RuntimeError("GLib.Error: the keyring said no")
+
+    store = Store(tmp_path, Refuses(FakeSecret()))
+    store.save(Settings("https://f.example.com", "ab12cd", "Laptop"), "TOKEN-SECRET-123")
+    assert store.token() == "TOKEN-SECRET-123" and store.load().paired  # kept, and not half paired
+    assert (tmp_path / "token").read_text().strip() == "TOKEN-SECRET-123"
+
+
+def test_a_key_saved_in_the_file_is_found_and_cleared_when_a_keyring_works_later(tmp_path):
+    FileTokens(tmp_path).set("OLD-KEY")  # saved earlier, when there was no keyring
+    (tmp_path / "settings.json").write_text('{"server": "https://f.example.com", "device_id": "ab12cd", "name": "L"}')
+    store = Store(tmp_path, KeyringTokens(FakeSecret()))
+    assert store.token() == "OLD-KEY"  # still found, so status says paired
+    store.forget()
+    assert store.token() == "" and not (tmp_path / "token").exists()  # unpair cleared both places
+
+
+def test_a_new_key_in_the_keyring_removes_an_old_copy_in_the_file(tmp_path):
+    FileTokens(tmp_path).set("OLD-KEY")
+    store = Store(tmp_path, KeyringTokens(FakeSecret()))
+    store.save(Settings("https://f.example.com", "ab12cd", "L"), "NEW-KEY")
+    assert store.token() == "NEW-KEY" and not (tmp_path / "token").exists()
+
+
+def test_a_keyring_that_fails_to_read_or_clear_does_not_stop_the_file_being_used(tmp_path):
+    class Broken(KeyringTokens):
+        def get(self):
+            raise RuntimeError("locked")
+
+        def clear(self):
+            raise RuntimeError("locked")
+
+    FileTokens(tmp_path).set("FILE-KEY")
+    store = Store(tmp_path, Broken(FakeSecret()))
+    assert store.token() == "FILE-KEY"
+    store.forget()
+    assert store.token() == ""
+
+
+def test_ctrl_d_or_ctrl_c_at_a_question_ends_politely(tmp_path):
+    for stop in (EOFError(), KeyboardInterrupt()):
+        r = Run(tmp_path)
+
+        def ask(prompt, stop=stop):
+            raise stop
+
+        r.ask = ask
+        assert r.run("pair") == 1 and "Nothing changed" in r.out
+        assert not r.store.load().paired

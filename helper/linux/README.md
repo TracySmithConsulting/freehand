@@ -24,7 +24,9 @@ plain `http://` only for this computer, or for another computer on your home
 network after a plain "are you sure" (the answer is No unless you say yes);
 never over the internet. The computer's key is kept in GNOME Keyring where
 there is one, and otherwise in a file that only your user can read
-(`~/.config/freehand-helper/`). It is never printed.
+(`~/.config/freehand-helper/`); if the keyring refuses the key, the file is used
+instead, and `unpair` clears both places. It is never printed. An address with a
+space, or with a user name or password in it, is refused.
 
 Pairing needs only what Ubuntu already has (Python, and `python3-gi` for the
 keyring). Connecting will also need `python3-aiohttp`.
