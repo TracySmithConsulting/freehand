@@ -100,3 +100,9 @@ class Consent:
         if self._allowed:
             return "FreeHand is helping: it can see your screen for this session. Press Stop at any time."
         return ("Ready. FreeHand will ask you before it looks at anything. " + connection).strip()
+
+
+def split_question(question: str) -> tuple[str, str]:
+    """The heading and the rest, for a dialog with a heading and a detail text."""
+    heading, _, detail = question.partition("\n\n")
+    return heading.strip(), detail.strip()

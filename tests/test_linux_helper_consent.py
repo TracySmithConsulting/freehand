@@ -327,3 +327,31 @@ def test_a_socket_left_behind_by_a_crash_is_cleared_away(short_path):
         assert control.send("status", short_path) == "back"
     finally:
         server.close()
+
+
+# --- the window's pure parts ---------------------------------------------------
+
+def test_the_question_splits_into_a_heading_and_a_detail():
+    heading, detail = cs.split_question(cs.look_question("To read the page."))
+    assert heading == "FreeHand wants to see what's on your screen."
+    assert detail.startswith("Why: To read the page.") and detail.endswith("with the Stop button.")
+
+
+def test_a_question_with_no_detail_still_splits():
+    assert cs.split_question("Only a heading.") == ("Only a heading.", "")
+
+
+def test_the_window_module_loads_without_gtk(monkeypatch):
+    import builtins
+    real = builtins.__import__
+
+    def refuse_gi(name, *a, **k):
+        if name == "gi":
+            raise ImportError("no gi")
+        return real(name, *a, **k)
+
+    from freehand_helper import window
+    monkeypatch.setattr(builtins, "__import__", refuse_gi)
+    with pytest.raises(window.GtkUnavailable) as caught:
+        window.load_gtk()
+    assert "python3-gi" in str(caught.value)
