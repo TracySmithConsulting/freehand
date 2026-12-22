@@ -7,7 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.45] — 2026-12-22
+
+The short version is in the
+[release notes](https://github.com/TracySmithConsulting/freehand/releases/tag/v0.1.45).
+
 ### Fixed
+
+- **FreeHand no longer stalls while another part of it is stopped or
+  starting.** Opening the page could hold everyone up for 4 to 12 seconds
+  while it looked for OpenConnector or the WhatsApp part.
+- **One person's request no longer makes everyone else wait.** Using a
+  connected app such as Gmail, asking for a yes in Telegram, Slack or
+  WhatsApp, a tool used over MCP, and every message to the AI could each stop
+  FreeHand for everyone until the other service answered.
+- **Notifications that are on no longer show as off** just after the browser
+  was started.
 
 - **Mac test checks no longer block a merge when GitHub has no free Mac.**
   Since late November, a Mac test job was sometimes "cancelled" after 15
@@ -151,15 +166,6 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   of FreeHand's page, as anywhere else. While a hosted FreeHand is stopped
   or starting, its address now says so in plain words, instead of showing an
   empty page.
-- **FreeHand no longer stalls while another part of it is stopped or
-  starting.** Opening the page could hold everyone up for 4 to 12 seconds
-  while it looked for OpenConnector or the WhatsApp part.
-- **One person's request no longer makes everyone else wait.** Using a
-  connected app such as Gmail, asking for a yes in Telegram, Slack or
-  WhatsApp, a tool used over MCP, and every message to the AI could each stop
-  FreeHand for everyone until the other service answered.
-- **Notifications that are on no longer show as off** just after the browser
-  was started.
 - **Connecting apps on a hosted FreeHand needs no password.** The `connect.`
   address only lets a finished connection come back, and the rest of it is
   closed. An app that isn't set up yet says who to ask, instead of opening a
@@ -199,7 +205,7 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   or iPad, FreeHand must be opened from its home-screen icon. Each
   notification is locked for the one device and passed through that
   device's own notification service (Google's, Apple's, Mozilla's or
-  Microsoft's), which can't read it. Not yet on a hosted FreeHand. Each
+  Microsoft's), which can't read it. Each
   person chooses which kinds they want. A parent's device is told when
   their child is waiting for a yes, and, as "Please open FreeHand about
   Lerato", when FreeHand is worried about the child. A child's own device
@@ -342,9 +348,8 @@ The first two items below reach Windows in the FreeHand app 0.6.0
   puts the files back, and going back can be undone too. Each person has
   their own folder and Linux user, so their programs can't reach anyone
   else's; children can't use it. Off until the owner switches it on in
-  Settings, where they can also give it more than its 5 GB. For now it
-  comes with FreeHand run from its source code (`compose.yml`); ready-made
-  installs get it once its image is published.
+  Settings, where they can also give it more than its 5 GB. It
+  comes with the Windows and Linux installs, and with `compose.yml`.
 
 This reaches Windows in the FreeHand app 0.6.1 (tag `helper-v0.6.1`),
 whose release also carries FreeHand.msix for the Store.
