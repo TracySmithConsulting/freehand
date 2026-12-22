@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **FreeHand never goes quiet on you.** Some AI models can spend a whole
+  answer thinking and write nothing. FreeHand asked the same model again and
+  again, for minutes, and could then show no reply at all. Now a backup model
+  answers straight away, and if nothing works, FreeHand says so, puts your
+  message back in the box and logs why.
+- **"Did you do it?" gets an honest answer.** FreeHand forgot any request that
+  had failed. Now it remembers, and says what went wrong.
+
 ## [0.1.45] — 2026-12-22
 
 The short version is in the
