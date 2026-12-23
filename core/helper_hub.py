@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import secrets
 import threading
 import time
@@ -46,16 +47,26 @@ def _path():
     return agent_config.VAULT_DIR / "helpers.json"
 
 
-def _load() -> list[dict]:
+def _read() -> Optional[list[dict]]:
+    """The paired computers, or None if the list isn't there or can't be
+    read. Hold _lock, so it's never read while it's being replaced."""
     try:
-        return json.loads(_path().read_text(encoding="utf-8")).get("devices", [])
-    except (OSError, ValueError):
-        return []
+        return json.loads(_path().read_text(encoding="utf-8"))["devices"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _load() -> list[dict]:
+    return _read() or []
 
 
 def _save(devices: list[dict]) -> None:
-    _path().parent.mkdir(parents=True, exist_ok=True)
-    _path().write_text(json.dumps({"devices": devices}, indent=2), encoding="utf-8")
+    """All or nothing: a list cut short would look like removed computers."""
+    path = _path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fresh = path.with_name(path.name + ".new")
+    fresh.write_text(json.dumps({"devices": devices}, indent=2), encoding="utf-8")
+    os.replace(fresh, path)
 
 
 def _hash(token: str) -> str:
@@ -101,21 +112,36 @@ def pair(code: str, name: str) -> dict:
     return {"ok": True, "device_id": device["id"], "token": token, "name": name}
 
 
-def device_for_token(token: str) -> Optional[dict]:
+REMOVED = 4401  # the close code that tells a Helper it was removed here
+
+
+def check_token(token: str) -> tuple[Optional[dict], bool]:
+    """(the computer with this token or None, was it removed). A Helper that
+    hears it was removed forgets its pairing, so that's only said when the
+    list was read and the computer isn't on it, never when the list is
+    missing or can't be read."""
     if not token:
-        return None
+        return None, False
+    with _lock:
+        devices = _read()
     h = _hash(token)
-    for d in _load():
+    for d in devices or []:
         if secrets.compare_digest(d.get("token_sha256", ""), h):
-            return d
-    return None
+            return d, False
+    return None, devices is not None
+
+
+def device_for_token(token: str) -> Optional[dict]:
+    return check_token(token)[0]
 
 
 def list_devices() -> list[dict]:
+    with _lock:
+        devices = _load()
     return [{"id": d["id"], "name": d["name"], "person": d.get("person", people.OWNER_ID),
              "paired_at": d.get("paired_at", ""), "last_seen": d.get("last_seen", ""),
              "connected": d["id"] in _connected}
-            for d in _load()]
+            for d in devices]
 
 
 def remove(device_id: str) -> bool:
@@ -125,9 +151,10 @@ def remove(device_id: str) -> bool:
         if len(kept) == len(devices):
             return False
         _save(kept)
-    conn = _connected.pop(device_id, None)
+    conn = _connected.get(device_id)
+    disconnected(device_id)  # anything still waiting for its answer ends now
     if conn and conn.get("close"):
-        asyncio.ensure_future(conn["close"]())
+        asyncio.ensure_future(conn["close"](REMOVED))
     return True
 
 
@@ -137,7 +164,9 @@ def connected(device: dict, send, close) -> None:
     _connected[device["id"]] = {"send": send, "close": close, "pending": {}, "since": time.time(),
                                 "person": device.get("person", people.OWNER_ID), "name": device["name"]}
     with _lock:
-        devices = _load()
+        devices = _read()
+        if devices is None:
+            return  # when it was last seen isn't worth overwriting the list for
         for d in devices:
             if d["id"] == device["id"]:
                 d["last_seen"] = _now()

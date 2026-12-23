@@ -5,6 +5,7 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 import server
 from core import agent, helper_hub
@@ -51,6 +52,75 @@ def test_pairing_codes_and_the_list_need_the_api_key():
     c = TestClient(server.app)
     assert c.post("/api/helper/pair-code").status_code == 401
     assert c.get("/api/helpers").status_code == 401
+
+
+def connect(token):
+    return TestClient(server.app).websocket_connect(
+        "/api/helper/connect", headers={"Authorization": "Bearer " + token} if token else {})
+
+
+def turned_away_before_it_opens(token):
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with connect(token):
+            pass
+    return closed.value.code != helper_hub.REMOVED
+
+
+def test_a_removed_computer_is_told_so_when_it_connects():
+    """The connection opens first: a close code before that never arrives."""
+    paired = helper_hub.pair(helper_hub.new_code()["code"], "Old PC")
+    assert helper_hub.remove(paired["device_id"])
+    with connect(paired["token"]) as ws:
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+    assert closed.value.code == 4401
+    assert helper_hub.device_now() is None
+
+
+@pytest.mark.parametrize("contents", [None, "", '{"devices": [{"id"', "[]", "{}"])
+def test_a_computer_isnt_told_it_was_removed_when_freehand_cant_read_its_list(contents):
+    """It would forget its pairing, and someone would have to pair it again."""
+    paired = helper_hub.pair(helper_hub.new_code()["code"], "Laptop")
+    if contents is None:
+        helper_hub._path().unlink()
+    else:
+        helper_hub._path().write_text(contents, encoding="utf-8")
+    assert turned_away_before_it_opens(paired["token"])
+
+
+def test_without_a_token_the_connection_never_opens():
+    helper_hub.pair(helper_hub.new_code()["code"], "Laptop")
+    assert turned_away_before_it_opens("")
+
+
+def test_removing_a_connected_computer_tells_it_and_ends_what_was_waiting():
+    async def go():
+        paired = helper_hub.pair(helper_hub.new_code()["code"], "PC")
+        sent, codes = asyncio.Event(), []
+
+        async def send(message):
+            sent.set()
+
+        async def close(code=1000):
+            codes.append(code)
+        helper_hub.connected({"id": paired["device_id"], "name": "PC"}, send, close)
+        waiting = asyncio.ensure_future(helper_hub.request(paired["device_id"], "package"))
+        await sent.wait()
+        assert helper_hub.remove(paired["device_id"])
+        return await asyncio.wait_for(waiting, 5), codes
+    out, codes = asyncio.run(go())
+    assert "disconnected" in out["error"] and codes == [4401]
+
+
+def test_the_list_is_replaced_whole_and_a_failed_save_keeps_the_old_one(monkeypatch):
+    paired = helper_hub.pair(helper_hub.new_code()["code"], "Laptop")
+
+    def full(*a):
+        raise OSError("no space left")
+    monkeypatch.setattr(helper_hub.os, "replace", full)
+    with pytest.raises(OSError):
+        helper_hub.pair(helper_hub.new_code()["code"], "Another")
+    assert helper_hub.device_for_token(paired["token"])["name"] == "Laptop"
 
 
 def test_a_wrong_token_is_turned_away():

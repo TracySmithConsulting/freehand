@@ -2697,11 +2697,16 @@ async def helper_connect(ws: WebSocket):
     from core import helper_hub
     auth = ws.headers.get("authorization", "")
     token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-    device = helper_hub.device_for_token(token)
-    if not device:
-        await ws.close(code=4401)
+    device, removed = helper_hub.check_token(token)
+    if not device and not removed:
+        await ws.close()  # before accept, so the Helper sees a 403 and keeps its pairing
         return
     await ws.accept()
+    if removed:
+        # After accept: a close code sent before it never reaches the Helper,
+        # which then kept trying instead of saying it was removed.
+        await ws.close(code=helper_hub.REMOVED)
+        return
     helper_hub.connected(device, ws.send_json, ws.close)
     await ws.send_json({"type": "welcome", "name": device["name"]})
     try:
