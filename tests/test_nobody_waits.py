@@ -193,20 +193,20 @@ def test_using_a_connected_app_holds_nobody_up(monkeypatch):
 @pytest.mark.parametrize("source", ["telegram", "slack", "whatsapp"])
 def test_asking_for_a_yes_in_a_chat_app_holds_nobody_up_and_is_still_sent(monkeypatch, source):
     from core import people, security
-    asked = []
+    asked, answered = [], threading.Event()
 
     def slow(*args, **kwargs):
-        time.sleep(0.5)
+        answered.wait(10)       # still sending when the answer is given, however slow the computer
         asked.append((args[3], kwargs["caller_id"], people.current()))
 
     monkeypatch.setattr(security, "get_current_tier", lambda: security.PermissionTier.SEMI_AUTONOMOUS)
     monkeypatch.setattr(security, "_send_external_approval", slow)
     before = people.set_current("thandi")
     try:
-        started = time.monotonic()
         result = security.intercept_action("oauth_access", "Send a mail", {}, source=source, caller_id="111")
-        assert time.monotonic() - started < 0.4 and result["status"] == "pending"
+        assert asked == [] and result["status"] == "pending"
     finally:
+        answered.set()
         people.reset(before)
     for thread in threading.enumerate():
         if thread.name == "freehand-ask":
