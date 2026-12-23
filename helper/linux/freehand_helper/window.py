@@ -153,15 +153,21 @@ class HelperWindow:
             return False
 
         self.GLib.idle_add(show)
-        done.wait()
+        while not done.wait(0.1):
+            if self.consent.closed:  # closing: the question is answered No (the dialog goes with the window)
+                return False
         return answer.get("yes", False)
 
 
 def run(store=None) -> int:
     """Open the status window and the Stop command, connect to FreeHand, and run until the window is closed."""
     from . import about, control
-    from .connection import Connection, answer
+    from .connection import Connection, answer, missing_library
     from .settings import Store
+
+    if missing_library():
+        print(missing_library())
+        return 1
 
     Gtk, GLib, _ = load_gtk()
     store = store or Store()
@@ -216,6 +222,8 @@ def run(store=None) -> int:
         connection.start()
 
     def shutdown(_app):
+        if "helper" in holder:
+            holder["helper"].consent.close()  # any open question is answered No
         if "connection" in holder:
             holder["connection"].close()
         if "server" in holder:

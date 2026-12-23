@@ -59,6 +59,11 @@ def _run(argv: list | None = None, *, store: Store | None = None, ask: Callable 
         if not (store.load().paired and store.token()):
             say("Not paired. Run: python3 -m freehand_helper pair")
             return 1
+        from .connection import missing_library
+        missing = missing_library()
+        if missing:
+            say(missing)
+            return 1
         from .window import GtkUnavailable, run
         try:
             return run(store)

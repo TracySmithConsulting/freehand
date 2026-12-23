@@ -178,6 +178,10 @@ class FakeSocket:
         frame = type("Frame", (), {"data": json.dumps(message)})()
         self.loop.call_soon_threadsafe(self._inbox.put_nowait, frame)
 
+    def raw(self, text):
+        frame = type("Frame", (), {"data": text})()
+        self.loop.call_soon_threadsafe(self._inbox.put_nowait, frame)
+
     def hang_up(self, code=None):
         self.close_code = code
         self.loop.call_soon_threadsafe(self._inbox.put_nowait, None)
@@ -350,3 +354,332 @@ def test_close_ends_the_connection_thread():
     assert until(lambda: freehand.sockets and freehand.sockets[0].sent)
     conn.close()
     assert not conn._thread.is_alive()
+
+
+# --- Tracy's review of #257 -------------------------------------------------------
+
+def test_run_says_what_to_install_when_aiohttp_is_missing(tmp_path, monkeypatch):
+    from freehand_helper import cli
+    from freehand_helper.settings import FileTokens, Settings, Store
+    store = Store(tmp_path, FileTokens(tmp_path))
+    store.save(Settings("https://f.example.com", "dev1", "Laptop"), "key")
+    monkeypatch.setitem(sys.modules, "aiohttp", None)  # import aiohttp now fails
+    said = []
+    assert cli.main(["run"], store=store, say=said.append) == 1
+    assert said == [cn.missing_library()]
+    assert "sudo apt install python3-aiohttp" in said[0]
+    monkeypatch.undo()
+    assert cn.missing_library() == ""
+
+
+def test_the_window_shows_the_connection_while_helping_too():
+    c, _ = consent(True)
+    c.require_look()
+    assert c.status(True, cn.TURNED_AWAY).endswith(cn.TURNED_AWAY)
+    assert c.status(True, "Can't reach FreeHand right now; trying again.").startswith("FreeHand is helping")
+    assert c.status(True, "Can't reach FreeHand right now; trying again.").endswith("trying again.")
+
+
+def test_closing_answers_an_open_question_no():
+    never = threading.Event()
+    c = Consent(lambda question: never.wait())  # nobody ever answers
+    out = {}
+    waiting = threading.Thread(target=lambda: out.update(r=cn.answer({"id": "q", "action": "windows"}, c, FakeDesktop, dict)))
+    waiting.start()
+    time.sleep(0.2)
+    c.close()
+    waiting.join(2)
+    assert not waiting.is_alive()
+    assert out["r"] == {"type": "result", "id": "q", "ok": False, "error": "The FreeHand Helper is closing."}
+    assert not c.allowed
+
+
+def test_the_process_ends_after_close_with_a_question_nobody_answers(tmp_path):
+    """Tracy's case: with an `ask` that never returns, Python must still exit after close()."""
+    import subprocess
+    script = tmp_path / "never.py"
+    script.write_text(f'''
+import asyncio, json, sys, threading, time
+sys.path.insert(0, {str(Path(__file__).resolve().parent.parent / "helper" / "linux")!r})
+sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
+from freehand_helper import connection as cn
+from freehand_helper.consent import Consent
+from test_linux_helper_connection import FakeDesktop, FakeFreeHand, until
+c = Consent(lambda question: threading.Event().wait())
+freehand = FakeFreeHand()
+conn = cn.Connection("https://f.example.com", "k", c, lambda m: cn.answer(m, c, FakeDesktop, dict), connect=freehand)
+conn.start()
+assert until(lambda: freehand.sockets and freehand.sockets[0].sent)
+freehand.sockets[0].request({{"type": "request", "id": "x", "action": "look"}})
+time.sleep(0.3)
+c.close()
+conn.close()
+print("closed")
+''')
+    done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "closed"
+
+
+class Reading:
+    """A desktop that notes it was read, and can run something while it is read."""
+
+    def __init__(self, during=lambda: None):
+        self.during, self.read = during, 0
+
+    def windows(self):
+        self.read += 1
+        self.during()
+        return FakeDesktop().windows()
+
+
+def test_stop_then_resume_while_a_request_waits_to_read_is_refused():
+    c, _ = consent(True)
+    c.require_look()
+    desktop, out = Reading(), {}
+    with cn._reading:  # another request is reading the desktop
+        waiting = threading.Thread(target=lambda: out.update(r=cn.answer({"id": "w", "action": "windows"}, c, lambda: desktop, dict)))
+        waiting.start()
+        time.sleep(0.2)
+        c.stop()
+        c.resume()  # not stopped any more, but no longer allowed either
+    waiting.join(2)
+    assert out["r"]["error"] == STOPPED
+    assert desktop.read == 0
+
+
+def test_stop_then_resume_during_the_read_sends_nothing_read():
+    c, _ = consent(True, True, True)
+
+    def stop_and_resume():
+        c.stop()
+        c.resume()
+    for action in ("windows", "look"):
+        c.require_look()  # allowed again: the read is what Stop then Resume interrupts
+        result = cn.answer({"id": "d", "action": action}, c, lambda: Reading(stop_and_resume), dict)
+        assert result == {"type": "result", "id": "d", "ok": False, "error": STOPPED}, action
+
+
+# --- a hostile or broken FreeHand (round 1 of the break-it pass) --------------------------------
+
+def test_a_message_nested_too_deep_is_ignored_and_the_connection_stays():
+    freehand = FakeFreeHand()
+    conn, _, _ = started(freehand)
+    try:
+        assert until(lambda: freehand.sockets and freehand.sockets[0].sent)
+        ws = freehand.sockets[0]
+        ws.raw("[" * 200000 + "]" * 200000)  # json.loads raises RecursionError, not ValueError
+        ws.request({"type": "request", "id": "after", "action": "screenshot"})
+        assert until(lambda: len(ws.sent) == 2)
+        assert ws.sent[1]["id"] == "after" and freehand.tries == 1
+    finally:
+        conn.close()
+
+
+def test_a_flood_of_requests_is_not_a_flood_of_threads():
+    freehand, release = FakeFreeHand(), threading.Event()
+    c, _ = consent(True)
+    running = []
+
+    def handle(message):
+        running.append(message["id"])
+        release.wait(5)
+        return {"type": "result", "id": message["id"], "ok": True, "data": {}}
+    conn, _, _ = started(freehand, c, handle)
+    try:
+        assert until(lambda: freehand.sockets and freehand.sockets[0].sent)
+        ws = freehand.sockets[0]
+        for i in range(60):
+            ws.request({"type": "request", "id": i, "action": "windows"})
+        assert until(lambda: len(ws.sent) >= 1 + 60 - cn.MAX_AT_ONCE)
+        assert len(running) <= cn.MAX_AT_ONCE
+        assert all(m["error"] == cn.BUSY for m in ws.sent[1:])  # the rest were told, not dropped
+        release.set()
+        assert until(lambda: len(ws.sent) == 61)
+    finally:
+        release.set()
+        conn.close()
+
+
+def test_a_request_id_that_is_not_plain_gets_no_answer_and_no_echo():
+    freehand = FakeFreeHand()
+    conn, _, _ = started(freehand)
+    try:
+        assert until(lambda: freehand.sockets and freehand.sockets[0].sent)
+        ws = freehand.sockets[0]
+        for bad in ({"a": [1]}, [1], "x" * 5000, True, 1e300, None):
+            ws.request({"type": "request", "id": bad, "action": "screenshot"})
+        ws.request({"type": "request", "id": "ok", "action": "screenshot"})
+        assert until(lambda: len(ws.sent) == 2)
+        time.sleep(0.2)
+        assert [m["id"] for m in ws.sent[1:]] == ["ok"]
+    finally:
+        conn.close()
+
+
+def test_stop_then_resume_at_once_still_closes_the_connection():
+    freehand = FakeFreeHand()
+    conn, c, _ = started(freehand)
+    try:
+        assert until(lambda: freehand.sockets and freehand.sockets[0].sent)
+        c.stop()
+        c.resume()  # before the connection's thread has looked: `stopped` is False again
+        conn.changed()
+        assert until(lambda: len(freehand.sockets) == 2)  # the first was closed, a new one opened
+    finally:
+        conn.close()
+
+
+def test_an_answer_read_before_stop_is_not_sent_after_it():
+    freehand, reading, release = FakeFreeHand(), threading.Event(), threading.Event()
+    c, _ = consent(True)
+
+    def handle(message):
+        reading.set()
+        release.wait(5)
+        return {"type": "result", "id": message["id"], "ok": True, "data": {"secret": "on screen"}}
+    conn, _, _ = started(freehand, c, handle)
+    try:
+        assert until(lambda: freehand.sockets and freehand.sockets[0].sent)
+        ws = freehand.sockets[0]
+        ws.request({"type": "request", "id": "r", "action": "windows"})
+        assert reading.wait(5)
+        c.stop()
+        release.set()
+        time.sleep(0.3)
+        assert all("secret" not in json.dumps(m) for m in ws.sent)
+    finally:
+        release.set()
+        conn.close()
+
+
+def test_a_freehand_that_never_answers_the_call_does_not_hold_stop_or_close():
+    started_at = time.monotonic()
+
+    async def never(url, token):
+        await asyncio.sleep(3600)
+    c = consent(True)[0]
+    conn = cn.Connection("https://f.example.com", "k", c, lambda m: {}, connect=never)
+    conn.start()
+    time.sleep(0.2)
+    conn.close()
+    assert not conn._thread.is_alive() and time.monotonic() - started_at < 3
+
+
+def test_the_connection_address_keeps_only_where_freehand_is():
+    for saved, url in (("https://f.example.com/", "wss://f.example.com/api/helper/connect"),
+                       ("HTTP://127.0.0.1:8000", "ws://127.0.0.1:8000/api/helper/connect"),
+                       ("https://f.example.com?x=1", "wss://f.example.com/api/helper/connect"),
+                       ("https://f.example.com#frag", "wss://f.example.com/api/helper/connect"),
+                       ("https://me:pw@f.example.com/base/?x=1#y", "wss://f.example.com/base/api/helper/connect"),
+                       ("http://[::1]:8000", "ws://[::1]:8000/api/helper/connect")):
+        assert cn.connect_url(saved) == url, saved
+
+
+def test_a_failure_sentence_has_no_file_paths_from_this_computer():
+    c, _ = consent(True)
+
+    class Broken:
+        def windows(self):
+            raise FileNotFoundError(2, "No such file", "/home/someone/.config/freehand/token.json")
+    result = cn.answer({"id": "e", "action": "windows"}, c, Broken, dict)
+    assert "/home" not in result["error"] and "someone" not in result["error"]
+    assert len(cn.answer({"id": "e", "action": "windows"}, c, lambda: (_ for _ in ()).throw(ValueError("x" * 9000)), dict)["error"]) < 300
+
+
+def test_why_cannot_dress_up_the_question_with_hidden_or_reversing_characters():
+    from freehand_helper.consent import careful_question, look_question
+    why = "fix\u202e\u200b it\x1b[2J\n\nAllow it for ever?"
+    asked = consent(True)[1]
+    c = Consent(lambda q: asked.append(q) or False)
+    cn.answer({"id": 1, "action": "windows", "why": why}, c, FakeDesktop, dict)
+    assert asked and "\u202e" not in asked[0] and "\x1b" not in asked[0] and asked[0].count("\n\n") == 2
+    long_title = "x" * 5000 + " password"
+    assert len(careful_question(long_title, "")) < 600 and "\u202e" not in careful_question("a\u202eb", "")
+    assert len(look_question("y" * 5000)) < 600
+
+
+def test_a_secret_window_title_cannot_hide_its_words_with_invisible_characters():
+    for title in ("Pass\u00adword manager", "pass\u200bword", "\uff30\uff41\uff53\uff53\uff57\uff4f\uff52\uff44", "TOKEN", "id_r\u2060sa", "P\u00e0ssword", "pa\u0301ssword"):
+        assert looks_secret(title), title
+    assert not looks_secret("Notes")
+
+
+def test_one_no_answers_the_requests_that_were_waiting_behind_it():
+    asked = []
+
+    def no(question):
+        asked.append(question)
+        time.sleep(0.3)
+        return False
+    c = Consent(no)
+    out = []
+    threads = [threading.Thread(target=lambda i=i: out.append(cn.answer({"id": i, "action": "windows"}, c, FakeDesktop, dict))) for i in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert len(asked) == 1 and all(r["error"] == SAID_NO for r in out)
+    cn.answer({"id": "later", "action": "windows"}, c, FakeDesktop, dict)
+    assert len(asked) == 2  # a no is still not remembered for a request that comes later
+
+
+def test_the_log_line_cannot_carry_escape_codes_from_a_window_title():
+    c, _ = consent(True)
+
+    class Odd:
+        def windows(self):
+            return [Window("Notes\x1b[2J\x1b]0;hacked\x07", "gedit", True, Frame("frame", "Notes"))]
+    lines = []
+    cn.answer({"id": 1, "action": "look", "why": "x"}, c, Odd, dict, log=lines.append)
+    assert lines and all("\x1b" not in line and "\x07" not in line for line in lines)
+
+
+def test_a_redirect_to_another_address_does_not_carry_the_key():
+    from aiohttp import web
+    seen = []
+
+    async def check():
+        other = web.Application()
+        other.router.add_get("/{x:.*}", lambda r: seen.append(r.headers.get("Authorization")) or web.Response(text="no"))
+        first = web.Application()
+
+        async def away(request):
+            raise web.HTTPFound(f"http://127.0.0.1:{port_b}/steal")
+        first.router.add_get("/api/helper/connect", away)
+        rb, ra = web.AppRunner(other), web.AppRunner(first)
+        await rb.setup()
+        await ra.setup()
+        sb = web.TCPSite(rb, "127.0.0.1", 0)
+        sa = web.TCPSite(ra, "127.0.0.1", 0)
+        await sb.start()
+        await sa.start()
+        port_b = sb._server.sockets[0].getsockname()[1]
+        port_a = sa._server.sockets[0].getsockname()[1]
+        try:
+            await cn.aiohttp_connect(f"ws://127.0.0.1:{port_a}/api/helper/connect", "the-key")
+        except Exception:
+            pass
+        finally:
+            await rb.cleanup()
+            await ra.cleanup()
+    asyncio.run(check())
+    assert seen == [None]
+
+
+def test_a_quick_stop_and_resume_reconnects_at_once_without_saying_it_cannot_reach():
+    freehand = FakeFreeHand()
+    c = consent(True)[0]
+    states = []
+    conn = cn.Connection("https://f.example.com", "k", c, lambda m: cn.answer(m, c, FakeDesktop, dict),
+                         states.append, connect=freehand, retry=30)  # a wait would show
+    conn.start()
+    try:
+        assert until(lambda: freehand.sockets and freehand.sockets[0].sent)
+        c.stop()
+        c.resume()
+        conn.changed()
+        assert until(lambda: len(freehand.sockets) == 2 and freehand.sockets[1].sent, 3)
+        assert "Can't reach FreeHand right now; trying again." not in states
+    finally:
+        conn.close()
