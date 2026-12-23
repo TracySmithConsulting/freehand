@@ -10,9 +10,9 @@ owner, or members). On top of everything a member can't do
   reading, or writing a document in the child's own folder, needs a
   parent's yes, at any permission level. The child can cancel it but
   never approve it, and an unanswered one is never done.
-- **Quiet hours:** no answers between, say, 21:00 and 06:00 (their time),
-  scheduled jobs included.
-- **A daily message limit.**
+- **Quiet hours:** no answers between, say, 21:00 and 06:00 (their time).
+  A scheduled job waits until they end (``job_waits_until``).
+- **A daily message limit.** Scheduled jobs don't count towards it.
 - **Guidance for the AI,** for the child's age. It helps, but AI models
   can be talked round, which is why the limits above come first.
 
@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 ROLE = "child"
@@ -219,6 +219,38 @@ def in_quiet_hours(child_id: str, now: Optional[datetime] = None) -> bool:
     return start <= minute < end if start < end else (minute >= start or minute < end)
 
 
+def _quiet_until(child_id: str, now: Optional[datetime] = None) -> Optional[datetime]:
+    """When the quiet hours it is now end (their time), or None."""
+    if not in_quiet_hours(child_id, now):
+        return None
+    t, end = _local_now(now), _minutes(rules(child_id)["quiet_hours"]["to"])
+    until = t.replace(hour=end // 60, minute=end % 60, second=0, microsecond=0)
+    return until if until > t else until + timedelta(days=1)
+
+
+def job_waits_until(person_id: str, uses_ai: bool, now: Optional[datetime] = None) -> Optional[datetime]:
+    """When a scheduled job of theirs that's due now may run, or None for
+    now (and for anyone who isn't a child). It waits for quiet hours to
+    end, and one that uses AI also for tomorrow's allowance."""
+    if not is_child(person_id):
+        return None
+    until = _quiet_until(person_id, now)
+    if until is None and uses_ai and allowance_left(person_id, now) == 0:
+        until = (_local_now(now) + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        until = _quiet_until(person_id, until) or until
+    return until.astimezone(timezone.utc) if until else None
+
+
+def quiet_note(next_run: Optional[str], person_id: Optional[str] = None) -> str:
+    """Said when a child sets up a job for a time in their quiet hours."""
+    from core import people
+    person_id = person_id or people.current()
+    if not next_run or not is_child(person_id):
+        return ""
+    until = _quiet_until(person_id, datetime.fromisoformat(next_run))
+    return f"That's in quiet hours, so it waits until {until:%H:%M}, when they end." if until else ""
+
+
 def _conn() -> sqlite3.Connection:
     from core import database
     conn = sqlite3.connect(str(database.DB_PATH), timeout=10)
@@ -241,9 +273,10 @@ def messages_today(child_id: str, now: Optional[datetime] = None) -> int:
     return row[0] if row else 0
 
 
-def refusal(child_id: Optional[str] = None, now: Optional[datetime] = None) -> Optional[str]:
+def refusal(child_id: Optional[str] = None, now: Optional[datetime] = None, job: bool = False) -> Optional[str]:
     """Why FreeHand won't answer this child now, or None. A message that's
-    answered is counted for today (count_message)."""
+    answered is counted for today (count_message). A scheduled job isn't a
+    message, so the daily message limit isn't for it."""
     from core import people
     child_id = child_id or people.current()
     if not is_child(child_id):
@@ -252,10 +285,10 @@ def refusal(child_id: Optional[str] = None, now: Optional[datetime] = None) -> O
     if in_quiet_hours(child_id, now):
         return (f"It's quiet time now, so FreeHand is resting until {r['quiet_hours']['to']}. "
                 "Ask again then!")
-    if messages_today(child_id, now) >= r["daily_messages"]:
+    if not job and messages_today(child_id, now) >= r["daily_messages"]:
         return (f"That's all {r['daily_messages']} of today's messages, so FreeHand is resting until "
                 f"tomorrow. If you need more, ask {_names(r['parents'])}.")
-    if r["daily_ai"] and ai_today(child_id, now) >= r["daily_ai"]:
+    if allowance_left(child_id, now) == 0:
         return ("That's all of today's AI allowance, so FreeHand is resting until tomorrow. "
                 f"If you need more, ask {_names(r['parents'])}.")
     return None
@@ -431,6 +464,12 @@ def count_ai(usage: Optional[dict], child_id: Optional[str] = None, now: Optiona
             conn.close()
     except sqlite3.Error:
         pass  # counting must never break a reply
+
+
+def allowance_left(child_id: str, now: Optional[datetime] = None) -> Optional[int]:
+    """How much of today's AI allowance is left, in tokens; None if no cap."""
+    cap = rules(child_id)["daily_ai"]
+    return max(0, cap - ai_today(child_id, now)) if cap else None
 
 
 def allowance_used(child_id: str, now: Optional[datetime] = None) -> Optional[int]:

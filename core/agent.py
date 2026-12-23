@@ -827,10 +827,11 @@ async def run_agent(command: str, max_turns: int = 5, source: str = "", caller_i
             return {"text": conversation.FRESH_WORDS, "tools_used": [], "error": None, "new_chat": True}
         # A member's monthly limit on AI (core/ai_use.py): over it, no AI call.
         from core import ai_use, children
-        over = children.refusal() or ai_use.refusal()  # a child's quiet hours and daily limit too
+        over = children.refusal(job=job) or ai_use.refusal()  # a child's quiet hours and daily limit too
         if over:
             return {"text": over, "tools_used": [], "error": None, "over_limit": True}
-        children.count_message()
+        if not job:
+            children.count_message()
         if member is None and not job:
             from core import team
             member, command = team.addressed(command)

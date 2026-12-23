@@ -336,6 +336,10 @@ def run_tool(args: dict, source: str = "", caller_id: str = "") -> str:
                                     kind=job["kind"], action=job["action"], run_at=job["run_at"],
                                     team_member=job["team_member"])
     summary = describe(created["cron_schedule"], created["next_run"], tz=tz)
+    from core import children
+    quiet = children.quiet_note(created["next_run"])
+    if quiet:
+        summary += f". {quiet.rstrip('.')}"
     free = job["kind"] != "think"
     note = {"do": "Free, no AI needed."}.get(job["kind"]) or cost(job["kind"], job["action"])
     if job["kind"] == "check":
