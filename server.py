@@ -1441,10 +1441,11 @@ def _console_auto_key_allowed(request: Request) -> bool:
       (Sec-Fetch-Site / Origin), so another site can't ask for it.
       Browsers also stop other sites reading the answer (no CORS);
     - nothing in front of FreeHand passed the request on from another
-      device (_PASSED_ON_HEADERS).
-    FreeHand's port is bound to 127.0.0.1 in compose, so other machines
-    can't reach it at all. Expose it further and set
-    FREEHAND_CONSOLE_AUTO_KEY=0.
+      device (_PASSED_ON_HEADERS);
+    - the connection itself started on this computer
+      (core/other_devices.py, from_this_computer). The checks above stop
+      other web pages, but a program on another device can say anything.
+    Whoever is refused on their own computer runs ``freehand sign-in``.
     """
     import os as _os
     if _os.environ.get("FREEHAND_CONSOLE_AUTO_KEY", "1").strip().lower() in ("0", "false", "no", "off"):
@@ -1468,7 +1469,8 @@ def _console_auto_key_allowed(request: Request) -> bool:
     origin = request.headers.get("origin", "").strip().lower()
     if origin and origin not in (f"http://{host}", f"https://{host}"):
         return False
-    return True
+    from core import other_devices
+    return other_devices.from_this_computer(request)
 
 
 @app.get("/api/console-key")

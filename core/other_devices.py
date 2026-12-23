@@ -113,6 +113,41 @@ def listening_beyond_this_computer() -> Optional[bool]:
     return where not in ("127.0.0.1", "localhost", "::1")
 
 
+def _docker_host() -> str:
+    """Inside Docker: the address this computer's own connections come from
+    (the way out of the container), or ""."""
+    try:
+        with open("/proc/net/route", encoding="ascii") as f:
+            rows = [line.split() for line in f.readlines()[1:]]
+        for row in rows:
+            if len(row) > 2 and row[1] == "00000000" and row[2] != "00000000":
+                return socket.inet_ntoa(bytes.fromhex(row[2])[::-1])
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+def from_this_computer(request) -> bool:
+    """Did this connection start on the computer FreeHand runs on?
+
+    Told by where it really comes from. Anything the request says about
+    itself (Host, Origin, Sec-Fetch-Site) can be made up by a program on
+    another device. In Docker, this computer's connections come from the
+    container's way out, but with Docker Desktop so do other devices', so
+    there the answer is yes only while FreeHand is closed to the network.
+    """
+    from core import folders
+    try:
+        peer = ipaddress.ip_address((request.client.host if request.client else "").split("%")[0])
+    except ValueError:
+        return False
+    peer = getattr(peer, "ipv4_mapped", None) or peer
+    if peer.is_loopback:
+        return True
+    return (folders.in_docker() and str(peer) == _docker_host()
+            and listening_beyond_this_computer() is False)
+
+
 def network_addresses() -> list[str]:
     """This computer's addresses on the home or office network (IPv4)."""
     found: list[str] = []
