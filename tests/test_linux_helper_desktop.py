@@ -4,7 +4,7 @@
 `look` and the adapter's own rules (what it hides, what it never reads), using
 small fakes for AT-SPI.
 """
-import os
+import io
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -339,7 +339,20 @@ def test_ordinary_programs_stay_even_when_gjs_runs_them():
     assert not atspi.is_desktop_part("", [])  # nothing could be read: kept, not hidden
 
 
-def test_a_process_s_parts_are_read_from_proc():
-    executable, args = atspi.process_parts(os.getpid())
-    assert os.path.basename(executable).startswith("python") and args and "pytest" in " ".join(args)
-    assert atspi.process_parts(2 ** 30) == ("", [])  # no such process
+def test_a_process_s_parts_are_read_from_proc(monkeypatch):
+    # A stand-in for /proc, so this runs on Windows and Mac too.
+    def readlink(path):
+        if path != "/proc/42/exe":
+            raise FileNotFoundError(path)
+        return "/usr/bin/gjs-console"
+
+    def fake_open(path, mode="r"):
+        if path != "/proc/42/cmdline":
+            raise FileNotFoundError(path)
+        assert mode == "rb"
+        return io.BytesIO(b"gjs\0-m\0/usr/share/caf\xe9/app.js\0")
+
+    monkeypatch.setattr(atspi.os, "readlink", readlink)
+    monkeypatch.setattr(atspi, "open", fake_open, raising=False)
+    assert atspi.process_parts(42) == ("/usr/bin/gjs-console", ["gjs", "-m", "/usr/share/caf\ufffd/app.js"])
+    assert atspi.process_parts(43) == ("", [])  # no such process
