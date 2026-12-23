@@ -3,14 +3,38 @@
 **Early, and not usable yet.** This is the start of a Helper for Ubuntu
 GNOME, built in small steps (see the
 [design note](../../docs/design/linux-helper.md)). It has not been tried by
-anyone using a screen reader, and it cannot be installed or run yet. When it
-can, this page will say so, and so will FreeHand's own pages.
+anyone using a screen reader, and it has no installer yet: it runs from this
+folder. When it is ready for people to use, this page will say so, and so will
+FreeHand's own pages.
 
 ## What is here so far
 
+Stage 1, piece two (second half): **connecting and answering**. Once paired,
+
+```
+python3 -m freehand_helper run
+```
+
+opens the Helper's window and connects to FreeHand (`freehand_helper/connection.py`),
+as the Windows Helper does: one connection that the Helper opens and keeps open,
+with nothing on this computer opened to the network. It answers `windows`,
+`look` and `about`, and asks you before FreeHand looks at anything. Before it
+reads a window whose title or program looks like it holds passwords or secret
+keys (a password manager, a `.env` file, a key file, recovery codes), it asks
+again about that window, with a warning, even if looking was already allowed;
+that yes is for one look only. When it
+connects it tells FreeHand it is a Linux computer and what it can do
+(`{"type": "hello", "os": "linux", "can": ["windows", "look", "about"]}`; FreeHand
+does not use this yet). Anything else gets a plain sentence FreeHand can pass on,
+such as "This Linux Helper can only look for now. Clicking and typing come later."
+After a drop it tries again every 5 seconds. If FreeHand turns this computer away
+(it was removed there, for example), the window says so and tells you to pair
+again, and the Helper tries only once a minute. **Stop** closes the connection and
+**Resume** opens it again. Closing the window ends it. It needs `python3-aiohttp`
+(`sudo apt install python3-aiohttp`), the same library FreeHand itself uses.
+
 Stage 1, piece two (first half): **pairing**. You can pair this computer with a
-FreeHand and see or undo that. It cannot connect or answer yet; that is the
-next pull request. Run these from this folder (`helper/linux`):
+FreeHand and see or undo that. Run these from this folder (`helper/linux`):
 
 ```
 python3 -m freehand_helper pair      # asks for FreeHand's address and the code it shows
@@ -29,7 +53,7 @@ instead, and `unpair` clears both places. It is never printed. An address with a
 space, or with a user name or password in it, is refused.
 
 Pairing needs only what Ubuntu already has (Python, and `python3-gi` for the
-keyring). Connecting will also need `python3-aiohttp`.
+keyring).
 
 
 Stage 1, piece four (first half): **who is in charge**. `freehand_helper/consent.py`
@@ -53,8 +77,7 @@ looks is a modal dialog that opens with focus on **No**, so a stray Enter refuse
 Escape is also No. The question's window takes its heading as its name, so a
 screen reader announces what is being asked. Stopping while a question is open closes it. The windows use
 GTK 4 and follow your desktop theme. To try them (needs `python3-gi` and
-`gir1.2-gtk-4.0`): `python3 -m freehand_helper.window`. Nothing connects to
-FreeHand yet, so no real question appears. `check_windows.py` opens them, asks one
+`gir1.2-gtk-4.0`): `python3 -m freehand_helper run`, which also connects. `check_windows.py` opens them, asks one
 question and prints what a screen reader's interface sees. **Early:** not yet
 tested by a person using Orca.
 
@@ -66,8 +89,7 @@ how long it has been on, memory, free space on each real disk, the battery
 under `/etc`, `/proc` and `/sys`, so it needs no extra package, and a fact that
 cannot be read is left out, not guessed. It does not include the person's name
 (a drive mounted at `/media/<name>/USB` is shown as just `USB`), their network's
-name or address, or any file. Nothing answers it yet; the
-connection comes in a later pull request.
+name or address, or any file.
 
 
 Stage 1, piece three: **the real AT-SPI reader**. `freehand_helper/atspi.py`
@@ -108,11 +130,14 @@ read.
 
 ## What is not here yet
 
-Connecting to FreeHand and answering it, its own pull request. Until the Helper
-connects, FreeHand cannot ask its question, so the asking dialog and Stop are
-there but not yet in use.
+Stage 2 (clicking, typing and opening programs) and Stage 3 (installing and
+changing programs), as in the design note. An installer, and a key binding for
+Stop, come before anyone is asked to use it.
 
 ## Tests
 
 `tests/test_linux_helper_tree.py` runs against a fake desktop built in plain
 Python. It needs no screen, no AT-SPI and none of the Helper's future packages.
+`tests/test_linux_helper_connection.py` runs the connection loop for real, on its
+own thread, against a pretend FreeHand: hello first, an answer to each request,
+trying again after a drop, Stop and Resume, and a computer removed in FreeHand.

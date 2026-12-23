@@ -157,18 +157,36 @@ class HelperWindow:
         return answer.get("yes", False)
 
 
-def run(paired: bool = True) -> int:
-    """Open the status window and the Stop command, and run until the window is closed."""
-    from . import control
+def run(store=None) -> int:
+    """Open the status window and the Stop command, connect to FreeHand, and run until the window is closed."""
+    from . import about, control
+    from .connection import Connection, answer
+    from .settings import Store
 
     Gtk, GLib, _ = load_gtk()
+    store = store or Store()
+    settings, token = store.load(), store.token()
     holder: dict = {}
+
+    def desktop():
+        if "desktop" not in holder:
+            from .atspi import AtspiDesktop
+            holder["desktop"] = AtspiDesktop()
+        return holder["desktop"]
+
+    def make_consent(ask, on_change):
+        def changed():
+            on_change()
+            if "connection" in holder:
+                holder["connection"].changed()  # Stop closes the connection; Resume opens it again
+        return Consent(ask=ask, on_change=changed, log=print)
 
     def activate(app):
         if "helper" in holder:
             holder["helper"].window.present()
             return
-        helper = HelperWindow(app, lambda **kw: Consent(log=print, **kw), paired)
+        connection_state = lambda: holder["connection"].state if "connection" in holder else ""
+        helper = HelperWindow(app, make_consent, settings.paired and bool(token), connection_state)
         server = control.ControlServer(helper.consent, helper.text)
         try:
             server.start()
@@ -177,8 +195,29 @@ def run(paired: bool = True) -> int:
             app.quit()
             return
         holder.update(helper=helper, server=server)
+        if not helper.paired:
+            return
+
+        def handle(message):
+            return answer(message, helper.consent, desktop, about.about, log=print)
+
+        def on_state(text):
+            print(text)
+            helper.changed()
+
+        def removed():
+            store.forget()
+            helper.paired = False
+            print("FreeHand no longer knows this computer (it was removed there). Pair it again.")
+            helper.changed()
+
+        connection = Connection(settings.server, token, helper.consent, handle, on_state, removed)
+        holder["connection"] = connection
+        connection.start()
 
     def shutdown(_app):
+        if "connection" in holder:
+            holder["connection"].close()
         if "server" in holder:
             holder["server"].close()
 

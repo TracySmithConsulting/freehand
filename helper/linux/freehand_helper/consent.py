@@ -8,6 +8,10 @@ the same rules:
 - Only one question is on the screen at a time, however many requests arrive.
 - Stop ends the permission, and FreeHand can neither see nor do anything until Resume.
 - A yes that arrives after Stop does not count.
+- A window whose title or program looks like it holds passwords or secret keys is asked about
+  again, by name and with a warning, even when looking is allowed (design note, "Passwords").
+  A yes there is for that one look only. The words are the Windows Helper's `SecretWords`, and
+  the names of the usual Linux password managers.
 
 This file has no window. The question is a function (`ask`) that the window supplies, so the
 rules can be tested, and read, on their own.
@@ -21,6 +25,18 @@ from .desktop import Refusal
 
 STOPPED = "The person stopped the FreeHand Helper."
 SAID_NO = "The person said no to FreeHand looking at their screen."
+SAID_NO_SECRET = "The person said no to FreeHand reading that window."
+
+# From `SecretWords` in helper/windows/FreeHandHelper.cs, then Linux password managers.
+SECRET_WORDS = (".env", "password", "passwd", "secret", "credential", "token", "api key", "apikey",
+                "api_key", ".pem", ".key", "id_rsa", "id_ed25519", "wallet", "keystore", "vault", "2fa",
+                "recovery code", "backup code",
+                "keepass", "bitwarden", "1password", "seahorse", "authenticator", "keyring")
+
+
+def looks_secret(text: str) -> bool:
+    text = (text or "").lower()
+    return any(word in text for word in SECRET_WORDS)
 
 
 def look_question(why: str) -> str:
@@ -29,6 +45,13 @@ def look_question(why: str) -> str:
             + (f"Why: {' '.join(why.split())}\n\n" if (why or "").strip() else "")
             + "Allow it to look for the rest of this session? It can't click or type, only look. "
               "You can stop it at any time with the Stop button.")
+
+
+def careful_question(title: str, why: str) -> str:
+    """Asked before reading a window that looks like it holds secrets, even once looking is allowed."""
+    return (f'CAREFUL: "{" ".join(title.split())}" looks like a window with passwords or secret keys.\n\n'
+            + (f"Why FreeHand wants to read it: {' '.join(why.split())}\n\n" if (why or "").strip() else "")
+            + "Allow FreeHand to read this window, just this once? Only allow this if you're sure.")
 
 
 class Consent:
@@ -82,6 +105,24 @@ class Consent:
             raise Refusal(STOPPED)
         if not self._allowed:
             raise Refusal(SAID_NO)
+
+    def require_careful_look(self, title: str, why: str = "") -> None:
+        """Ask about this one window, whatever was allowed before; raise Refusal unless the answer is yes."""
+        if self._stopped:
+            raise Refusal(STOPPED)
+        with self._asking:
+            if self._stopped:
+                raise Refusal(STOPPED)
+            asked_at = self._stops
+            try:
+                yes = bool(self._ask(careful_question(title, why)))
+            except Exception:
+                yes = False
+        if self._stopped or self._stops != asked_at:
+            raise Refusal(STOPPED)
+        if not yes:
+            self._log(f'You said no to FreeHand reading "{title}".')
+            raise Refusal(SAID_NO_SECRET)
 
     def stop(self, why: str = "You pressed Stop.") -> None:
         with self._state:

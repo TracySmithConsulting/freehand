@@ -356,9 +356,9 @@ stays in `helper/linux/`.
   (`python3-gi`, `gir1.2-atspi-2.0`, `gir1.2-gtk-3.0` or 4.0), not from pip, so
   they are listed in `helper/linux/README.md` and not in any Python
   requirements file the server uses.
-- The WebSocket connection uses a library the main install already has, if one
-  does; otherwise the Helper's own small requirements file lists it, in
-  `helper/linux/`. This is checked before Stage 1's second pull request.
+- The WebSocket connection uses a library the main install already has:
+  aiohttp (in the root `pyproject.toml`). On Ubuntu it comes from
+  `python3-aiohttp`, so no requirements file is needed.
 - The Helper's code is not packaged into `freehand-agent` on PyPI and is not
   in the Docker image.
 - Its tests import nothing outside the standard library and what the main test
@@ -393,14 +393,16 @@ From Tracy's answers on this pull request:
    until real people have used it, including with Orca.
 5. **Rules:** nothing dropped from Windows. Keep the same rules.
 
-## Still open
+Later, from Tracy's answers to the two questions that were open here:
 
-1. **The `hello` message.** Is it right for the Helper to say what it is and
-   what it can do when it connects, with the server changes in a separate pull
-   request, as above?
-2. **Two computers.** If one person has a Windows PC and a Linux laptop
-   connected at once, should FreeHand ask which one, or is "the most recent"
-   fine for now? (`device_now()` takes the latest today.)
+6. **The `hello` message:** yes, the Helper says what it is and what it can do
+   when it connects, with FreeHand's side in a separate pull request. In that
+   pull request the list may only narrow what FreeHand offers, never add to it:
+   FreeHand offers a tool only if FreeHand itself knows it and the Helper lists
+   it, and it treats the system's name as one of a short list it knows, not as
+   words to pass on.
+7. **Two computers:** the most recently connected one is fine for now. Asking
+   which one can come later.
 
 ## AI use
 
