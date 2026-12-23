@@ -74,7 +74,8 @@ Stage 1, piece three: **the real AT-SPI reader**. `freehand_helper/atspi.py`
 reads an Ubuntu GNOME session through AT-SPI and answers `windows` and `look`
 (`freehand_helper/look.py`) with the same keys as the Windows Helper. It
 leaves out the shell's own windows (the top bar, the lock screen and the system
-password prompts) and anything not on screen. To see what it reads on your
+password prompts), the frames GNOME draws around older (X11) programs, the desktop
+icons, and anything not on screen. To see what it reads on your
 own desktop, with nothing sent anywhere:
 
 ```
