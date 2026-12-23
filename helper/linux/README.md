@@ -108,7 +108,9 @@ read.
 
 ## What is not here yet
 
-Connecting to FreeHand and answering it, the asking dialog and Stop. Each is its own pull request.
+Connecting to FreeHand and answering it, its own pull request. Until the Helper
+connects, FreeHand cannot ask its question, so the asking dialog and Stop are
+there but not yet in use.
 
 ## Tests
 

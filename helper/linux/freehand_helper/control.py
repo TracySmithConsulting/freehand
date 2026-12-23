@@ -96,7 +96,7 @@ class ControlServer:
         os.chmod(self.path, 0o600)
         server.listen(4)
         self._server = server
-        self._thread = threading.Thread(target=self._accept, daemon=True)
+        self._thread = threading.Thread(target=self._accept, args=(server,), daemon=True)
         self._thread.start()
 
     def _alive(self) -> bool:
@@ -116,16 +116,22 @@ class ControlServer:
         finally:
             probe.close()
 
-    def _accept(self) -> None:
+    def _accept(self, server: socket.socket) -> None:
+        # The socket is passed in, not read from self._server: close() clears that while this
+        # thread may be about to accept again, and the closed socket then ends the loop quietly.
         while True:
             try:
-                conn, _ = self._server.accept()
+                conn, _ = server.accept()
             except OSError:
                 return  # closed
             threading.Thread(target=serve_connection, args=(conn, self.consent, self.describe), daemon=True).start()
 
     def close(self) -> None:
         if self._server:
+            try:
+                self._server.shutdown(socket.SHUT_RDWR)  # on Linux, close() alone does not wake accept()
+            except OSError:
+                pass
             self._server.close()
             self._server = None
         try:
