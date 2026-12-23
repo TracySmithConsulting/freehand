@@ -15,6 +15,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   FreeHand back, and delete a client who has left from every backup
   ([guide](docs/deployment/tenant-backups.md)).
 
+## [0.1.47] — 2026-12-23
+
+The short version is in the
+[release notes](https://github.com/TracySmithConsulting/freehand/releases/tag/v0.1.47).
+
+### Security
+
+- **On a home or office network, only FreeHand's own computer is signed in by
+  itself.** If you had let other devices on your network reach FreeHand, a
+  program on one of them could pretend to be that computer and get full
+  access. FreeHand now looks at where the connection really comes from. If
+  you never switched that on, you weren't affected. With Docker and that
+  setting on, a new browser on FreeHand's computer needs a sign-in link:
+  `docker compose exec freehand python cli.py sign-in`
+  ([how](docs/other-devices.md)).
+
 ## [0.1.46] — 2026-12-22
 
 The short version is in the
