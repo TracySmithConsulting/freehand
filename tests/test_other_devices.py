@@ -529,13 +529,15 @@ def test_a_request_passed_on_from_another_device_never_gets_the_key(header):
     """Tailscale Serve, Caddy and nginx pass requests on to FreeHand at
     this computer's own address. Without this, a phone coming through one
     of them would look like the computer itself and be handed the key."""
-    r = TestClient(app).get("/api/console-key", headers={"host": "127.0.0.1:8000", "sec-fetch-site": "same-origin",
-                                                         header: "100.101.102.103"})
+    r = TestClient(app, client=("127.0.0.1", 5)).get("/api/console-key", headers={
+        "host": "127.0.0.1:8000", "sec-fetch-site": "same-origin",
+        header: "100.101.102.103"})
     assert r.status_code == 403 and "key" not in r.json()
 
 
 def test_the_computer_itself_still_gets_it():
-    r = TestClient(app).get("/api/console-key", headers={"host": "127.0.0.1:8000", "sec-fetch-site": "same-origin"})
+    r = TestClient(app, client=("127.0.0.1", 5)).get("/api/console-key", headers={
+        "host": "127.0.0.1:8000", "sec-fetch-site": "same-origin"})
     assert r.status_code == 200 and r.json()["key"] == get_or_create_api_key()
 
 

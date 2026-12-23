@@ -65,6 +65,15 @@ The address is then `http://`, the computer's address on your network, and
 `:8000`, for example `http://192.168.1.20:8000`. FreeHand suggests it on
 the page.
 
+**With Docker, a new browser on FreeHand's own computer then no longer signs
+itself in,** because FreeHand can't tell that computer from another device. A
+browser that's already signed in stays signed in. For a new one, run this in
+FreeHand's folder, and open the link it gives:
+
+```
+docker compose exec freehand python cli.py sign-in
+```
+
 This way is for typing only. Phones don't allow the microphone or the
 camera on an address that doesn't start with https, and can't keep it as a
 full app. Anyone on the same Wi-Fi can open FreeHand's sign-in page. It
@@ -380,7 +389,12 @@ has left.
   FreeHand passed on (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`,
   `X-Real-IP`, `Tailscale-User-Login`), so a phone coming through
   Tailscale Serve or a reverse proxy is never taken for the computer
-  itself.
+  itself. It also looks at where the connection really comes from
+  (`from_this_computer()` in `core/other_devices.py`), because a program on
+  another device can put anything in a request. In Docker it only answers
+  while `FREEHAND_LISTEN` says FreeHand is closed to the network.
+- `freehand sign-in` (`cli.py`) makes a one-time, 15-minute link for the
+  owner. It needs access to the computer FreeHand runs on.
 
 | Method | Path | What it does |
 |--------|------|--------------|

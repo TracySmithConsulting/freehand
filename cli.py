@@ -150,6 +150,24 @@ def serve(
     _run_server(host, port)
 
 
+@app.command("sign-in")
+def sign_in():
+    """Make a one-time link that signs you in on this computer.
+
+    For when FreeHand's page asks you to sign in on its own computer. Only
+    somebody who can run commands here can make one.
+    """
+    import os
+    sys.path.insert(0, str(_get_project_root()))
+    from core import other_devices, people, sessions
+
+    made = sessions.make_link(people.OWNER_ID, minutes=other_devices.LINK_MINUTES)
+    port = os.environ.get("FREEHAND_PORT") or other_devices.DEFAULT_PORT
+    typer.echo(f"Open this in your browser, on this computer. It works once, within {made['minutes']} minutes:")
+    typer.echo(f"http://localhost:{port}{made['link']}")
+    typer.echo("It signs you in as FreeHand's owner, so don't send it to anyone.")
+
+
 @app.command()
 def sweep():
     """Run an immediate scribble sweep."""

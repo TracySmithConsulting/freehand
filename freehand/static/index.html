@@ -1204,6 +1204,9 @@
       <p><strong>This browser isn't signed in to FreeHand yet.</strong>
         FreeHand can't save anything or answer until it is.</p>
       <p>On the computer FreeHand runs on, reload this page and it signs in by itself.
+        If it doesn't, run this command there and open the link it gives:
+        <code>freehand sign-in</code>. With Docker, run it in FreeHand's folder:
+        <code>docker compose exec freehand python cli.py sign-in</code>.
         Elsewhere, enter FreeHand's API key under Settings, then choose
         "Remember key in this browser".</p>
       <button type="button" id="signin-banner-settings">Go to Settings</button>
