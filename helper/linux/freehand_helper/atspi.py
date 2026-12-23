@@ -16,6 +16,13 @@ from .desktop import Refusal, Window
 # and the system password prompts, so leaving it out keeps the Helper out of
 # all three (design note, "Passwords", layer 4).
 SYSTEM_PROGRAMS = frozenset({"gnome-shell"})
+# Parts of the desktop itself that show up as windows: the frames Mutter draws around X11
+# programs (each a copy of the program's own title, and marked in front with it), and the gjs
+# scripts run from GNOME Shell's own folders, such as the desktop icons extension ("Desktop Icons 1").
+# Matched on the program file and its arguments: /proc/<pid>/comm is cut at 15 characters
+# ("mutter-x11-fram"), and gjs also runs ordinary apps such as Weather.
+SYSTEM_EXECUTABLES = frozenset({"gnome-shell", "mutter-x11-frames"})
+SHELL_FOLDER = "/share/gnome-shell/"
 
 WINDOW_ROLES = frozenset({"frame", "window", "dialog", "alert", "file chooser"})
 
@@ -60,6 +67,31 @@ def parse_binding(binding: str) -> tuple:
     mnemonic = parts[0] if parts else ""
     accelerator = parts[2] if len(parts) > 2 else ""
     return _keys(mnemonic, "Alt"), _keys(accelerator)
+
+
+def is_desktop_part(executable: str, args: list) -> bool:
+    """True for a process that is part of the desktop itself, not a program the person opened."""
+    # After an update replaces the program's file, the kernel adds " (deleted)" to the running one's path.
+    name = os.path.basename(executable or "").removesuffix(" (deleted)")
+    if name in SYSTEM_EXECUTABLES:
+        return True
+    if not name.startswith("gjs"):
+        return False  # another program that opened a file from there is still the person's program
+    return any(SHELL_FOLDER in arg for arg in args[1:3])  # the script gjs was given (after -m, if any)
+
+
+def process_parts(pid: int) -> tuple:
+    """The program file and the arguments of a process, or ("", []) if they cannot be read."""
+    try:
+        executable = os.readlink(f"/proc/{pid}/exe")
+    except OSError:
+        executable = ""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            args = [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+    except OSError:
+        args = []
+    return executable, args
 
 
 def program_name(pid: int) -> str:
@@ -155,6 +187,8 @@ class AtspiDesktop:
                 pid = app.get_process_id()
                 program = program_name(pid)
                 if pid == me or program in SYSTEM_PROGRAMS or (app.get_name() or "") in SYSTEM_PROGRAMS:
+                    continue
+                if is_desktop_part(*process_parts(pid)):
                     continue
                 label = program or app.get_name() or ""
                 for j in range(app.get_child_count()):

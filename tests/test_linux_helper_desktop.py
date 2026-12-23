@@ -4,6 +4,7 @@
 `look` and the adapter's own rules (what it hides, what it never reads), using
 small fakes for AT-SPI.
 """
+import io
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -314,3 +315,44 @@ def test_the_adapter_can_be_imported_without_gi_and_says_so_in_plain_words(monke
         atspi.AtspiDesktop()
     assert "python3-gi" in str(caught.value)
     assert isinstance(caught.value, Refusal)
+
+
+# --- the desktop's own windows -----------------------------------------------
+
+def test_the_desktop_s_own_frames_and_icons_are_not_windows_the_person_opened():
+    # Seen on Ubuntu 26.04 GNOME: the frames Mutter draws around X11 programs, and the desktop icons.
+    assert atspi.is_desktop_part("/usr/libexec/mutter-x11-frames", ["/usr/libexec/mutter-x11-frames"])
+    assert atspi.is_desktop_part("/usr/bin/gjs-console", [
+        "gjs", "/usr/share/gnome-shell/extensions/ding@rastersoft.com/app/ding.js", "-E", "-P",
+        "/usr/share/gnome-shell/extensions/ding@rastersoft.com/app"])
+    assert atspi.is_desktop_part("/usr/bin/gjs-console", [  # an extension the person installed
+        "gjs", "/home/someone/.local/share/gnome-shell/extensions/x@y/app.js"])
+    assert atspi.is_desktop_part("/usr/bin/gnome-shell", ["/usr/bin/gnome-shell"])
+    # after an update replaced the file, until the next log-in
+    assert atspi.is_desktop_part("/usr/libexec/mutter-x11-frames (deleted)", ["/usr/libexec/mutter-x11-frames"])
+
+
+def test_ordinary_programs_stay_even_when_gjs_runs_them():
+    assert not atspi.is_desktop_part("/usr/bin/gjs-console", ["gjs", "-m", "/usr/share/org.gnome.Weather/org.gnome.Weather"])
+    assert not atspi.is_desktop_part("/usr/bin/vlc", ["/usr/bin/vlc", "film.mkv"])
+    assert not atspi.is_desktop_part("/usr/bin/gedit", ["gedit", "/home/someone/share/gnome-shell/notes.txt"])  # a file it opened
+    assert not atspi.is_desktop_part("", [])  # nothing could be read: kept, not hidden
+
+
+def test_a_process_s_parts_are_read_from_proc(monkeypatch):
+    # A stand-in for /proc, so this runs on Windows and Mac too.
+    def readlink(path):
+        if path != "/proc/42/exe":
+            raise FileNotFoundError(path)
+        return "/usr/bin/gjs-console"
+
+    def fake_open(path, mode="r"):
+        if path != "/proc/42/cmdline":
+            raise FileNotFoundError(path)
+        assert mode == "rb"
+        return io.BytesIO(b"gjs\0-m\0/usr/share/caf\xe9/app.js\0")
+
+    monkeypatch.setattr(atspi.os, "readlink", readlink)
+    monkeypatch.setattr(atspi, "open", fake_open, raising=False)
+    assert atspi.process_parts(42) == ("/usr/bin/gjs-console", ["gjs", "-m", "/usr/share/caf\ufffd/app.js"])
+    assert atspi.process_parts(43) == ("", [])  # no such process
