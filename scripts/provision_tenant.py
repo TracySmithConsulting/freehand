@@ -1768,6 +1768,9 @@ def destroy(customer: str, confirm: bool) -> int:
     if backup.exists():
         log(f"NOTE: key backup left in place at {backup}")
         log("      Delete it manually once you have another copy.")
+    if (Path.home() / "freehand-backup.env").exists():
+        log("NOTE: its backups are still kept. To delete them too, for good:")
+        log(f"      python3 scripts/tenant_backups.py --forget {customer} --confirm")
     log(f"Destroyed {base}.")
     return 0
 
