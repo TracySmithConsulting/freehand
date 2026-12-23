@@ -1,10 +1,12 @@
 """The Helper's commands, as plain text a screen reader can read.
 
     python3 -m freehand_helper pair [--server ADDRESS] [--name NAME] [--code CODE]
+    python3 -m freehand_helper run
     python3 -m freehand_helper status
     python3 -m freehand_helper unpair
 
-Run them from the `helper/linux` folder. Early: pairing is all this version does.
+Run them from the `helper/linux` folder. `run` opens the Helper's window and connects to
+FreeHand; it answers until the window is closed. Early: it can only look, never click or type.
 """
 from __future__ import annotations
 
@@ -49,6 +51,25 @@ def _run(argv: list | None = None, *, store: Store | None = None, ask: Callable 
         say(f'Paired with FreeHand at {s.server} as "{s.name}".' if s.paired and store.token()
             else "Not paired. Run: python3 -m freehand_helper pair")
         return 0
+
+    if command == "run":
+        if rest:
+            say(f"I don't understand '{rest[0]}'.\n{USAGE}")
+            return 2
+        if not (store.load().paired and store.token()):
+            say("Not paired. Run: python3 -m freehand_helper pair")
+            return 1
+        from .connection import missing_library
+        missing = missing_library()
+        if missing:
+            say(missing)
+            return 1
+        from .window import GtkUnavailable, run
+        try:
+            return run(store)
+        except GtkUnavailable as problem:
+            say(str(problem))
+            return 1
 
     if command == "unpair":
         if not store.load().paired:
@@ -97,7 +118,7 @@ def _run(argv: list | None = None, *, store: Store | None = None, ask: Callable 
     except OSError as err:
         say(f"Pairing worked, but this computer could not keep its key ({err}). Nothing was saved.")
         return 1
-    say(f'Paired with FreeHand as "{paired.settings.name}". This early version cannot connect or answer yet.')
+    say(f'Paired with FreeHand as "{paired.settings.name}". Start it with: python3 -m freehand_helper run')
     return 0
 
 

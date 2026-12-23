@@ -58,7 +58,11 @@ def find_window(desktop: Desktop, title: str = "", sleep=time.sleep) -> Window:
 
 def look(desktop: Desktop, title: str = "", sleep=time.sleep) -> dict:
     """Read one window as text. A program that is busy is asked again, up to four times."""
-    window = find_window(desktop, title, sleep)
+    return read_window(find_window(desktop, title, sleep), sleep)
+
+
+def read_window(window: Window, sleep=time.sleep) -> dict:
+    """Read a window already found (see `find_window`), patient with a busy program."""
     for attempt in range(1, 5):
         try:
             return look_result(window.title, window.app, window.root)
