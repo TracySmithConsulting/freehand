@@ -769,7 +769,7 @@ def run_due_tasks(now: Optional[datetime] = None) -> dict:
     """
     global _TASK_RUNNER_WARNED
     from core.agent import run_agent  # lazy: avoids the heavy import chain at module load
-    from core import notices, people
+    from core import children, notices, people
 
     # "do" jobs need no model, so they run even when none is set up.
     llm_ok = _llm_ready()
@@ -799,11 +799,19 @@ def run_due_tasks(now: Optional[datetime] = None) -> dict:
         ).fetchall()
         before = people.set_current(people.current())  # put back when done
         for row in rows:
+            conn.commit()   # the last job's changes, or this one's own writes wait on them
             # A job runs as the person who set it up, so it sees their
             # things, not the owner's. Someone who's no longer on this
             # FreeHand has their jobs stop (paused after a few tries).
             person = row["person"] or people.OWNER_ID
             people.set_current(person)
+            # A child's job waits for quiet hours to end, or for tomorrow's
+            # AI allowance. Moved, not left due, so it doesn't take a place
+            # from other people's jobs all night.
+            waits = children.job_waits_until(person, row["kind"] == "think", now)
+            if waits:
+                conn.execute("UPDATE tasks SET next_run = ? WHERE id = ?", (_iso_utc(waits), row["id"]))
+                continue
             if people.get(person) is None:
                 result = {"text": "", "error": "person gone",
                           "plain": "the person who set it up is no longer on this FreeHand"}
@@ -817,9 +825,13 @@ def run_due_tasks(now: Optional[datetime] = None) -> dict:
                 try:
                     action = json.loads(row["action"] or "{}")
                     # Over its AI limit, a check still checks and tells, free.
-                    may_think = llm_ok and ai_allowed(conn, row, now) is None
+                    may_think = (llm_ok and ai_allowed(conn, row, now) is None
+                                 and children.job_waits_until(person, True, now) is None)
                     text, kept = _run_coro(checks.run(action, llm_ok=may_think))
-                    _add_usage(conn, row["id"], kept.pop("last_usage", None), now)
+                    usage = kept.pop("last_usage", None)
+                    _add_usage(conn, row["id"], usage, now)
+                    conn.commit()       # the child's count is written on its own connection
+                    children.count_ai(usage, person, now)
                     # What the check saw this time, so next time only new things count.
                     conn.execute("UPDATE tasks SET action = ? WHERE id = ?", (json.dumps(kept), row["id"]))
                     result = {"text": text, "error": None}
@@ -853,6 +865,11 @@ def run_due_tasks(now: Optional[datetime] = None) -> dict:
                 result = _run_coro(run_agent(_due_prompt(row["title"]), max_turns=JOB_STEPS,
                                              source=source, caller_id=caller_id, job=True,
                                              person=person, **as_member))
+                # Quiet hours began, or the allowance ran out, just as it started.
+                waits = children.job_waits_until(person, True) if result.get("over_limit") else None
+                if waits:
+                    conn.execute("UPDATE tasks SET next_run = ? WHERE id = ?", (_iso_utc(waits), row["id"]))
+                    continue
                 _add_usage(conn, row["id"], result.get("usage"), now)
             error = result.get("error")
             reply = (result.get("text") or "").strip()

@@ -345,8 +345,11 @@ In a sensible order:
      unanswered one is never done. The family's accounts are refused
      outright (they aren't the child's).
    - **Quiet hours** (crossing midnight, in the child's time zone) and **a
-     daily message limit**, scheduled jobs included. Over them, FreeHand
-     says when it starts again, without calling the AI.
+     daily message limit**. Over them, FreeHand says when it starts
+     again, without calling the AI. A scheduled job that's due in quiet
+     hours waits until they end, and one that needs AI when the day's
+     allowance is used up waits for the next day. Nothing is sent
+     meanwhile, and jobs don't count as messages.
    - **Guidance for their age** in the AI's instructions: help them think
      rather than hand over homework answers, never ask for personal
      details, and if they're in danger, answer kindly, point them to a

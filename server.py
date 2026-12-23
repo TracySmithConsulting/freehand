@@ -1863,6 +1863,10 @@ async def create_task(body: dict):
                                         team_member=job["team_member"])
     created["description"] = schedule_job.describe(created["cron_schedule"], created["next_run"],
                                                    tz=scheduler.local_tz())
+    from core import children
+    quiet = children.quiet_note(created["next_run"])
+    if quiet:
+        created["description"] += f". {quiet.rstrip('.')}"
     return created
 
 
