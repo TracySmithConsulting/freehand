@@ -30,6 +30,14 @@ It asks for the mail server, port, user name and password, offers to send
 a test email, and saves nothing if that fails. See "The mailbox for sign-in
 codes" below.
 
+Then switch on the nightly backups:
+
+```bash
+python3 scripts/tenant_backups.py --setup
+```
+
+See [Backing up hosted FreeHands](tenant-backups.md).
+
 Then, for each client:
 
 1. **Pick a name, an address and a port.** For example `acme`,
@@ -406,6 +414,10 @@ empty vault path, and the customer's data disappears behind a
 
 The encryption-key backup in `~/freehand-key-backups/` is deliberately left
 in place, with a note to delete it manually once you have another copy.
+
+Their backups are kept too, in case it was a mistake. To delete those, the
+key copy and their visit logs for good, see
+[When a client leaves](tenant-backups.md#when-a-client-leaves).
 
 ## Verifying a tenant
 

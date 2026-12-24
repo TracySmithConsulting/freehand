@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Nightly backups for hosted FreeHands.** One command sets them up on a
+  server. They're encrypted, copied to a second place, checked, and kept for
+  about a month. Other commands list them, try one out, put a client's
+  FreeHand back, and delete a client who has left from every backup
+  ([guide](docs/deployment/tenant-backups.md)).
+
 ## [0.1.47] — 2026-12-23
 
 The short version is in the
