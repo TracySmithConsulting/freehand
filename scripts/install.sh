@@ -342,6 +342,7 @@ make_backup() {   # make_backup [-before-update | -before-restore]
         tar -tzf "$file" >/dev/null 2>&1 || stop "The backup couldn't be read back, so it wasn't kept."
     done
     (cd "$part" && sha256sum -- * > SHA256SUMS)
+    chmod -R go-rwx "$part"   # some computers' folder rules overrule umask
     mv "$part" "$BACKUPS/$name"
     MADE="$name"
 
