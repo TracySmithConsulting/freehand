@@ -8,11 +8,13 @@
 # WhatsApp bridge), all from ready-made images, with the free Docker
 # engine. Then FreeHand opens in the browser at its welcome setup.
 #
-# Running it again updates FreeHand. Your data stays.
+# Running it again updates FreeHand. Your data stays, and is backed up first
+# (backup.sh, in FreeHand's folder), so an update that goes wrong can be undone.
 #
 # Settings (all optional):
 #   FREEHAND_HOME         where FreeHand lives (default ~/freehand)
 #   FREEHAND_YES=1        don't ask before installing the Docker engine
+#   FREEHAND_NO_BACKUP=1  update without a backup first
 #   FREEHAND_COMPOSE_URL  where compose.yml comes from (default: the
 #                         newest FreeHand release)
 # (FREEHAND_MEMINFO and FREEHAND_OS_RELEASE stand in for /proc/meminfo and
@@ -37,7 +39,8 @@ COMPOSE_URL="${FREEHAND_COMPOSE_URL:-$RELEASE_COMPOSE}"
 ADDRESS="http://localhost:8000"
 
 say() { printf '%s\n' "$*"; }
-stop() { say ""; say "FreeHand wasn't installed: $*"; exit 1; }
+UPDATE=""
+stop() { say ""; say "FreeHand wasn't ${UPDATE:-installed}: $*"; exit 1; }
 
 say ""
 say "Setting up FreeHand."
@@ -179,6 +182,7 @@ fi
 
 # ── FreeHand's folder, settings and secrets ─────────────────────────
 
+if [ -s "$HOME_DIR/compose.yml" ] && [ -s "$HOME_DIR/.env" ]; then UPDATE="updated"; fi
 mkdir -p "$HOME_DIR/vault"
 say "FreeHand lives in $HOME_DIR."
 
@@ -195,7 +199,9 @@ case "$COMPOSE_SHA256" in
         fi
         ;;
 esac
-mv "$tmp" "$HOME_DIR/compose.yml"
+# On an update, the old settings file stays in use until the new FreeHand is
+# downloaded and the old one is backed up.
+if [ -z "$UPDATE" ]; then mv "$tmp" "$HOME_DIR/compose.yml"; fi
 
 hex() { od -An -tx1 -N32 /dev/urandom | tr -d ' \n'; }
 b64() { head -c 32 /dev/urandom | base64 | tr -d '\n'; }
@@ -237,6 +243,181 @@ for pair in "FREEHAND_HERMES_DIR:$USER_HOME/.hermes" "FREEHAND_OPENCLAW_DIR:$USE
     fi
 done
 
+# ── Backups ─────────────────────────────────────────────────────────
+
+cat > "$HOME_DIR/backup.sh" <<'BACKUP_SH'
+#!/usr/bin/env bash
+# FreeHand's backups on Linux. The installer puts this file here, and uses it
+# before every update.
+#
+#   bash backup.sh                 back up FreeHand now
+#   bash backup.sh list            the backups there are
+#   bash backup.sh restore NAME    put one back
+#
+# A backup is a folder in backups/: the vault, the connections, the memories,
+# the workbench's projects, and the settings (compose.yml and .env). It holds
+# the keys to all of it, so keep a copy as safe as a password. WhatsApp's link
+# is left out: anyone with a copy could read and send your messages. Downloaded
+# voice models are left out too, because FreeHand can download them again.
+#
+# FreeHand is stopped while it's copied, so its databases match each other.
+set -euo pipefail
+umask 077
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BACKUPS="$HERE/backups"
+VOLUMES="freehand-oc-data freehand-hindsight-data freehand-projects"
+KEEP=3          # of those made by themselves; yours are never deleted
+SPARE_KB=524288 # leave at least this much room on the disk
+
+say() { printf '%s\n' "$*"; }
+stop() { say "$*"; exit 1; }
+
+if [ -n "${FREEHAND_DOCKER:-}" ]; then DOCKER="$FREEHAND_DOCKER"
+elif docker info >/dev/null 2>&1; then DOCKER="docker"
+elif command -v sudo >/dev/null 2>&1 && sudo docker info >/dev/null 2>&1; then DOCKER="sudo docker"
+else stop "The Docker engine isn't running, or you may not use it. Nothing was changed."
+fi
+compose() { (cd "$HERE" && $DOCKER compose "$@"); }
+
+# FreeHand's own image does the copying, so nothing more is downloaded. It
+# runs as root, without a network, and sees only the folders it's given.
+box() { $DOCKER run --rm --network none --user 0:0 "$@"; }
+IMAGE=""
+find_image() {
+    IMAGE="$(compose config --images 2>/dev/null | grep -E '/freehand[:@]' | head -n 1 || true)"
+    [ -n "$IMAGE" ]
+}
+have_volume() { $DOCKER volume inspect "$1" >/dev/null 2>&1; }
+
+AGAIN=""        # start FreeHand again when this ends
+finish() {
+    local code=$?
+    rm -rf "$BACKUPS/.unfinished"
+    if [ -n "$AGAIN" ]; then
+        compose up -d >/dev/null 2>&1 || say "FreeHand didn't start again. Start it with: cd $HERE && $DOCKER compose up -d"
+    fi
+    exit "$code"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM
+
+MADE=""
+make_backup() {   # make_backup [-before-update | -before-restore]
+    local kind="${1:-}" name part mounts=() volume need free file
+    [ -s "$HERE/compose.yml" ] && [ -s "$HERE/.env" ] || stop "FreeHand isn't in $HERE. Nothing was changed."
+    name="$(date +%Y-%m-%d-%H%M%S)$kind"
+    part="$BACKUPS/.unfinished"
+    mkdir -p "$BACKUPS"
+    chmod 700 "$BACKUPS"
+    rm -rf "$part"
+    mkdir "$part"
+
+    find_image || stop "FreeHand's settings file (compose.yml) couldn't be read. Nothing was changed."
+
+    # Room for it? Measured before compression, so it's never too little.
+    mounts=(-v "$HERE/vault:/from/vault:ro")
+    for volume in $VOLUMES; do
+        if have_volume "$volume"; then mounts+=(-v "$volume:/from/$volume:ro"); fi
+    done
+    need="$(box "${mounts[@]}" --entrypoint du "$IMAGE" -sk /from | awk '{print $1}')" \
+        || stop "Docker couldn't open FreeHand's data. Nothing was changed."
+    free="$(df -Pk "$BACKUPS" | awk 'NR==2 {print $4}')"
+    if [ "$free" -lt $((need + SPARE_KB)) ]; then
+        stop "There isn't enough room for a backup: it may need $((need / 1024 + SPARE_KB / 1024)) MB, and $((free / 1024)) MB is free. Nothing was changed."
+    fi
+
+    if [ -n "$(compose ps -q --status running 2>/dev/null)" ]; then AGAIN=yes; fi
+    compose stop -t 30 >/dev/null 2>&1 || stop "FreeHand couldn't be stopped for the backup."
+    box -v "$HERE/vault:/from:ro" --entrypoint tar "$IMAGE" -czf - -C /from . > "$part/vault.tar.gz" \
+        || stop "The vault couldn't be copied, so there's no backup."
+    for volume in $VOLUMES; do
+        have_volume "$volume" || continue
+        box -v "$volume:/from:ro" --entrypoint tar "$IMAGE" -czf - -C /from . > "$part/$volume.tar.gz" \
+            || stop "$volume couldn't be copied, so there's no backup."
+    done
+    cp "$HERE/compose.yml" "$part/compose.yml"
+    cp "$HERE/.env" "$part/env"
+    for file in "$part"/*.tar.gz; do
+        tar -tzf "$file" >/dev/null 2>&1 || stop "The backup couldn't be read back, so it wasn't kept."
+    done
+    (cd "$part" && sha256sum -- * > SHA256SUMS)
+    mv "$part" "$BACKUPS/$name"
+    MADE="$name"
+
+    # Only the ones made by themselves, and only once the new one is safe.
+    if [ -n "$kind" ]; then
+        find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d -name "????-??-??-??????$kind" | sort | head -n "-$KEEP" \
+            | while IFS= read -r file; do rm -rf "$file"; done
+    fi
+}
+
+restore() {
+    local name="${1:-}" from volume reply=""
+    case "$name" in ""|.*|*/*) stop "Which backup? See them with: bash $HERE/backup.sh list" ;; esac
+    from="$BACKUPS/$name"
+    [ -d "$from" ] || stop "There's no backup called $name. See them with: bash $HERE/backup.sh list"
+    # Whole and undamaged, before anything is touched.
+    for file in vault.tar.gz compose.yml env SHA256SUMS; do
+        [ -s "$from/$file" ] || stop "That backup isn't complete ($file is missing). Nothing was changed."
+    done
+    (cd "$from" && sha256sum -c SHA256SUMS) >/dev/null 2>&1 || stop "That backup is damaged. Nothing was changed."
+
+    if [ "${FREEHAND_YES:-}" != "1" ]; then
+        [ -r /dev/tty ] || stop "This needs to ask you first. Run it in a terminal, or set FREEHAND_YES=1 to say yes."
+        printf 'Put FreeHand back to how it was in %s? What FreeHand has now is backed up first. [y/N] ' "$name" > /dev/tty
+        read -r reply < /dev/tty || true
+        case "$reply" in [Yy]|[Yy][Ee][Ss]) ;; *) stop "Nothing was changed." ;; esac
+    fi
+    say "Backing up what FreeHand has now..."
+    make_backup -before-restore
+    say "Putting $name back..."
+    AGAIN=""    # half of one and half of the other mustn't start
+    local undo="It stopped partway. To go back to how it was: bash $HERE/backup.sh restore $MADE"
+    compose down >/dev/null 2>&1 || stop "$undo"
+    cp "$from/compose.yml" "$HERE/compose.yml"
+    cp "$from/env" "$HERE/.env"
+    find_image || stop "$undo"
+    # Makes the volumes if they aren't there (a new computer), starting nothing.
+    compose up --no-start >/dev/null 2>&1 || stop "$undo"
+    put_back "$HERE/vault" "$from/vault.tar.gz" || stop "$undo"
+    for volume in $VOLUMES; do
+        [ -f "$from/$volume.tar.gz" ] || continue
+        put_back "$volume" "$from/$volume.tar.gz" || stop "$undo"
+    done
+    compose up -d >/dev/null 2>&1 || stop "Everything is back, but FreeHand didn't start. Start it with: cd $HERE && $DOCKER compose up -d"
+    say "Done. FreeHand is as it was in $name, at http://localhost:8000"
+    say "What it had just before is kept as $MADE."
+}
+
+put_back() {   # put_back <folder or volume> <archive>
+    box -i -v "$1:/to" --entrypoint sh "$IMAGE" -c \
+        'find /to -mindepth 1 -delete && tar -xzpf - --numeric-owner -C /to' < "$2"
+}
+
+case "${1:-now}" in
+    now)
+        say "Backing up FreeHand. It's away for a minute or so..."
+        make_backup
+        say "Done: $BACKUPS/$MADE"
+        say "It's on this computer. To be safe if the computer breaks, copy that folder somewhere else too, and keep it as safe as a password."
+        ;;
+    before-update)
+        make_backup -before-update
+        AGAIN=""    # the update starts FreeHand itself
+        ;;
+    list)
+        found=""
+        if [ -d "$BACKUPS" ]; then
+            found="$(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d ! -name '.*' | sort -r | while IFS= read -r one; do printf '%s, %s\n' "$(basename "$one")" "$(du -sh "$one" | cut -f1)"; done)"
+        fi
+        if [ -n "$found" ]; then say "Your backups, the newest first:"; say "$found"; else say "There are no backups yet. Make one with: bash $HERE/backup.sh"; fi
+        ;;
+    restore) restore "${2:-}" ;;
+    *) stop "Use: bash backup.sh, bash backup.sh list, or bash backup.sh restore NAME" ;;
+esac
+BACKUP_SH
+
 # ── Download and start ──────────────────────────────────────────────
 
 # Says it's still going every minute while a long step works.
@@ -248,6 +429,8 @@ beat() {
 unbeat() { kill "$BEAT" 2>/dev/null || true; wait "$BEAT" 2>/dev/null || true; }
 
 say ""
+NEW=()
+if [ -n "$UPDATE" ]; then NEW=(-f "$(basename "$tmp")"); fi
 say "Downloading FreeHand: about 1.8 GB the first time (much less for an update), taking about 7 GB of space. On a slow connection this can take an hour or more."
 # Docker's own messages go to a log, not the screen: a screen reader would
 # read out every "Pulling" and "Started". If a step fails, the end of the
@@ -256,12 +439,28 @@ LOG="$HOME_DIR/install-log.txt"
 : > "$LOG"
 show_log() { say ""; say "The last lines of $LOG:"; tail -n 15 "$LOG"; }
 beat "Still downloading..."
-if ! compose pull --quiet >> "$LOG" 2>&1; then unbeat; show_log; stop "FreeHand couldn't be downloaded. Check the internet connection, then run this again."; fi
+if ! compose ${NEW[@]+"${NEW[@]}"} pull --quiet >> "$LOG" 2>&1; then unbeat; show_log; rm -f "$tmp"; stop "FreeHand couldn't be downloaded. Check the internet connection, then run this again."; fi
 unbeat
+
+undo=""
+if [ -n "$UPDATE" ]; then
+    if [ "${FREEHAND_NO_BACKUP:-}" != "1" ]; then
+        say "Backing up your FreeHand before the update. It's away for a few minutes..."
+        # Its input is closed: this script itself may be coming through it.
+        if ! why="$(FREEHAND_DOCKER="$DOCKER" bash "$HOME_DIR/backup.sh" before-update < /dev/null 2>> "$LOG")"; then
+            rm -f "$tmp"
+            stop "the backup before the update didn't work. $why
+Your FreeHand is as it was. Put that right and run this again, or set FREEHAND_NO_BACKUP=1 to update without a backup."
+        fi
+        undo="bash $HOME_DIR/backup.sh restore $(find "$HOME_DIR/backups" -mindepth 1 -maxdepth 1 -type d -name '*-before-update' -exec basename {} \; | sort | tail -n 1)"
+    fi
+    mv "$tmp" "$HOME_DIR/compose.yml"
+fi
 
 say "Starting FreeHand. The first time can take a few minutes."
 beat "Still starting..."
-if ! compose up -d >> "$LOG" 2>&1; then unbeat; show_log; stop "FreeHand didn't start. 'docker compose logs' in $HOME_DIR says more."; fi
+if ! compose up -d >> "$LOG" 2>&1; then unbeat; show_log; stop "FreeHand didn't start. 'docker compose logs' in $HOME_DIR says more.${undo:+
+To go back to how it was before the update: $undo}"; fi
 unbeat
 
 answering=""
@@ -278,7 +477,9 @@ else
 fi
 say "Open that address in your browser. The first time, FreeHand helps you choose how it thinks."
 say ""
-say "  To update FreeHand: run the same install line again. Your data stays."
+if [ -n "$undo" ]; then say "  If anything is wrong after the update, go back with: $undo"; fi
+say "  To update FreeHand: run the same install line again. Your data stays, and is backed up first."
+say "  To back it up: bash $HOME_DIR/backup.sh"
 say "  To stop it:  cd $HOME_DIR && $DOCKER compose down"
 say "  To start it: cd $HOME_DIR && $DOCKER compose up -d"
 say "  It starts by itself when the computer starts."

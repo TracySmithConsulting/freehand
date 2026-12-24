@@ -83,7 +83,7 @@ curl -fsSL https://github.com/TracySmithConsulting/freehand/releases/latest/down
 It sets up the same services as the Windows app, from ready-made images,
 with the free Docker engine (from your Linux's own packages, after asking).
 Then open http://localhost:8000 for the welcome setup. Running the line
-again updates FreeHand. Mac comes later.
+again updates FreeHand, after [backing it up](docs/backups.md). Mac comes later.
 
 ### Windows: one line (PowerShell)
 

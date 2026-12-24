@@ -25,7 +25,7 @@ TIMEOUT_SECONDS = 10
 
 HOW_WINDOWS = ("To get it, right-click the FreeHand icon by the clock and choose Update FreeHand. "
                "Your settings and memories stay.")
-HOW_LINUX = "To get it, run the install line again. Your settings and memories stay."
+HOW_LINUX = "To get it, run the install line again. FreeHand is backed up first, and your settings and memories stay."
 
 _kept: dict = {"at": 0.0, "wait": 0, "latest": None}
 

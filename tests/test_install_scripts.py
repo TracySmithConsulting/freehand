@@ -28,7 +28,7 @@ RUNS_HERE = sys.platform.startswith("linux") and bool(shutil.which("bash"))
 # ── What they are ───────────────────────────────────────────────────────
 
 def test_the_linux_install_uses_the_published_images_not_python():
-    assert "compose pull" in SH_TEXT and "compose up -d" in SH_TEXT
+    assert "pull --quiet" in SH_TEXT and "compose up -d" in SH_TEXT
     assert "pip install" not in SH_TEXT and "venv" not in SH_TEXT
     assert LATEST + "compose.yml" in SH_TEXT
 
@@ -89,6 +89,41 @@ def test_releases_carry_the_install_files_and_the_readme_points_at_them():
 
 # ── Running install.sh ──────────────────────────────────────────────────
 
+PRETEND_DOCKER = r'''
+import pathlib, subprocess, sys
+here, args = pathlib.Path(sys.argv[1]), sys.argv[2:]
+fails = here / "fails"          # a line in here: a command with those words fails
+if fails.exists() and any(w and w in " ".join(args) for w in fails.read_text().splitlines()):
+    sys.exit("pretend docker: that went wrong")
+if args[:2] == ["volume", "inspect"]:
+    sys.exit(0 if (here / "volumes" / args[2]).is_dir() else 1)
+if args[0] == "compose" and "config" in args:
+    print("ghcr.io/oomol-lab/open-connector@sha256:1\nghcr.io/tracysmithconsulting/freehand:latest")
+elif args[0] == "compose" and "ps" in args:
+    print("0123abc")
+elif args[0] == "run":
+    mounts, entry, rest = {}, "", args[1:]
+    while rest[0].startswith("-"):
+        option = rest.pop(0)
+        if option in ("-v", "--entrypoint", "--network", "--user"):
+            value = rest.pop(0)
+            if option == "-v":
+                source, inside = value.split(":")[:2]
+                mounts[inside] = source if source.startswith("/") else str(here / "volumes" / source)
+            elif option == "--entrypoint":
+                entry = value
+    command = [entry] + rest[1:]
+    if entry == "du":
+        print("2048\t/from")
+        sys.exit(0)
+    for inside, source in mounts.items():
+        command = [part.replace(inside, source) for part in command]
+    sys.exit(subprocess.run(command).returncode)
+else:
+    print("Container freehand-app Started")
+'''
+
+
 def _pretend(tmp_path, *, docker=True, system="Linux", memory_kb=8000000, os_release='ID=ubuntu\nPRETTY_NAME="Ubuntu 24.04 LTS"\n'):
     """A folder of pretend commands, and the environment to run with them.
     docker=False: a docker that isn't working, so the engine is needed."""
@@ -107,7 +142,9 @@ def _pretend(tmp_path, *, docker=True, system="Linux", memory_kb=8000000, os_rel
 
     if docker:
         # Like the real one, it talks: that goes to the install log, not the screen.
-        tool("docker", f'echo "docker $*" >> "{log}"\necho "Container freehand-app Started"\nexit 0\n')
+        # It copies for real too, for the backups: volumes are folders here.
+        (tmp_path / "docker.py").write_text(PRETEND_DOCKER, encoding="utf-8")
+        tool("docker", f'echo "docker $*" >> "{log}"\nexec "{sys.executable}" "{tmp_path / "docker.py"}" "{tmp_path}" "$@"\n')
     else:
         tool("docker", "exit 1\n")
     for manager in ("apt-get", "dnf", "sudo", "systemctl", "service"):
@@ -124,7 +161,7 @@ exit 0
     tool("ss", "exit 0\n")
     # Waits between checks are skipped; the one-minute "still going" pause
     # really waits (it's stopped long before), so it doesn't repeat.
-    tool("sleep", 'if [ "$1" = 60 ]; then exec /bin/sleep 30; fi\nexit 0\n')
+    tool("sleep", 'if [ "$1" = 60 ]; then exec /bin/sleep 30 > /dev/null 2>&1; fi\nexit 0\n')
     tool("xdg-open", f'echo "xdg-open $*" >> "{log}"\n')
     tool("uname", f'echo {system}\n')
     home = tmp_path / "freehand"
@@ -151,6 +188,7 @@ if RUNS_HERE:
         assert calls.index("compose pull") < calls.index("compose up -d")
         # Docker's own messages are kept out of the way, in the log.
         assert "Container freehand-app Started" not in r.stdout
+        assert not (home / "backups").exists() and "go back with" not in r.stdout  # nothing to back up yet
         assert "Container freehand-app Started" in (home / "install-log.txt").read_text(encoding="utf-8")
         assert "about 7 GB of space" in r.stdout
 
@@ -274,3 +312,154 @@ if RUNS_HERE:
         assert r.returncode == 1
         assert "doesn't match this FreeHand release" in r.stdout
         assert not (home / "compose.yml").exists()
+
+
+# ── Backups on Linux: before every update, and by hand ──────────────────
+
+if RUNS_HERE:
+    import pytest
+
+    OLD_COMPOSE = "# the FreeHand from before\nservices: {}\n"
+
+    @pytest.fixture
+    def installed(tmp_path):
+        """A FreeHand that's been used, with an older settings file."""
+        env, home, log = _pretend(tmp_path)
+        for volume in ("freehand-oc-data", "freehand-hindsight-data", "freehand-whatsapp-session", "freehand-voice-models"):
+            (tmp_path / "volumes" / volume).mkdir(parents=True)
+            (tmp_path / "volumes" / volume / "data").write_text(f"old {volume}", encoding="utf-8")
+        assert _run(env).returncode == 0
+        (home / "compose.yml").write_text(OLD_COMPOSE, encoding="utf-8")
+        (home / "vault" / "agent.db").write_text("old vault", encoding="utf-8")
+        (home / "vault" / ".hidden").write_text("x", encoding="utf-8")
+        log.write_text("", encoding="utf-8")
+        return env, home, log, tmp_path
+
+    def _backups(home):
+        return sorted(p.name for p in (home / "backups").iterdir())
+
+    def _backup(env, home, *args, **more):
+        return subprocess.run(["bash", str(home / "backup.sh"), *args], env={**env, **more}, capture_output=True,
+                              text=True, timeout=120, stdin=subprocess.DEVNULL, start_new_session=True)
+
+    def test_an_update_backs_everything_up_first(installed):
+        env, home, log, tmp = installed
+        r = _run(env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        [name] = _backups(home)
+        assert name.endswith("-before-update")
+        made = home / "backups" / name
+        assert {p.name for p in made.iterdir()} == {
+            "vault.tar.gz", "freehand-oc-data.tar.gz", "freehand-hindsight-data.tar.gz", "compose.yml", "env", "SHA256SUMS"}
+        assert (made / "compose.yml").read_text(encoding="utf-8") == OLD_COMPOSE
+        assert (home / "compose.yml").read_text(encoding="utf-8") != OLD_COMPOSE
+        assert not (home / "compose.yml.download").exists()
+        assert f"backup.sh restore {name}" in r.stdout
+        calls = log.read_text(encoding="utf-8")
+        # Downloaded while it's still in use, then stopped, copied and started.
+        order = [calls.index(c) for c in ("compose.yml.download pull", "compose stop", "--entrypoint tar", "compose up -d")]
+        assert order == sorted(order)
+        # It holds every key: only this person may read it.
+        assert stat.S_IMODE((home / "backups").stat().st_mode) == 0o700
+        assert all(stat.S_IMODE(p.stat().st_mode) & 0o077 == 0 for p in made.iterdir())
+        copying = [line for line in calls.splitlines() if "--entrypoint tar" in line]
+        assert copying and all(":/from:ro" in line and "--network none" in line for line in copying)
+
+    def test_without_a_good_backup_nothing_is_updated(installed):
+        env, home, log, tmp = installed
+        (tmp / "fails").write_text("freehand-hindsight-data:/from:ro\n", encoding="utf-8")
+        r = _run(env)
+        assert r.returncode == 1
+        assert "FreeHand wasn't updated: the backup before the update didn't work" in r.stdout
+        assert "freehand-hindsight-data couldn't be copied" in r.stdout and "Your FreeHand is as it was" in r.stdout
+        assert (home / "compose.yml").read_text(encoding="utf-8") == OLD_COMPOSE
+        assert _backups(home) == [] and not (home / "compose.yml.download").exists()
+        assert "docker compose up -d" in log.read_text(encoding="utf-8")  # the old one, started again
+        # They can choose to go on without one.
+        assert _run({**env, "FREEHAND_NO_BACKUP": "1"}).returncode == 0
+        assert (home / "compose.yml").read_text(encoding="utf-8") != OLD_COMPOSE
+
+    def test_a_download_that_fails_leaves_freehand_running_as_it_was(installed):
+        env, home, log, tmp = installed
+        (tmp / "fails").write_text("pull --quiet\n", encoding="utf-8")
+        r = _run(env)
+        assert r.returncode == 1 and "FreeHand wasn't updated" in r.stdout
+        assert (home / "compose.yml").read_text(encoding="utf-8") == OLD_COMPOSE
+        assert "compose stop" not in log.read_text(encoding="utf-8")
+
+    def test_no_room_says_so_before_stopping_anything(installed):
+        env, home, log, tmp = installed
+        df = tmp / "bin" / "df"
+        df.write_text("#!/usr/bin/env bash\necho Filesystem\necho '/dev/x 100 90 1000 90% /'\n", encoding="utf-8")
+        df.chmod(0o755)
+        r = _run(env)
+        assert r.returncode == 1 and "There isn't enough room for a backup" in r.stdout
+        assert "compose stop" not in log.read_text(encoding="utf-8")
+
+    def test_going_back_puts_everything_back_and_keeps_what_there_was(installed):
+        env, home, log, tmp = installed
+        assert _run(env).returncode == 0
+        [name] = _backups(home)
+        old_env = (home / ".env").read_text(encoding="utf-8")
+        memories = tmp / "volumes" / "freehand-hindsight-data"
+        (home / "vault" / "agent.db").write_text("new vault", encoding="utf-8")
+        (home / "vault" / "made-since").write_text("x", encoding="utf-8")
+        (memories / "data").write_text("new", encoding="utf-8")
+        (home / ".env").write_text("OTHER=1\n", encoding="utf-8")
+        r = _backup(env, home, "restore", name, FREEHAND_YES="1")
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (home / "vault" / "agent.db").read_text(encoding="utf-8") == "old vault"
+        assert (home / "vault" / ".hidden").exists() and not (home / "vault" / "made-since").exists()
+        assert (memories / "data").read_text(encoding="utf-8") == "old freehand-hindsight-data"
+        assert (home / "compose.yml").read_text(encoding="utf-8") == OLD_COMPOSE
+        assert (home / ".env").read_text(encoding="utf-8") == old_env
+        assert log.read_text(encoding="utf-8").rstrip().endswith("docker compose up -d")
+        # And back again, to what there was just before.
+        [before] = [b for b in _backups(home) if b.endswith("-before-restore")]
+        assert before in r.stdout
+        assert _backup(env, home, "restore", before, FREEHAND_YES="1").returncode == 0
+        assert (home / "vault" / "agent.db").read_text(encoding="utf-8") == "new vault"
+
+    def test_a_damaged_or_missing_backup_changes_nothing(installed):
+        env, home, log, tmp = installed
+        assert _backup(env, home).returncode == 0
+        [name] = _backups(home)
+        with open(home / "backups" / name / "vault.tar.gz", "ab") as f:
+            f.write(b"x")
+        log.write_text("", encoding="utf-8")
+        for asked, said in ((name, "damaged"), ("2020-01-01-000000", "no backup called"), ("../vault", "Which backup"), ("", "Which backup")):
+            r = _backup(env, home, "restore", asked, FREEHAND_YES="1")
+            assert r.returncode == 1 and said in r.stdout, asked
+        assert "compose" not in log.read_text(encoding="utf-8")
+        assert (home / "vault" / "agent.db").read_text(encoding="utf-8") == "old vault"
+
+    def test_going_back_asks_first(installed):
+        env, home, log, _ = installed
+        assert _backup(env, home).returncode == 0
+        log.write_text("", encoding="utf-8")
+        r = _backup(env, home, "restore", _backups(home)[0])  # no keyboard to ask at
+        assert r.returncode == 1 and "compose" not in log.read_text(encoding="utf-8")
+
+    def test_a_restore_that_stops_partway_says_how_to_go_back(installed):
+        env, home, log, tmp = installed
+        assert _backup(env, home).returncode == 0
+        (tmp / "fails").write_text("freehand-oc-data:/to\n", encoding="utf-8")
+        r = _backup(env, home, "restore", _backups(home)[0], FREEHAND_YES="1")
+        [before] = [b for b in _backups(home) if b.endswith("-before-restore")]
+        assert r.returncode == 1 and f"backup.sh restore {before}" in r.stdout
+        # Half of one and half of the other is never started.
+        assert "compose up -d" not in log.read_text(encoding="utf-8").split("compose down")[1]
+
+    def test_old_ones_go_but_never_the_persons_own(installed):
+        env, home, _, _ = installed
+        kept = home / "backups"
+        for day in range(1, 6):
+            (kept / f"2026-01-0{day}-120000-before-update").mkdir(parents=True)
+        for own in ("2025-01-01-120000", "my copy-before-update"):
+            (kept / own).mkdir()
+        assert _run(env).returncode == 0
+        left = _backups(home)
+        assert [b for b in left if b.startswith("2026-01")] == ["2026-01-04-120000-before-update", "2026-01-05-120000-before-update"]
+        assert {"2025-01-01-120000", "my copy-before-update"} <= set(left)
+        r = _backup(env, home, "list")
+        assert "2026-01-05-120000-before-update" in r.stdout and r.stdout.index("2026-01-05") < r.stdout.index("2026-01-04")

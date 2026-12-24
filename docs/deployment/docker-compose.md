@@ -218,6 +218,10 @@ When you `PUT /api/oauth/configs/<service>` with `requestedScopes: [...]`, OC st
 
 ## Backup and restore
 
+Installed with the one-line install on Linux? Use its `backup.sh` instead, which
+also covers the connections and memories: [Backing up your own FreeHand](../backups.md).
+What follows is for running from the source code.
+
 **Backup** (the vault is the thing to preserve; Round 10 PR 1 moved agent.db into vault/ so one tar covers everything):
 
 ```bash
