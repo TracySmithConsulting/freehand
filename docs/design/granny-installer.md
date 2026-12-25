@@ -142,7 +142,8 @@ Afterwards:
 - **Update FreeHand:** downloads new images and restarts the services. Your
   data stays.
   (On Linux, running the install line again does this, after backing FreeHand
-  up: docs/backups.md. Still to come for the Windows app.)
+  up: docs/backups.md. The Backups page works everywhere, but a backup just
+  before an update is still to come for the Windows app.)
 - **Uninstall:** asks "Keep your FreeHand data (memories, connections,
   settings)?" Yes by default, saved in a folder it names.
 

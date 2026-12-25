@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   about a month. Other commands list them, try one out, put a client's
   FreeHand back, and delete a client who has left from every backup
   ([guide](docs/deployment/tenant-backups.md)).
+- **A Backups page.** Make a backup file to keep somewhere else, locked with
+  a password, or for moving to a new computer. FreeHand also backs itself up
+  every day and keeps a week of them, and you can put any of them back from
+  the same page. They have your settings, chats, documents, keys and memories
+  ([guide](docs/backups.md)).
 - **Backups for your own FreeHand on Linux.** Running the install line again
   now backs FreeHand up before it updates. If the backup doesn't work,
   nothing is updated, and if something is wrong afterwards, one line puts it

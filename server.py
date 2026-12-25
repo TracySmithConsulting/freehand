@@ -5,6 +5,7 @@ import sqlite3
 import re
 import asyncio
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 # On Windows, output sent to a file or a service log is often not UTF-8, so
@@ -2847,11 +2848,13 @@ async def memory_forget_fact(memory_id: str):
 # ── Backups (core/backups.py) ────────────────────────────────────────
 # Owner only: not in MEMBER_ROUTES. A backup holds everyone's things.
 
-async def _backup(work, *args):
+@contextmanager
+def _backup_answers():
+    """Not on a hosted FreeHand, and what went wrong in plain words."""
     if _backups.hosted():
         raise HTTPException(status_code=403, detail="Whoever hosts this FreeHand backs it up. Ask them to put one back.")
     try:
-        return await asyncio.to_thread(work, *args)
+        yield
     except _backups.BackupError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -2870,23 +2873,27 @@ async def backups_job():
 
 @app.post("/api/backups/daily", dependencies=[Depends(require_api_key)])
 async def backups_daily(body: dict):
-    await _backup(_backups.set_daily, (body or {}).get("on") is True)
+    with _backup_answers():
+        await asyncio.to_thread(_backups.set_daily, (body or {}).get("on") is True)
     return await asyncio.to_thread(_backups.overview)
 
 
 @app.post("/api/backups/now", dependencies=[Depends(require_api_key)])
 async def backups_now():
-    return await _backup(_backups.start_daily_now)
+    with _backup_answers():
+        return await asyncio.to_thread(_backups.start_daily_now)
 
 
 @app.post("/api/backups/file", dependencies=[Depends(require_api_key)])
 async def backups_file(body: dict):
-    return await _backup(_backups.start_file, (body or {}).get("password"))
+    with _backup_answers():
+        return await asyncio.to_thread(_backups.start_file, (body or {}).get("password"))
 
 
 @app.get("/api/backups/file/{job_id}", dependencies=[Depends(require_api_key)])
 async def backups_file_save(job_id: str):
-    found = await _backup(_backups.finished_file, job_id)
+    with _backup_answers():
+        found = await asyncio.to_thread(_backups.finished_file, job_id)
     if found is None:
         raise HTTPException(status_code=404, detail="That backup file isn't there any more. Make it again.")
     path, name = found
@@ -2898,7 +2905,8 @@ async def backups_file_save(job_id: str):
 @app.post("/api/backups/upload", dependencies=[Depends(require_api_key)])
 async def backups_upload(request: Request):
     """The file itself is the request body, written to disk as it comes."""
-    upload, path = await _backup(_backups.upload_path)
+    with _backup_answers():
+        upload, path = await asyncio.to_thread(_backups.upload_path)
     size, whole = 0, False
     try:
         with open(path, "wb") as out:
@@ -2921,13 +2929,15 @@ async def backups_upload(request: Request):
 @app.post("/api/backups/open", dependencies=[Depends(require_api_key)])
 async def backups_open(body: dict):
     body = body or {}
-    return await _backup(_backups.start_opening, str(body.get("upload") or ""), body.get("password"))
+    with _backup_answers():
+        return await asyncio.to_thread(_backups.start_opening, str(body.get("upload") or ""), body.get("password"))
 
 
 @app.post("/api/backups/restore", dependencies=[Depends(require_api_key)])
 async def backups_restore(body: dict):
     body = body or {}
-    return await _backup(_backups.start_restore, str(body.get("name") or ""), str(body.get("opened") or ""))
+    with _backup_answers():
+        return await asyncio.to_thread(_backups.start_restore, str(body.get("name") or ""), str(body.get("opened") or ""))
 
 
 # ── Bringing in ChatGPT and Claude (core/chat_import.py) ─────────────
