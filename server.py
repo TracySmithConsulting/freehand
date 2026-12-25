@@ -24,6 +24,9 @@ import sys
 from importlib import resources as importlib_resources
 
 sys.path.insert(0, str(Path(__file__).parent))
+# A backup waiting to be put back goes in now, before anything reads the vault.
+from core import backups as _backups
+_backups.finish_restore()
 from core.database import init_db, DB_PATH  # DB_PATH is the canonical path from core.database (vault/agent.db)
 from core.memory import sync_vault_to_sqlite, search_memory
 from core.scheduler import get_scheduler, process_scribble, create_task as create_scheduled_task
@@ -218,6 +221,8 @@ async def limit_request_body(request: Request, call_next):
         # A ChatGPT or Claude export (key-protected): big when it has pictures.
         from core.chat_import import MAX_UPLOAD
         cap = max(cap, MAX_UPLOAD)
+    if request.url.path == "/api/backups/upload":
+        cap = max(cap, _backups.MAX_UPLOAD)
     cl = request.headers.get("content-length")
     if cl is not None:
         try:
@@ -1636,6 +1641,8 @@ async def startup_event():
     # per boot, after the DB is initialized. Idempotent by design.
     from core.scheduler import backfill_next_run
     backfill_next_run()
+    # Before any job runs: hold what was due since a backup that was just put back.
+    _backups.after_restore()
     get_scheduler()
     # Telegram without a public address: poll for messages (it idles until
     # a bot token is saved). FREEHAND_TELEGRAM_POLLING=0 turns it off.
@@ -2835,6 +2842,92 @@ async def memory_forget_fact(memory_id: str):
     if result.get("error"):
         raise HTTPException(status_code=400, detail=result["error"])
     return result
+
+
+# ── Backups (core/backups.py) ────────────────────────────────────────
+# Owner only: not in MEMBER_ROUTES. A backup holds everyone's things.
+
+async def _backup(work, *args):
+    if _backups.hosted():
+        raise HTTPException(status_code=403, detail="Whoever hosts this FreeHand backs it up. Ask them to put one back.")
+    try:
+        return await asyncio.to_thread(work, *args)
+    except _backups.BackupError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/backups", dependencies=[Depends(require_api_key)])
+async def backups_overview():
+    if _backups.hosted():
+        return {"hosted": True}
+    return await asyncio.to_thread(_backups.overview)
+
+
+@app.get("/api/backups/job", dependencies=[Depends(require_api_key)])
+async def backups_job():
+    return _backups.public_job()
+
+
+@app.post("/api/backups/daily", dependencies=[Depends(require_api_key)])
+async def backups_daily(body: dict):
+    await _backup(_backups.set_daily, (body or {}).get("on") is True)
+    return await asyncio.to_thread(_backups.overview)
+
+
+@app.post("/api/backups/now", dependencies=[Depends(require_api_key)])
+async def backups_now():
+    return await _backup(_backups.start_daily_now)
+
+
+@app.post("/api/backups/file", dependencies=[Depends(require_api_key)])
+async def backups_file(body: dict):
+    return await _backup(_backups.start_file, (body or {}).get("password"))
+
+
+@app.get("/api/backups/file/{job_id}", dependencies=[Depends(require_api_key)])
+async def backups_file_save(job_id: str):
+    found = await _backup(_backups.finished_file, job_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="That backup file isn't there any more. Make it again.")
+    path, name = found
+    from starlette.background import BackgroundTask
+    return FileResponse(path, media_type="application/octet-stream", filename=name,
+                        headers={"Cache-Control": "no-store"}, background=BackgroundTask(_backups.file_was_saved))
+
+
+@app.post("/api/backups/upload", dependencies=[Depends(require_api_key)])
+async def backups_upload(request: Request):
+    """The file itself is the request body, written to disk as it comes."""
+    upload, path = await _backup(_backups.upload_path)
+    size, whole = 0, False
+    try:
+        with open(path, "wb") as out:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > _backups.MAX_UPLOAD:
+                    raise HTTPException(status_code=413, detail="That file is too big to be a FreeHand backup.")
+                await asyncio.to_thread(out.write, chunk)
+        whole = size > 0
+    except OSError:
+        raise HTTPException(status_code=507, detail="There isn't enough room on the disk for that file.")
+    finally:
+        if not whole:
+            path.unlink(missing_ok=True)
+    if not whole:
+        raise HTTPException(status_code=400, detail="Choose the backup file first.")
+    return {"upload": upload}
+
+
+@app.post("/api/backups/open", dependencies=[Depends(require_api_key)])
+async def backups_open(body: dict):
+    body = body or {}
+    return await _backup(_backups.start_opening, str(body.get("upload") or ""), body.get("password"))
+
+
+@app.post("/api/backups/restore", dependencies=[Depends(require_api_key)])
+async def backups_restore(body: dict):
+    body = body or {}
+    return await _backup(_backups.start_restore, str(body.get("name") or ""), str(body.get("opened") or ""))
 
 
 # ── Bringing in ChatGPT and Claude (core/chat_import.py) ─────────────

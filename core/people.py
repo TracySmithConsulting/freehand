@@ -238,6 +238,8 @@ def may_read_vault_file(rel_path: str, person_id: Optional[str] = None) -> bool:
     the owner everything except the other people's folders."""
     person_id = person_id or current()
     parts = [p for p in str(rel_path).replace("\\", "/").split("/") if p]
+    if parts and parts[0] == ".backups":
+        return False  # copies of everyone's things, keys included (core/backups.py)
     if len(parts) > 2 and parts[0] == WORKSPACES_DIR and parts[1] == SHARED_FOLDER:
         return True  # the shared folder: everyone's
     in_someones = bool(parts) and parts[0] == WORKSPACES_DIR

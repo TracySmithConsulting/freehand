@@ -329,7 +329,7 @@ make_backup() {   # make_backup [-before-update | -before-restore]
 
     if [ -n "$(compose ps -q --status running 2>/dev/null)" ]; then AGAIN=yes; fi
     compose stop -t 30 >/dev/null 2>&1 || stop "FreeHand couldn't be stopped for the backup."
-    box -v "$HERE/vault:/from:ro" --entrypoint tar "$IMAGE" -czf - -C /from . > "$part/vault.tar.gz" \
+    box -v "$HERE/vault:/from:ro" --entrypoint tar "$IMAGE" -czf - --exclude=./.backups -C /from . > "$part/vault.tar.gz" \
         || stop "The vault couldn't be copied, so there's no backup."
     for volume in $VOLUMES; do
         have_volume "$volume" || continue
@@ -391,9 +391,10 @@ restore() {
     say "What it had just before is kept as $MADE."
 }
 
+# FreeHand's own daily backups (vault/.backups) aren't copied, and stay.
 put_back() {   # put_back <folder or volume> <archive>
     box -i -v "$1:/to" --entrypoint sh "$IMAGE" -c \
-        'find /to -mindepth 1 -delete && tar -xzpf - --numeric-owner -C /to' < "$2"
+        'find /to -mindepth 1 -maxdepth 1 ! -name .backups -exec rm -rf {} + && tar -xzpf - --numeric-owner -C /to' < "$2"
 }
 
 case "${1:-now}" in

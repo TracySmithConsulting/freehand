@@ -1193,6 +1193,7 @@
           <li data-advanced data-owner-only><a href="#other-devices">Phones and other devices</a></li>
           <li data-advanced data-owner-only><a href="#agents">Agents</a></li>
           <li data-advanced data-owner-only><a href="#settings">Settings</a></li>
+          <li data-advanced data-owner-only><a href="#backups">Backups</a></li>
           <li data-advanced data-owner-only><a href="#ai-model">AI model</a></li>
           <li data-advanced data-owner-only><a href="#gateways">Chat apps</a></li>
     </ul>
@@ -2482,6 +2483,63 @@
         <button type="button" id="oauth-save-btn">Save Facebook app</button>
       </fieldset>
 
+    </section>
+
+    <!-- Backups (core/backups.py) -->
+    <section id="backups" data-page data-advanced data-owner-only aria-labelledby="bk-heading">
+      <h2 id="bk-heading">Backups</h2>
+      <p id="bk-hosted" hidden>Whoever hosts this FreeHand backs it up every night. If something is lost, ask them to put it back.</p>
+      <div id="bk-all">
+        <p class="hint">A backup has your settings, chats, scheduled jobs, documents, keys, and what FreeHand remembers.
+          It doesn't have your workbench projects. On a new computer, some connections and WhatsApp need connecting again.</p>
+        <p id="bk-status" role="status"></p>
+
+        <h3>Save a backup somewhere else</h3>
+        <p class="hint" id="bk-file-hint">If this computer breaks, you need a copy that isn't on it: on a USB stick, say, or in
+          your cloud storage. The file is locked with a password you choose, because it holds the keys to your accounts.
+          <strong>If you forget the password, nobody can open the file, not even FreeHand.</strong>
+          <span id="bk-saved"></span></p>
+        <form id="bk-file-form" novalidate>
+          <div class="form-group">
+            <label for="bk-password">Password for the file, at least 10 letters</label>
+            <input type="password" id="bk-password" autocomplete="new-password" aria-describedby="bk-file-hint">
+          </div>
+          <div class="form-group">
+            <label for="bk-password2">The same password again</label>
+            <input type="password" id="bk-password2" autocomplete="new-password">
+          </div>
+          <label><input type="checkbox" id="bk-show"> Show the passwords</label>
+          <p><button type="submit" id="bk-file-btn">Make a backup file</button>
+            <button type="button" id="bk-save-again" class="secondary" hidden>Save the file</button></p>
+        </form>
+
+        <h3>Backups on this computer</h3>
+        <label><input type="checkbox" id="bk-daily" aria-describedby="bk-daily-hint"> Back up every day</label>
+        <p class="hint" id="bk-daily-hint">In the night, or when this computer is next on. The last seven are kept.
+          They get you back from a mistake, but not from a broken computer.</p>
+        <p><button type="button" class="secondary" id="bk-now">Back up now</button></p>
+        <ul id="bk-list" class="plain-list" aria-label="Backups on this computer"></ul>
+
+        <h3>Put back a backup you saved</h3>
+        <p class="hint" id="bk-open-hint">Also for moving to a new computer: set up FreeHand there, then open your file here.
+          Nothing changes until you've seen what's in it.</p>
+        <form id="bk-open-form" novalidate>
+          <div class="form-group">
+            <label for="bk-open-file">The backup file (its name ends in .fhbackup)</label>
+            <input type="file" id="bk-open-file" accept=".fhbackup" aria-describedby="bk-open-hint">
+          </div>
+          <div class="form-group">
+            <label for="bk-open-password">Its password</label>
+            <input type="password" id="bk-open-password" autocomplete="off">
+          </div>
+          <button type="submit" id="bk-open-btn">Open it</button>
+        </form>
+        <div id="bk-opened" hidden>
+          <h4 id="bk-opened-heading" tabindex="-1"></h4>
+          <p id="bk-opened-text"></p>
+          <button type="button" id="bk-opened-restore">Put this backup back</button>
+        </div>
+      </div>
     </section>
 
     <!-- The AI model FreeHand thinks with (core/llm_providers.py) -->
@@ -5039,6 +5097,193 @@
             return 'The workbench may now use ' + d.disk_gb + ' GB.';
           });
         };
+      })();
+
+      // ---- Backups (core/backups.py) ----
+      (function() {
+        var page = document.getElementById('backups');
+        if (!page || !page.querySelector) return;
+        function el(id) { return document.getElementById(id); }
+        function say(text) { if (el('bk-status').textContent !== text) el('bk-status').textContent = text; }
+        function told(r) {
+          return r.json().then(function(d) { if (!r.ok) throw new Error(d.detail || d.error || 'That did not work.'); return d; },
+                               function() { throw new Error('That did not work.'); });
+        }
+        function post(url, body) {
+          return apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                 body: JSON.stringify(body || {}) }).then(told);
+        }
+        function when(iso) {
+          var d = new Date(iso);
+          return isNaN(d) ? 'an unknown date' : d.toLocaleString([], { dateStyle: 'long', timeStyle: 'short' });
+        }
+        var buttons = ['bk-file-btn', 'bk-now', 'bk-open-btn', 'bk-opened-restore'];
+        var working = false;
+        // aria-disabled, not disabled: a disabled button loses the keyboard's place.
+        function busy(on) {
+          working = on;
+          buttons.forEach(function(id) { el(id).setAttribute('aria-disabled', on ? 'true' : 'false'); });
+          Array.prototype.forEach.call(el('bk-list').querySelectorAll('button'), function(b) {
+            b.setAttribute('aria-disabled', on ? 'true' : 'false');
+          });
+        }
+        // Start something, say how it's going, and give back how it ended.
+        function run(first, start) {
+          if (working) { say('FreeHand is still busy with the last one.'); return Promise.reject(null); }
+          busy(true);
+          say(first);
+          var missed = 0;
+          function follow(job) {
+            if (job.state === 'failed') throw new Error(job.message);
+            if (job.state !== 'working') return job;
+            if (job.message !== 'Starting...') say(job.message);
+            return new Promise(function(done) { setTimeout(done, 1500); }).then(function() {
+              return apiFetch('/api/backups/job').then(told).then(function(d) { missed = 0; return d; }, function(e) {
+                if (++missed > 5) throw e;
+                return job;
+              });
+            }).then(function(next) {
+              if (next.id !== job.id) throw new Error('FreeHand was restarted before this was finished. Try again.');
+              return follow(next);
+            });
+          }
+          return start().then(follow).then(function(job) { busy(false); return job; }, function(e) {
+            busy(false);
+            say(e.message);
+            throw null;     // already said
+          });
+        }
+        function quiet() {}
+
+        function show(d) {
+          el('bk-hosted').hidden = !d.hosted;
+          el('bk-all').hidden = !!d.hosted;
+          if (d.hosted) return;
+          el('bk-daily').checked = !!d.daily;
+          el('bk-saved').textContent = d.saved ? 'You last saved one on ' + when(d.saved) + '.' : 'You haven\'t saved one yet.';
+          var list = el('bk-list');
+          list.textContent = '';
+          d.kept.forEach(function(b) {
+            var li = document.createElement('li');
+            var text = b.damaged ? 'A backup that can\'t be read (' + b.name + ')'
+              : when(b.made) + (b.kind === 'daily' ? '' : ', made before putting another one back') + ', ' + b.size +
+                (b.memories === 'missing' ? ', without memories' : '');
+            li.appendChild(document.createTextNode(text + ' '));
+            if (!b.damaged) {
+              var btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'secondary';
+              btn.textContent = 'Put this back';
+              btn.setAttribute('aria-label', 'Put back the backup from ' + when(b.made));
+              btn.onclick = function() { putBack({ name: b.name }, b.made); };
+              li.appendChild(btn);
+            }
+            list.appendChild(li);
+          });
+          if (!d.kept.length) {
+            var none = document.createElement('li');
+            none.textContent = 'None yet.';
+            list.appendChild(none);
+          }
+          if (d.problem && !working) say('The last daily backup didn\'t work. ' + d.problem);
+          busy(working);
+        }
+        function load() { return apiFetch('/api/backups').then(told).then(show).catch(quiet); }
+        window.loadBackups = load;
+
+        var ready = null;       // the finished file: its address and name
+        function save() {
+          say('Saving the file...');
+          return apiFetch('/api/backups/file/' + encodeURIComponent(ready.id)).then(function(r) {
+            if (!r.ok) return told(r);
+            return r.blob();
+          }).then(function(blob) {
+            var a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = ready.file;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(function() { URL.revokeObjectURL(a.href); a.remove(); }, 60000);
+            say(ready.message + ' Your browser is saving it as "' + ready.file + '", ' + ready.size +
+                '. Move it off this computer, and keep the password somewhere safe.');
+            el('bk-save-again').hidden = false;
+            load();
+          }).catch(function(e) { say(e.message); });
+        }
+        el('bk-save-again').onclick = save;
+        el('bk-show').onchange = function() {
+          ['bk-password', 'bk-password2'].forEach(function(id) { el(id).type = el('bk-show').checked ? 'text' : 'password'; });
+        };
+        el('bk-file-form').addEventListener('submit', function(e) {
+          e.preventDefault();
+          var one = el('bk-password'), two = el('bk-password2');
+          if (one.value.trim().length < 10) { say('Choose a password of at least 10 letters. Four words in a row make a good one.'); one.focus(); return; }
+          if (one.value !== two.value) { say('The two passwords aren\'t the same. Type them again.'); two.focus(); return; }
+          run('Making your backup. This can take a few minutes...', function() {
+            return post('/api/backups/file', { password: one.value });
+          }).then(function(job) {
+            one.value = two.value = '';
+            ready = job;
+            return save();
+          }).catch(quiet);
+        });
+
+        el('bk-daily').onchange = function() {
+          var on = el('bk-daily').checked;
+          post('/api/backups/daily', { on: on }).then(function(d) {
+            show(d);
+            say(on ? 'FreeHand backs itself up every day.' : 'FreeHand no longer backs itself up. The backups you have are kept.');
+          }).catch(function(e) { el('bk-daily').checked = !on; say(e.message); });
+        };
+        el('bk-now').onclick = function() {
+          run('Backing up...', function() { return post('/api/backups/now'); })
+            .then(function(job) { return load().then(function() { say(job.message); }); }).catch(quiet);
+        };
+
+        var opened = null;
+        el('bk-open-form').addEventListener('submit', function(e) {
+          e.preventDefault();
+          var file = el('bk-open-file'), password = el('bk-open-password');
+          if (!file.files || !file.files.length) { say('Choose the backup file first.'); file.focus(); return; }
+          if (!password.value) { say('Type the file\'s password.'); password.focus(); return; }
+          el('bk-opened').hidden = true;
+          run('Reading the file...', function() {
+            return apiFetch('/api/backups/upload', { method: 'POST', body: file.files[0],
+                                                     headers: { 'Content-Type': 'application/octet-stream' } })
+              .then(told).then(function(d) { return post('/api/backups/open', { upload: d.upload, password: password.value }); });
+          }).then(function(job) {
+            opened = job;
+            password.value = '';
+            say('');
+            el('bk-opened-heading').textContent = 'Backup from ' + when(job.made);
+            el('bk-opened-text').textContent = 'It\'s whole and undamaged, made by FreeHand ' + (job.app || '(unknown version)') + '. ' +
+              (job.memories === 'saved' ? 'It has what FreeHand remembered too.' :
+               job.memories === 'none' ? 'FreeHand had no memories yet.' : 'It doesn\'t have FreeHand\'s memories.');
+            el('bk-opened').hidden = false;
+            el('bk-opened-heading').focus();
+          }).catch(quiet);
+        });
+        el('bk-opened-restore').onclick = function() { putBack({ opened: opened.opened }, opened.made); };
+
+        function putBack(which, made) {
+          if (working) { say('FreeHand is still busy with the last one.'); return; }
+          if (!confirm('Put FreeHand back to how it was on ' + when(made) + '? Everything since then goes, for everyone who uses ' +
+                       'this FreeHand. What it has now is backed up first, so you can undo this.')) return;
+          run('Getting ready...', function() { return post('/api/backups/restore', which); }).then(function(job) {
+            say(job.message);
+            if (job.state !== 'restarting') return;
+            busy(true);
+            // Give the old one time to stop, then wait for the new one.
+            var tries = 0;
+            setTimeout(function again() {
+              fetch('/health', { cache: 'no-store' }).then(function(r) { if (!r.ok) throw 0; location.reload(); })
+                .catch(function() {
+                  if (++tries > 60) { say('FreeHand hasn\'t come back. Start it again on its computer, then reload this page.'); return; }
+                  setTimeout(again, 3000);
+                });
+            }, 15000);
+          }).catch(quiet);
+        }
       })();
 
       // ---- Settings Form ----
@@ -9136,6 +9381,7 @@
         if (me.owner) {
           loadPeople();
           loadOtherDevices();
+          if (window.loadBackups) window.loadBackups();
           loadGatewayStatus();
           loadAgents();
           loadSkills();

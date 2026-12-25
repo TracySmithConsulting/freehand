@@ -199,6 +199,108 @@ def _visible(memory_id: str) -> bool:
     return bool(have & set(tags)) or (not have and match == "any")
 
 
+# ── Backups (core/backups.py) ────────────────────────────────────────
+# Hindsight writes a whole bank to a zip file, and makes a new bank from
+# one, without using any AI.
+
+class CantImport(Exception):
+    """Hindsight answered, and it can't put these memories back."""
+
+
+def _wait_for(operation: str, bank_path: str, minutes: float) -> dict:
+    import time
+    path = f"{bank_path}/operations/{urllib.parse.quote(operation, safe='')}"
+    until = time.monotonic() + minutes * 60
+    while time.monotonic() < until:
+        code, data = _call("GET", path)
+        state = data.get("status") if code == 200 and isinstance(data, dict) else None
+        if state == "completed":
+            return data
+        if state in ("failed", "cancelled", "not_found"):
+            raise CantImport(str(data.get("error_message") or state))
+        time.sleep(1)
+    _call("DELETE", path)       # stop it
+    raise CantImport("it took too long")
+
+
+def export_bank(to) -> str:
+    """Write this FreeHand's whole memory bank to the file ``to``. Returns
+    "saved", "none" (nothing was ever remembered) or "missing" (memory
+    can't be reached, so the backup is without it)."""
+    import shutil
+    code, _ = _call("GET", "/health", timeout=5.0)
+    if code != 200:
+        return "missing" if enabled() else "none"
+    bank = _bank_path()
+    code, data = _call("POST", f"{bank}/transfer/export", timeout=30.0)
+    if code == 404 and "bank" in json.dumps(data or "").lower():
+        return "none"
+    if code != 202 or not isinstance(data, dict) or not data.get("operation_id"):
+        return "missing"
+    operation = str(data["operation_id"])
+    try:
+        done = _wait_for(operation, bank, minutes=15)
+        where = str((done.get("result_metadata") or {}).get("download_url") or "")
+        if not where.startswith("/v1/"):
+            return "missing"
+        with urllib.request.urlopen(base_url() + where, timeout=60) as r, open(to, "wb") as out:
+            shutil.copyfileobj(r, out, 1024 * 1024)
+        return "saved"
+    except (CantImport, OSError) as e:
+        log.warning("memories couldn't be exported: %s", e)
+        return "missing"
+    finally:
+        # Hindsight keeps every export until it's told not to, so a daily
+        # backup would slowly fill the disk.
+        _call("DELETE", f"{bank}/operations/{urllib.parse.quote(operation, safe='')}/delete", timeout=30.0)
+
+
+def import_bank(archive) -> bool:
+    """Put exported memories in a bank of their own and use that from now
+    on. The bank FreeHand used until now isn't touched. False when memory
+    can't be reached yet; raises CantImport when it can't be done."""
+    import http.client
+    import time
+    from pathlib import Path
+    code, _ = _call("GET", "/health", timeout=5.0)
+    if code != 200 or not _ensure_bank():
+        return False
+    name = re.sub(r"-restored-\d+$", "", bank_id())[:40]
+    target = f"{name}-restored-{time.strftime('%Y%m%d%H%M%S')}"
+    path = Path(archive)
+    edge = "freehand-" + os.urandom(12).hex()
+    start = (f'--{edge}\r\nContent-Disposition: form-data; name="file"; filename="memories.zip"\r\n'
+             "Content-Type: application/zip\r\n\r\n").encode()
+    end = f"\r\n--{edge}--\r\n".encode()
+
+    def body():
+        yield start
+        with open(path, "rb") as f:
+            while chunk := f.read(1024 * 1024):
+                yield chunk
+        yield end
+    request = urllib.request.Request(
+        f"{base_url()}{_bank_path()}/transfer/import?" + urllib.parse.urlencode(
+            {"mode": "restore", "target_bank_id": target}),
+        data=body(), method="POST",
+        headers={"Content-Type": f"multipart/form-data; boundary={edge}",
+                 "Content-Length": str(len(start) + path.stat().st_size + len(end))})
+    try:
+        with urllib.request.urlopen(request, timeout=300) as r:
+            operation = json.loads(r.read())["operation_id"]
+    except urllib.error.HTTPError as e:
+        raise CantImport(f"{e.code} {e.read()[:200]!r}")
+    except (urllib.error.URLError, http.client.HTTPException, OSError):
+        return False
+    except (ValueError, KeyError, TypeError):
+        raise CantImport("it gave no operation")
+    _wait_for(str(operation), _bank_path(), minutes=60)
+    chosen = choose_bank(target)
+    if not chosen.get("ok"):
+        raise CantImport(chosen.get("message", ""))
+    return True
+
+
 SHARED_TAG = "shared"
 
 

@@ -471,6 +471,17 @@ def _tell_the_child(asked: Optional[dict]) -> None:
         log.exception("Could not notify a child's device about an answer")
 
 
+def reject_everyones_approvals() -> None:
+    """After putting a backup back (core/backups.py): what was waiting then
+    may have been approved and done since, so nobody is asked again."""
+    conn = _get_conn()
+    try:
+        conn.execute("UPDATE approvals SET status = 'rejected' WHERE status = 'pending'")
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def clear_pending_approvals(reason: str = "") -> int:
     """Reject all pending approvals. Returns count cleared.
 
