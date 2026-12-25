@@ -27,9 +27,10 @@ connects it tells FreeHand it is a Linux computer and what it can do
 (`{"type": "hello", "os": "linux", "can": ["windows", "look", "about"]}`; FreeHand
 does not use this yet). Anything else gets a plain sentence FreeHand can pass on,
 such as "This Linux Helper can only look for now. Clicking and typing come later."
-After a drop it tries again every 5 seconds. If FreeHand turns this computer away
-(it was removed there, for example), the window says so and tells you to pair
-again, and the Helper tries only once a minute. **Stop** closes the connection and
+After a drop it tries again every 5 seconds. If this computer is removed in
+FreeHand, the Helper forgets its pairing and tells you to pair again. If FreeHand
+turns it away without saying why (an older FreeHand does that for a removed
+computer), the window says so, and the Helper tries only once a minute. **Stop** closes the connection and
 **Resume** opens it again. Closing the window ends it. It needs `python3-aiohttp`
 (`sudo apt install python3-aiohttp`), the same library FreeHand itself uses.
 

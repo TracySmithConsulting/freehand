@@ -8,10 +8,10 @@ helper/windows/FreeHandHelper.cs, with the same rules:
   computer is opened to the network.
 - After a drop it tries again every 5 seconds. If FreeHand closes the connection with 4401, it
   no longer knows this computer (it was removed there), so the Helper forgets its pairing.
-- FreeHand today turns an unknown key away before the connection opens, which reaches the
-  Helper as HTTP 403, not as 4401 (checked against a running FreeHand). A 403 can also come from
-  FreeHand's guard against other addresses, so the Helper does not forget its pairing then: it
-  says plainly that FreeHand turned it away, and tries again once a minute.
+- A FreeHand up to 0.1.47 turns an unknown key away before the connection opens, which reaches
+  the Helper as HTTP 403, not as 4401. A 403 can also mean that FreeHand cannot read its list of
+  computers, or come from its guard against other addresses, so the Helper does not forget its
+  pairing then: it says plainly that FreeHand turned it away, and tries again once a minute.
 - Stop closes the connection and Resume opens it again.
 - Before reading a window whose title or program looks like it holds secrets, the person is
   asked again about that window (`Consent.require_careful_look`).

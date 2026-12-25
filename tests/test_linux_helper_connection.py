@@ -192,9 +192,11 @@ class FakeFreeHand:
 
     def __init__(self, refuse=0, turn_away=0):
         self.refuse, self.turn_away, self.tries, self.sockets, self.tokens = refuse, turn_away, 0, [], []
+        self.when = []  # when each try came
 
     async def __call__(self, url, token):
         self.tries += 1
+        self.when.append(time.monotonic())
         self.tokens.append((url, token))
         if self.tries <= self.turn_away:
             raise cn.TurnedAway()
@@ -279,9 +281,10 @@ def test_turned_away_says_so_keeps_the_pairing_and_tries_again_slowly():
     conn, _, states = started(freehand, removed=gone.set, refused_retry=0.4)
     try:
         assert until(lambda: cn.TURNED_AWAY in states)
-        time.sleep(0.2)
-        assert freehand.tries == 1  # not every 5 seconds' worth (0.05 here)
         assert until(lambda: freehand.sockets and freehand.sockets[0].sent)  # FreeHand let it in later
+        # The slow wait, not the ordinary 5 seconds' worth (0.05 here). Measured between the tries, so
+        # a busy computer can only make it longer.
+        assert freehand.when[1] - freehand.when[0] > 0.35
         assert not gone.is_set()
     finally:
         conn.close()
