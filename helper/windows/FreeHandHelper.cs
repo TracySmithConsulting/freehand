@@ -414,7 +414,14 @@ namespace FreeHand.Helper
         // Started with Windows, or just after installing: by the clock, no window.
         protected override void SetVisibleCore(bool value)
         {
-            if (startHidden && !IsHandleCreated) { CreateHandle(); value = false; }
+            if (startHidden && !IsHandleCreated)
+            {
+                CreateHandle();
+                value = false;
+                // Load only comes when a window is first shown, so a window
+                // that starts hidden does its starting up from here.
+                BeginInvoke((Action)StartOnce);
+            }
             base.SetVisibleCore(value);
         }
 
@@ -483,7 +490,7 @@ namespace FreeHand.Helper
             trayIcon = new NotifyIcon { Icon = SystemIcons.Application, Text = "FreeHand Helper", Visible = true, ContextMenuStrip = menu };
             trayIcon.DoubleClick += delegate { ShowMe(); };
 
-            Load += delegate { Startup(); };
+            Load += delegate { StartOnce(); if (!settings.Paired) codeBox.Focus(); };
             FormClosing += OnClosing;
         }
 
@@ -605,6 +612,15 @@ namespace FreeHand.Helper
                 owner.Activate();
                 return MessageBox.Show(owner, text, title, buttons, icon, MessageBoxDefaultButton.Button1);
             }
+        }
+
+        bool started;
+
+        void StartOnce()
+        {
+            if (started) return;
+            started = true;
+            Startup();
         }
 
         void Startup()

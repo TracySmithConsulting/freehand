@@ -18,6 +18,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -25,6 +26,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Microsoft.Win32;
 
 namespace FreeHand.Helper
 {
@@ -170,6 +172,8 @@ namespace FreeHand.Helper
                 var file = DownloadAlpine(cancel);
                 progress(10, "Setting up FreeHand's small Linux...");
                 Directory.CreateDirectory(Path.Combine(Root, "linux"));  // WSL says "path not found" otherwise
+                AddWslConf(file);
+                SkipWslWelcome();
                 Must(Run("wsl.exe", string.Format("--import {0} \"{1}\" \"{2}\" --version 2", Distro, Path.Combine(Root, "linux"), file), 300),
                     "Windows couldn't set up FreeHand's Linux");
                 try { File.Delete(file); } catch (Exception) { }
@@ -363,6 +367,64 @@ namespace FreeHand.Helper
                 throw new EngineError("The Linux system that was downloaded isn't the one FreeHand expects, so it wasn't used. Try again later.");
             }
             return file;
+        }
+
+        // ── Not taking the keyboard away ────────────────────────────────
+        //
+        // The first Linux on a computer makes WSL open two windows of its
+        // own, and both can take the keyboard from whatever the person is
+        // using. A screen reader then stops reading how the setup is going.
+
+        // WSL can show Linux programs' windows on the Windows desktop. It
+        // does that through a hidden Remote Desktop window (msrdc.exe), which
+        // takes the keyboard when it starts. FreeHand's Linux has no windows
+        // to show, so it says so. WSL reads this before it starts a Linux.
+        const string WslConf = "[general]\nguiApplications=false\n";
+
+        /// Put /etc/wsl.conf into the downloaded Linux system, so it's there
+        /// the first time WSL starts it. A .tar.gz can be two put together:
+        /// this one file first (without an end mark), then the original.
+        static void AddWslConf(string tarGz)
+        {
+            var text = Encoding.ASCII.GetBytes(WslConf);
+            var tar = new byte[1024];  // a 512-byte header, then the text, padded to 512
+            Action<int, string> put = (at, s) => Encoding.ASCII.GetBytes(s, 0, s.Length, tar, at);
+            put(0, "etc/wsl.conf");
+            put(100, "0000644\0" + "0000000\0" + "0000000\0");  // rw-r--r--, owned by root
+            put(124, Convert.ToString(text.Length, 8).PadLeft(11, '0') + "\0" + "00000000000\0");  // size, time
+            put(148, "        0");  // the checksum counts as spaces; an ordinary file
+            put(257, "ustar\0" + "00");
+            int sum = 0;
+            for (int i = 0; i < 512; i++) sum += tar[i];
+            put(148, Convert.ToString(sum, 8).PadLeft(6, '0') + "\0 ");
+            text.CopyTo(tar, 512);
+
+            var original = File.ReadAllBytes(tarGz);
+            using (var f = File.Create(tarGz))
+            {
+                using (var gz = new GZipStream(f, CompressionMode.Compress, true)) gz.Write(tar, 0, tar.Length);
+                f.Write(original, 0, original.Length);
+            }
+        }
+
+        /// The same setting for a FreeHand installed before this was added.
+        /// It counts from the next time its Linux starts.
+        static void EnsureWslConf()
+        {
+            Sh("grep -q guiApplications /etc/wsl.conf 2>/dev/null || { echo; echo '[general]'; echo guiApplications=false; } >> /etc/wsl.conf", 60);
+        }
+
+        /// WSL opens its own "Welcome to Windows Subsystem for Linux" tour
+        /// after the first Linux is added. Nobody installing FreeHand asked
+        /// for it, so mark it as seen, exactly as WSL does itself.
+        static void SkipWslWelcome()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Lxss"))
+                    if (key.GetValue("OOBEComplete") == null) key.SetValue("OOBEComplete", 1, RegistryValueKind.DWord);
+            }
+            catch (Exception ex) { Note("WSL's welcome couldn't be skipped: " + ex.Message); }
         }
 
         /// .env (random secrets, made once and kept: changing them later
@@ -565,6 +627,7 @@ namespace FreeHand.Helper
         /// while something holds it: this app does.
         public static void StartEngine(Action<string> say = null)
         {
+            EnsureWslConf();
             if (Yes("docker info >/dev/null 2>&1", 60)) return;
             if (Yes("pgrep -x dockerd >/dev/null", 60))
                 Note("The engine is already starting; waiting for it rather than starting a second one.");
