@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **FreeHand starts with Windows again.** After a restart, the Windows app
+  showed its icon by the clock but didn't start FreeHand until its window was
+  opened or Turn FreeHand on was chosen.
 - **The Windows app keeps the keyboard while it installs.** On a computer's
   first install, WSL (the part of Windows FreeHand's Linux runs in) opened a
   hidden window that took the keyboard, so a screen reader could stop reading

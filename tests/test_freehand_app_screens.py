@@ -51,6 +51,16 @@ def test_it_starts_with_windows_in_the_background_and_can_be_switched_off():
     assert "Start FreeHand when Windows starts" in SETUP
 
 
+def test_started_hidden_by_windows_it_still_starts_freehand():
+    # A hidden window never gets its Load event, so the app used to sit by
+    # the clock after a restart without starting FreeHand.
+    hidden = APP[APP.index("if (startHidden && !IsHandleCreated)"):APP.index("public MainForm(bool background")]
+    assert "BeginInvoke((Action)StartOnce);" in hidden
+    assert "Load += delegate { StartOnce();" in APP
+    once = APP[APP.index("void StartOnce()"):APP.index("void Startup()")]
+    assert "if (started) return;" in once and "Startup();" in once
+
+
 def test_the_tray_menu_runs_freehand_on_this_computer():
     for item in ("Open FreeHand", "Update FreeHand", "Turn FreeHand off", "Turn FreeHand on", "Uninstall FreeHand"):
         assert f'menu.Items.Add("{item}"' in APP, item
