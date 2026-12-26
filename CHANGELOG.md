@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **FreeHand starts with Windows again.** After a restart, the Windows app
+- **FreeHand really starts with Windows.** After a restart, the Windows app
   showed its icon by the clock but didn't start FreeHand until its window was
   opened or Turn FreeHand on was chosen.
 - **The Windows app keeps the keyboard while it installs.** On a computer's
