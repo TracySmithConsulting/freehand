@@ -1,6 +1,6 @@
 # FreeHand privacy policy
 
-Last updated: 20 December 2026
+Last updated: 25 December 2026
 
 FreeHand is made by Tracy Smith Consulting. This policy covers FreeHand
 itself and the FreeHand app for Windows, including the copy in the
@@ -23,6 +23,8 @@ Microsoft Store.
 - Your chats, tasks, notes, memories and documents.
 - Your settings, and who may use your FreeHand.
 - Sign-ins and keys for the services you connect. These are encrypted.
+- A backup of all of that for each of the last seven days, unless you turn
+  it off, so something you delete can stay in one for up to a week.
 
 It's all in FreeHand's own data folder, so you can copy it or delete it
 whenever you like. When the Windows app uninstalls FreeHand, it asks

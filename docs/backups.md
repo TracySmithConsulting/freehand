@@ -1,10 +1,59 @@
 # Backing up your own FreeHand
 
-This is for FreeHand on your own Linux computer, installed with the one-line
-install. If you host FreeHand for other people, see
+If you host FreeHand for other people, see
 [nightly backups for hosted FreeHands](deployment/tenant-backups.md).
 
-## Before every update, by itself
+## The Backups page
+
+Turn on "Show all settings and tools", then choose **Backups** in the menu.
+Only the owner sees it.
+
+**Save a backup somewhere else.** Choose a password, and FreeHand gives you one
+file. Put it on a USB stick or in your cloud storage: it's what you need if the
+computer breaks. The file is locked, because it holds the keys to your
+accounts. **If you forget the password, nobody can open it, not even FreeHand.**
+
+**Backups on this computer.** FreeHand makes one every day, in the night or when
+the computer is next on, and keeps the last seven. They get you back from a
+mistake, but not from a broken computer. They aren't locked, as FreeHand's own
+folder beside them holds the same keys. You can turn this off.
+
+**Put one back.** Choose one from the list, or open a file you saved. FreeHand
+checks it, backs up what it has now, restarts, and carries on as it was then.
+If you change your mind, put back the one it made just before.
+
+**Moving to a new computer:** set up FreeHand there, then open your file on its
+Backups page.
+
+### What's in it
+
+Your settings, chats, scheduled jobs, documents, skills and keys, those of
+everyone else who uses this FreeHand, and its long-term memory.
+
+**Not in it:**
+
+- your workbench projects;
+- connections made through OpenConnector, and WhatsApp's link. On the same
+  computer they stay as they are; on a new one, connect them again;
+- voice models, which FreeHand downloads again, and your work folder.
+
+### Afterwards
+
+- **Nobody gets back in.** Who's signed in, which computers are paired, and
+  FreeHand's key stay as they are now, so a phone you signed out stays out.
+  Someone you removed from this FreeHand is on it again, so look at the People page.
+- **Nothing is done twice.** One-time jobs that were due since the backup are
+  paused, as they may have been done already. Approvals that were waiting are
+  turned down.
+- **Memories come back a little later,** into a memory bank of their own. The
+  bank you had stays, and you can choose it on the Memory page.
+- Something you deleted stays in the daily backups for up to a week.
+
+## On Linux: before every update, by itself
+
+The rest of this page is for the one-line install on Linux. Its backups are
+made from outside FreeHand, so they also have the workbench projects and all
+your connections.
 
 When you run the install line again, FreeHand is backed up before anything
 changes. It's away for a few minutes while that happens. If the backup doesn't
@@ -19,7 +68,7 @@ bash ~/freehand/backup.sh restore 2026-12-24-193235-before-update
 
 FreeHand keeps the last three of these.
 
-## Whenever you like
+## On Linux: whenever you like
 
 ```bash
 bash ~/freehand/backup.sh
@@ -32,12 +81,12 @@ see them all, with their sizes:
 bash ~/freehand/backup.sh list
 ```
 
-## Putting one back
+## On Linux: putting one back
 
 Use `restore` with a name from the list, as above. It asks first. What FreeHand
 has at that moment is backed up too, so you can change your mind.
 
-## What's in a backup
+## On Linux: what's in a backup
 
 Each one is a folder in `~/freehand/backups`:
 
@@ -50,6 +99,7 @@ Each one is a folder in `~/freehand/backups`:
 
 **Not in it:**
 
+- **The daily backups** from the Backups page. They stay where they are.
 - **WhatsApp's link.** Anyone with a copy could read and send your messages. On
   the same computer it stays as it is; on a new one, link WhatsApp again.
 - **Downloaded voice models.** FreeHand downloads them again.
@@ -59,7 +109,7 @@ Each one is a folder in `~/freehand/backups`:
 **Keep it as safe as a password.** A backup isn't encrypted, and it holds the
 keys to your accounts.
 
-## If the computer breaks
+## On Linux: if the computer breaks
 
 These backups are on the same computer, so copy one somewhere else now and then,
 such as a USB stick you keep safe. On the new computer:

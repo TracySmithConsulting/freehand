@@ -689,6 +689,29 @@ def backfill_next_run() -> dict:
     return {"deduped": deduped, "backfilled": backfilled}
 
 
+def after_a_gap() -> int:
+    """After putting a backup back (core/backups.py), so nothing is done
+    twice: a one-time job that was due since the backup was made may have
+    been done already, so it's paused; a repeating one goes on from its next
+    time. Returns how many are paused."""
+    now = datetime.now(timezone.utc)
+    paused = 0
+    conn = _tasks_conn()
+    try:
+        for row in conn.execute("SELECT id, cron_schedule FROM tasks WHERE status = 'pending' "
+                                "AND (next_run IS NULL OR next_run <= ?)", (_iso_utc(now),)).fetchall():
+            nxt = _cron_next(row["cron_schedule"], after=now, tz=local_tz()) if row["cron_schedule"] else None
+            if nxt:
+                conn.execute("UPDATE tasks SET next_run = ? WHERE id = ?", (_iso_utc(nxt), row["id"]))
+            else:
+                conn.execute("UPDATE tasks SET status = 'paused' WHERE id = ?", (row["id"],))
+                paused += 1
+        conn.commit()
+    finally:
+        conn.close()
+    return paused
+
+
 def asked_from(deliver_to) -> tuple:
     """(source, caller_id) a job runs with: the chat app it was set up from,
     so its write tools ask first there, as they would have when it was set
@@ -1103,8 +1126,24 @@ def get_scheduler() -> Optional[BackgroundScheduler]:
             name="Children's weekly summaries",
             replace_existing=True,
         )
+        # The daily backup (core/backups.py): once a day, when it's time.
+        _scheduler.add_job(
+            _daily_backup,
+            IntervalTrigger(minutes=30),
+            id="daily_backup",
+            name="Daily backup",
+            replace_existing=True,
+        )
         _scheduler.start()
     return _scheduler
+
+
+def _daily_backup() -> None:
+    try:
+        from core import backups
+        backups.daily()
+    except Exception as e:
+        print(f"[WARN] Couldn't make the daily backup: {e}")
 
 
 def _children_summaries() -> None:
