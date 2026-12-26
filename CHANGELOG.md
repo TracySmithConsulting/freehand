@@ -7,13 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.48] — 2026-12-26
+
+The short version is in the
+[release notes](https://github.com/TracySmithConsulting/freehand/releases/tag/v0.1.48).
+
 ### Added
 
-- **Nightly backups for hosted FreeHands.** One command sets them up on a
-  server. They're encrypted, copied to a second place, checked, and kept for
-  about a month. Other commands list them, try one out, put a client's
-  FreeHand back, and delete a client who has left from every backup
-  ([guide](docs/deployment/tenant-backups.md)).
 - **A Backups page.** Make a backup file to keep somewhere else, locked with
   a password, or for moving to a new computer. FreeHand also backs itself up
   every day and keeps a week of them, and you can put any of them back from
@@ -24,6 +24,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing is updated, and if something is wrong afterwards, one line puts it
   back. You can also make a backup whenever you like
   ([guide](docs/backups.md)).
+- **Nightly backups for hosted FreeHands.** One command sets them up on a
+  server. They're encrypted, copied to a second place, checked, and kept for
+  about a month. Other commands list them, try one out, put a client's
+  FreeHand back, and delete a client who has left from every backup
+  ([guide](docs/deployment/tenant-backups.md)).
+- **The Linux Helper can connect and look, but isn't ready to use yet.** Cole
+  Rodney Migisha added connecting to FreeHand and answering it. It asks before
+  FreeHand looks, and asks again about a window that may hold passwords. It
+  can't click or type, has no installer, and nobody using a screen reader has
+  tested it.
+
+### Fixed
+
+- **A child's scheduled jobs wait for quiet hours to end.** A job due at night
+  could be marked done without running, and still send the child a message.
+  Jobs also no longer use up a child's daily messages, and ones that need AI
+  wait for the next day when the day's allowance is used up.
+- **Two jobs due at the same moment no longer get in each other's way.** The
+  second one's message could be lost.
+- **A computer you remove is told so.** Its Helper kept saying it couldn't
+  reach FreeHand. Now it says it was removed and asks to be paired again.
 
 ## [0.1.47] — 2026-12-23
 
