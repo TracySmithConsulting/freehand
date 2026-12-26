@@ -44,6 +44,22 @@ def test_the_folder_is_made_before_the_linux_is_imported():
     assert made < imported
 
 
+def test_wsl_opens_no_windows_that_take_the_keyboard():
+    # On a computer's first Linux, WSL starts a hidden Remote Desktop window
+    # and a welcome tour, and both can take the keyboard from the setup
+    # screen (seen on a real Windows). Both must be off before the import.
+    assert r'WslConf = "[general]\nguiApplications=false\n"' in ENGINE
+    imported = ENGINE.index('"--import {0}')
+    checked = ENGINE.index("var file = DownloadAlpine(cancel);")  # its SHA-256 is of the original
+    assert checked < ENGINE.index("AddWslConf(file);") < imported
+    assert checked < ENGINE.index("SkipWslWelcome();") < imported
+
+
+def test_a_freehand_installed_earlier_gets_the_setting_too():
+    start = ENGINE[ENGINE.index("public static void StartEngine("):]
+    assert start.index("EnsureWslConf();") < start.index("docker info")
+
+
 def test_switching_wsl_on_is_the_persons_choice():
     # Windows asks "allow changes?"; a no (error 1223) is an answer, not a crash.
     assert 'Verb = "runas"' in ENGINE and "NativeErrorCode == 1223" in ENGINE
