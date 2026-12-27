@@ -232,7 +232,7 @@ namespace FreeHand.Helper
                 Note("The download couldn't report its progress here (" + Last(o.Text) + "), so it carries on without.");
                 o = Beating(() => Compose("pull --quiet", 6 * 3600), 60, () => progress(meter.Shown, "Still downloading FreeHand..."));
             }
-            Must(o, "FreeHand couldn't be downloaded. Check the internet connection, then press Install again");
+            Must(o, "FreeHand couldn't be downloaded. Check the internet connection, then try again");
         }
 
         /// Turns the engine's download reports into the bar and, every
@@ -671,6 +671,82 @@ namespace FreeHand.Helper
             progress(80, "Restarting FreeHand...");
             Must(Compose("up -d", 900), "FreeHand didn't restart");
             progress(100, "FreeHand is up to date.");
+        }
+
+        // ── The page's Update now button (core/app_update.py) ───────────
+        //
+        // FreeHand can't update itself, so its page leaves a note, and the
+        // app asks for it. The note only says "update": what's downloaded,
+        // and checking it, stays in Update above.
+
+        static string pageKey;
+
+        /// What proves to FreeHand that this is the app that installed it:
+        /// made from a secret the installer made, never the secret itself.
+        static string PageKey()
+        {
+            if (pageKey != null) return pageKey;
+            var secret = Sh("sed -n s/^FREEHAND_LLM_PROXY_TOKEN=//p " + AppDir + "/.env", 60).Out.Trim();
+            if (secret.Length == 0) return "";
+            using (var sha = SHA256.Create())
+                return pageKey = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes("freehand-app:" + secret))).Replace("-", "").ToLowerInvariant();
+        }
+
+        static string AskPage(string method, string body)
+        {
+            var req = (HttpWebRequest)WebRequest.Create("http://localhost:" + Port + "/api/windows-app/update");
+            req.Method = method;
+            req.Timeout = req.ReadWriteTimeout = 5000;
+            req.Headers["X-FreeHand-App"] = PageKey();
+            if (body != null)
+            {
+                var bytes = Encoding.UTF8.GetBytes(body);
+                req.ContentType = "application/json";
+                req.ContentLength = bytes.Length;
+                using (var s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);
+            }
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) return r.ReadToEnd();
+        }
+
+        /// The update the page asks for, or "" (also when FreeHand is off,
+        /// or is a version from before the button).
+        public static string UpdateAsked()
+        {
+            try
+            {
+                if (pageKey == null && !Answers()) return "";  // off: don't wake its Linux to ask
+                var m = Regex.Match(AskPage("GET", null), "\"update\"\\s*:\\s*\"([0-9a-f]{32})\"");
+                return m.Success ? m.Groups[1].Value : "";
+            }
+            catch (WebException ex)
+            {
+                // Refused: perhaps installed again since, with a new secret.
+                var resp = ex.Response as HttpWebResponse;
+                if (resp != null && resp.StatusCode == HttpStatusCode.Unauthorized) pageKey = null;
+                return "";
+            }
+            catch (Exception) { return ""; }
+        }
+
+        /// What went wrong, without the technical details a screen reader would
+        /// read out letter by letter. Those are in the log.
+        public static string InPlainWords(string message)
+        {
+            int details = message.IndexOf(" (Details: ", StringComparison.Ordinal);
+            return details < 0 ? message : message.Substring(0, details) + Reason(message.Substring(details));
+        }
+
+        /// Tell the page how it's going. False when FreeHand isn't there to hear it.
+        public static bool TellPage(string update, string state, string message)
+        {
+            try
+            {
+                AskPage("POST", new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(
+                    new Dictionary<string, string> { { "update", update }, { "state", state }, { "message", message } }));
+                return true;
+            }
+            catch (Exception) { return false; }
         }
 
         /// Stop FreeHand and the engine. The data stays.

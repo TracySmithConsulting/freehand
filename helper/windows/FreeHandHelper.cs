@@ -505,7 +505,7 @@ namespace FreeHand.Helper
 
         // ── FreeHand on this computer (Engine.cs) ───────────────────────
 
-        bool localBusy;
+        volatile bool localBusy;
 
         void TurnOnLocal()
         {
@@ -541,6 +541,48 @@ namespace FreeHand.Helper
             {
                 try { Engine.Update((pct, text) => { if (text != null) work.Say(pct + "%: " + text); }); work.Say("Done. You can close this window."); }
                 catch (Exception ex) { work.Say("The update didn't finish: " + ex.Message); }
+                finally { localBusy = false; }
+            });
+        }
+
+        // The page's Update now button: every 10 seconds, ask FreeHand
+        // whether someone pressed it. The page says how it's going, so no
+        // window opens here and nothing takes the keyboard.
+        void WatchForUpdates()
+        {
+            var watch = new Thread(() =>
+            {
+                while (!quitting)
+                {
+                    Thread.Sleep(10000);
+                    if (localBusy || settings.Mode != "local") continue;
+                    var asked = Engine.UpdateAsked();
+                    if (asked.Length > 0) Ui(delegate { UpdateFromPage(asked); });
+                }
+            }) { IsBackground = true, Name = "Update now" };
+            watch.Start();
+        }
+
+        void UpdateFromPage(string asked)
+        {
+            if (localBusy) return;
+            localBusy = true;
+            Task.Run(() =>
+            {
+                try
+                {
+                    Engine.Note("Updating, asked for on FreeHand's page.");
+                    Engine.TellPage(asked, "working", "Starting the update...");
+                    Engine.Update((pct, text) => { if (text != null) Engine.TellPage(asked, "working", pct + "%: " + text); });
+                    Ui(delegate { trayIcon.ShowBalloonTip(4000, "FreeHand", "FreeHand is up to date.", ToolTipIcon.Info); });
+                }
+                catch (Exception ex)
+                {
+                    Engine.Note("The update didn't finish: " + ex.Message);
+                    var why = "The update didn't finish: " + Engine.InPlainWords(ex.Message);
+                    var heard = Engine.TellPage(asked, "failed", why);
+                    if (!heard) Ui(delegate { Tell(why + "\r\n\r\nTo try again, right-click the FreeHand icon by the clock and choose Update FreeHand."); });
+                }
                 finally { localBusy = false; }
             });
         }
@@ -625,7 +667,12 @@ namespace FreeHand.Helper
 
         void Startup()
         {
-            if (settings.Mode == "local") TurnOnLocal();  // FreeHand runs while this app runs
+            if (settings.Mode == "local")
+            {
+                TurnOnLocal();  // FreeHand runs while this app runs
+                WatchForUpdates();
+                SetupForm.StartThisOneWithWindows();
+            }
             hotkeyOk = Native.RegisterHotKey(Handle, 1, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, Native.VK_ESCAPE);
             if (!hotkeyOk) Log("Ctrl+Alt+Escape is in use by another program, so use the Stop button instead.");
             UpdateView();

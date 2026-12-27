@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Update now, on FreeHand's own page.** On Windows, when a new version is
+  out, the notice has an Update now button, so you don't have to find the icon
+  by the clock. FreeHand backs itself up first, the page says how far it has
+  got, and it offers to reload when it's done. It needs the newest FreeHand
+  app for Windows. (`core/app_update.py`)
+
 ### Fixed
 
+- **A newer Windows app stays.** After opening a newly downloaded FreeHand
+  app, Windows starts that one from then on, not the old one.
 - **FreeHand really starts with Windows.** After a restart, the Windows app
   showed its icon by the clock but didn't start FreeHand until its window was
   opened or Turn FreeHand on was chosen.

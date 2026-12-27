@@ -164,6 +164,7 @@ OPEN = {
     "/api/sign-in/code", "/api/sign-in/check", "/api/sign-in/link",
     "/api/gateway/telegram", "/api/gateway/slack", "/api/gateway/whatsapp",
     "/api/helper/pair", "/api/llm/openrouter/callback", "/api/console-key",
+    "/api/windows-app/update",
     "/internal/llm/v1/models", "/internal/llm/v1/chat/completions",
     "/workbench-view/{token}/{path:path}", "/workbench-app/{token}/{path:path}",
 }
