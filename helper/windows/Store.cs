@@ -57,6 +57,18 @@ namespace FreeHand.Helper
             return work.Result;
         }
 
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int RegisterApplicationRestart(string commandLine, int flags);
+
+        /// The Store closes the app to update it, and FreeHand stops with it.
+        /// Ask Windows to open it again afterwards, by the clock. Not after a
+        /// crash, a hang or a restart of the computer (1, 2 and 8).
+        public static void ComeBackAfterAnUpdate()
+        {
+            try { if (Packaged) RegisterApplicationRestart("--background", 1 | 2 | 8); }
+            catch (Exception) { }
+        }
+
         /// Did Windows start the app at sign-in? A startup task can't pass
         /// "--background" along, so ask Windows why the app was started.
         public static bool StartedAtSignIn()

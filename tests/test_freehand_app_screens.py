@@ -68,6 +68,16 @@ def test_the_store_version_needs_no_special_permission():
     assert 'SpecialFolder.LocalApplicationData), "FreeHand")' in engine
 
 
+def test_the_start_with_windows_box_says_what_is_true():
+    # Installing the Store app again found FreeHand already there and showed
+    # the box ticked, though nothing had switched it on.
+    assert "Checked = PreviewOnly || StartWithWindows(true)" in SETUP
+
+
+def test_the_store_version_comes_back_after_an_update():
+    assert "Store.ComeBackAfterAnUpdate();" in APP
+
+
 def test_every_registry_write_leaves_the_store_version_out():
     for text in (SETUP, (ROOT / "helper" / "windows" / "Engine.cs").read_text(encoding="utf-8")):
         for before in text.split("Registry.CurrentUser.CreateSubKey(")[:-1]:

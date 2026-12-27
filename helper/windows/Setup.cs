@@ -289,10 +289,6 @@ namespace FreeHand.Helper
                         + Engine.LogFile);
                     return;
                 }
-                settings.Mode = "local";
-                settings.Save();
-                StartWithWindows(true);
-                Installed = true;
                 Done("FreeHand is installed and running.");
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
@@ -329,7 +325,8 @@ namespace FreeHand.Helper
             var l = Screen("FreeHand is ready");
             var words = Words(l, first + "\r\n\r\nPress Open FreeHand. Your web browser opens at FreeHand, which helps you choose how it thinks, " +
                 "in a few short steps.\r\n\r\nLater, you'll find FreeHand by the clock: right-click its icon to open, update or stop it.");
-            var auto = new CheckBox { Text = "Start FreeHand when Windows starts", AutoSize = true, Checked = true };
+            // Ticked only if it's true: also when FreeHand was already here.
+            var auto = new CheckBox { Text = "Start FreeHand when Windows starts", AutoSize = true, Checked = PreviewOnly || StartWithWindows(true) };
             auto.CheckedChanged += delegate
             {
                 if (PreviewOnly || StartWithWindows(auto.Checked) || !auto.Checked) return;
