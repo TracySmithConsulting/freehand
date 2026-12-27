@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.49] — 2026-12-27
+
+The short version is in the
+[release notes](https://github.com/TracySmithConsulting/freehand/releases/tag/v0.1.49).
+The Windows parts need version 0.6.2 of the FreeHand app for Windows, which
+comes out with this one.
+
 ### Added
 
 - **Update now, on FreeHand's own page.** On Windows, when a new version is
@@ -29,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it has no windows to show, and WSL's own welcome tour doesn't open. A
   FreeHand that's already installed gets this the next time it's turned off
   and on.
+
+### Changed
+
+- **Newer builds of what FreeHand runs on:** Python and Node, with their
+  latest fixes. The workbench gets them too, and from now on is kept up to
+  date like the rest.
 
 ## [0.1.48] — 2026-12-26
 
