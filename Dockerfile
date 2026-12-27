@@ -30,7 +30,7 @@
 # ── Stage 1: builder ────────────────────────────────────────────────────
 # Base images pinned by digest, so every build starts from the same
 # tested image; Dependabot proposes updates (.github/dependabot.yml).
-FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS builder
+FROM python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d AS builder
 
 WORKDIR /build
 
@@ -58,7 +58,7 @@ RUN pip install --no-cache-dir --require-hashes -r requirements-docker.txt
 RUN pip install --no-cache-dir --no-deps --no-build-isolation .
 
 # ── Stage 2: runtime ───────────────────────────────────────────────────
-FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS runtime
+FROM python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d AS runtime
 
 # Build-args let the host's UID/GID match the in-container freehand
 # user. Linux hosts override at build time with
