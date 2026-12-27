@@ -337,6 +337,19 @@ namespace FreeHand.Helper
             catch (Exception) { }
         }
 
+        /// If FreeHand starts with Windows, start this copy of the app: after
+        /// someone downloads a newer one, the old one would come back otherwise.
+        public static void StartThisOneWithWindows()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                    if (key == null || key.GetValue("FreeHand") == null) return;  // switched off: leave it off
+                StartWithWindows(true);
+            }
+            catch (Exception) { }
+        }
+
         [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
         static extern int GetCurrentPackageFullName(ref int length, System.Text.StringBuilder name);
 

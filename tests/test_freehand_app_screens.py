@@ -64,7 +64,8 @@ def test_started_hidden_by_windows_it_still_starts_freehand():
 def test_the_tray_menu_runs_freehand_on_this_computer():
     for item in ("Open FreeHand", "Update FreeHand", "Turn FreeHand off", "Turn FreeHand on", "Uninstall FreeHand"):
         assert f'menu.Items.Add("{item}"' in APP, item
-    assert 'if (settings.Mode == "local") TurnOnLocal();' in APP
+    startup = APP[APP.index("void Startup()"):]
+    assert startup.index('if (settings.Mode == "local")') < startup.index("TurnOnLocal();") < startup.index("RegisterHotKey")
 
 
 def test_uninstalling_asks_about_keeping_the_data():

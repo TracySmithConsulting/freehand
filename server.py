@@ -1743,8 +1743,59 @@ async def service_worker():
 async def new_version():
     """A newer FreeHand, if there is one, and how to get it (core/new_version.py).
     Only the owner can update FreeHand, so only the owner is told."""
-    from core import new_version as nv
-    return await nv.check(APP_VERSION)
+    from core import app_update, new_version as nv
+    found = await nv.check(APP_VERSION)
+    if found:
+        # Is the Windows app there to do it, so the page can offer Update now?
+        found["can_update"] = app_update.app_here()
+        found["updating"] = app_update.busy()
+    return found
+
+
+# ── Update now (core/app_update.py) ──────────────────────────────────
+
+@app.get("/api/update-now", dependencies=[Depends(require_api_key)])
+async def update_now_status():
+    from core import app_update
+    return {**app_update.status(), "running": APP_VERSION}
+
+
+@app.post("/api/update-now", dependencies=[Depends(require_api_key)])
+async def update_now():
+    from core import app_update
+    try:
+        return {**await asyncio.to_thread(app_update.start), "running": APP_VERSION}
+    except app_update.UpdateError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+def _from_the_app(request: Request) -> None:
+    """Only the app that installed this FreeHand. On a hosted one there's none."""
+    from core import app_update
+    key = "" if _backups.hosted() else app_update.app_key()
+    if not key or not _same_secret(request.headers.get(app_update.APP_HEADER, ""), key):
+        raise HTTPException(status_code=401, detail="Only the FreeHand app can use this.")
+
+
+@app.get("/api/windows-app/update")
+async def windows_app_asks(request: Request):
+    from core import app_update
+    _from_the_app(request)
+    return {"update": app_update.app_asks()}
+
+
+@app.post("/api/windows-app/update")
+async def windows_app_says(request: Request):
+    from core import app_update
+    _from_the_app(request)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Body must be a JSON object")
+    return {"ok": app_update.app_says(str(body.get("update") or ""), str(body.get("state") or ""),
+                                      str(body.get("message") or ""))}
 
 
 @app.get("/health")

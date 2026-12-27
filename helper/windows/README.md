@@ -37,6 +37,9 @@ first time, it asks where FreeHand runs:
   **Turn FreeHand off** and **on**, and **Uninstall FreeHand** (which offers
   to keep a copy of your data first). It starts with Windows, in the
   background, unless you switch that off.
+  When a new version is out, FreeHand's page has an **Update now** button
+  too: it leaves a note, which the app asks for every 10 seconds, and the app
+  does the same as **Update FreeHand** (`core/app_update.py`).
   If Hermes or OpenClaw is on the computer, the install screen offers to let
   FreeHand read them, to bring in their memories (a tick box, ticked). By
   the clock, **Let FreeHand read Hermes and OpenClaw** does the same for a

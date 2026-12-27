@@ -112,6 +112,7 @@ Each of these answers without a sign-in, so each is looked at in step 1 or 3.
 | `/mcp`, `/api/integrations` | FreeHand's key or a sign-in, except the callbacks above. |
 | `/internal/llm/...` | A token only the memory service has. Closed at Caddy in step 3. |
 | `/api/gateway/whatsapp` | The bridge's secret. The bridge never comes through Caddy, so closed there in step 3. |
+| `/api/windows-app/update` | Always refused on a hosted FreeHand. On a home one, only the Windows app that installed it, by a word made from the installer's secret (`core/app_update.py`). |
 | `/api/console-key` | Already refused on a hosted FreeHand. Closed at Caddy in step 3. |
 | Everything else | FreeHand's key or a sign-in (`require_api_key`). |
 

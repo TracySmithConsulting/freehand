@@ -1155,7 +1155,9 @@
     <p id="new-version-text" role="status"></p>
     <p><a id="new-version-page" href="https://github.com/TracySmithConsulting/freehand/releases" target="_blank"
       rel="noopener">What's new in this version (opens in a new tab)</a></p>
+    <button type="button" id="new-version-update" hidden>Update now</button>
     <button type="button" class="secondary" id="new-version-later">Not now</button>
+    <p id="new-version-progress" role="status" tabindex="-1"></p>
   </div>
   <!-- On a phone or tablet: keep FreeHand on the home screen (docs/other-devices.md) -->
   <div id="install-notice" class="update-notice" hidden>
@@ -3088,6 +3090,12 @@
             })
             .catch(function() {});  // FreeHand restarting: try again later
         }
+        // After Update now, which knows it for certain.
+        window.freehandWasUpdated = function(text) {
+          lastCheck = Infinity;  // no second notice about the same update
+          notice.querySelector('p').textContent = text;
+          notice.hidden = false;
+        };
         document.getElementById('update-reload').onclick = function() { location.reload(); };
         document.getElementById('update-later').onclick = function() {
           dismissed = notice.dataset.version || '';
@@ -3099,11 +3107,80 @@
       })();
 
       // ---- Is there a newer FreeHand? ----
-      // Asked once when the owner opens the console. "Not now" hides it
-      // until the next version comes out.
+      // Asked when the owner opens the console. "Not now" hides it until
+      // the next version comes out. Where the Windows app is running, Update
+      // now asks it to do the update (core/app_update.py).
       window.checkNewVersion = function() {
         var notice = document.getElementById('new-version');
         if (!notice) return;
+        var progress = document.getElementById('new-version-progress');
+        var updateNow = document.getElementById('new-version-update');
+        var later = document.getElementById('new-version-later');
+        function say(text) { if (progress.textContent !== text) progress.textContent = text; }  // read out once
+        function offer(d) {
+          document.getElementById('new-version-text').textContent = 'A new version of FreeHand, ' + d.version + ', is out. ' +
+            (d.can_update ? 'Press Update now to get it. FreeHand backs itself up, downloads the new version and restarts. ' +
+              'That can take a while on a slow connection. Your settings and memories stay.' : d.how);
+          updateNow.hidden = !d.can_update || !!d.updating;
+        }
+        var asking = false;  // not "disabled": that would drop the keyboard focus
+        updateNow.onclick = function() {
+          if (asking) return;
+          asking = true;
+          say('Starting...');
+          apiFetch('/api/update-now', { method: 'POST' })
+            .then(function(r) { return r.json().then(function(d) { if (!r.ok) throw new Error(d.detail || 'That did not work.'); return d; }); })
+            .then(function(d) { asking = false; progress.focus(); follow(d.running); }, function(e) {
+              asking = false;
+              say(e instanceof TypeError ? 'FreeHand could not be reached. Try again in a moment.' : e.message);
+            });
+        };
+        // Say how the update is going, until FreeHand is back as another version.
+        function follow(before) {
+          var away = 0, started = Date.now();
+          updateNow.hidden = true;
+          later.hidden = true;
+          function stopped(text) {
+            say(text);
+            updateNow.hidden = false;
+            later.hidden = false;
+          }
+          function look() {
+            // Its version first: every FreeHand answers that, also one from
+            // before Update now.
+            apiFetch('/api/v1/status', { cache: 'no-store' })
+              .then(function(r) { if (!r.ok) throw new Error('restarting'); return r.json(); })
+              .then(function(s) {
+                before = before || s.version;
+                if (s.version !== before) return done(s.version);
+                return apiFetch('/api/update-now', { cache: 'no-store' })
+                  .then(function(r) { if (!r.ok) throw new Error('restarting'); return r.json(); })
+                  .then(function(d) {
+                    if (d.state === 'failed') return stopped(d.message);
+                    if (d.state) { away = 0; say(d.message); }
+                    // Back, but as the same version, and with nothing going on.
+                    else if (Date.now() - started > 60000) return stopped('FreeHand restarted, but it is still version ' + s.version + '. You can try again.');
+                    setTimeout(look, 3000);
+                  });
+              })
+              .catch(function() {
+                away = away || Date.now();
+                var minutes = (Date.now() - away) / 60000;
+                if (minutes > 10) say('FreeHand has not come back yet. Look for the FreeHand icon by the clock, right-click it and choose Turn FreeHand on.');
+                else if (minutes > 0.1) say('FreeHand is restarting. This page carries on by itself.');
+                setTimeout(look, 3000);
+              });
+          }
+          function done(version) {
+            say('');
+            var here = notice.contains(document.activeElement);
+            notice.hidden = true;
+            window.freehandWasUpdated('FreeHand is updated, and is now version ' + version + '. Reload the page to use it. ' +
+              "Anything you've typed and not sent yet will be lost, so send it first.");
+            if (here) document.getElementById('update-reload').focus();
+          }
+          look();
+        }
         apiFetch('/api/new-version')
           .then(function(r) { return r.ok ? r.json() : null; })
           .then(function(d) {
@@ -3112,10 +3189,14 @@
             document.getElementById('new-version-page').href = d.page;
             notice.hidden = false;
             // Filled in after it's shown, so screen readers read it out.
-            setTimeout(function() {
-              document.getElementById('new-version-text').textContent =
-                'A new version of FreeHand, ' + d.version + ', is out. ' + d.how;
-            }, 200);
+            setTimeout(function() { offer(d); }, 200);
+            if (d.updating) follow('');
+            // The app may have started a moment after FreeHand did: look once more.
+            else if (!d.can_update) setTimeout(function() {
+              if (notice.hidden) return;
+              apiFetch('/api/new-version').then(function(r) { return r.ok ? r.json() : null; })
+                .then(function(d) { if (d && d.version && d.can_update) offer(d); }).catch(function() {});
+            }, 30000);
             document.getElementById('new-version-later').onclick = function() {
               try { localStorage.setItem('freehand-new-version-later', d.version); } catch (e) {}
               notice.hidden = true;
