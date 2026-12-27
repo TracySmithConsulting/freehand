@@ -81,21 +81,21 @@ jobs:
           Export-Certificate -Cert $cert -FilePath test.cer | Out-Null
           Import-Certificate -FilePath test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
           Add-AppxPackage FreeHand-test.msix
-          # Started the way Windows starts it at sign-in. Its answer goes in
-          # %LOCALAPPDATA%: if the package's writes there were kept private,
-          # the file wouldn't show up out here (nor would WSL see the Linux).
-          $out = Join-Path $env:LOCALAPPDATA 'FreeHand package test\safety.json'
+          # Its answer goes in the user's own folder, where it keeps
+          # FreeHand's Linux: WSL has to see what the package writes there.
+          $out = Join-Path $env:USERPROFILE 'FreeHand package test\store.json'
           New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
           $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\FreeHand.exe'
           if (-not (Test-Path $alias)) { throw "The package didn't add FreeHand.exe to WindowsApps" }
-          Start-Process $alias -ArgumentList '--selftest-safety', "`"$out`"" -Wait
+          Start-Process $alias -ArgumentList '--selftest-store', "`"$out`"" -Wait
           for ($i = 0; $i -lt 60 -and -not (Test-Path $out); $i++) { Start-Sleep 1 }
-          if (-not (Test-Path $out)) { throw "The packaged app's answer didn't reach %LOCALAPPDATA%" }
+          if (-not (Test-Path $out)) { throw "The packaged app's answer didn't reach the user's folder" }
           $r = Get-Content $out -Raw | ConvertFrom-Json
-          $r | Select-Object ok, packaged, launch_path | Format-List
+          $r | Format-List
           if (-not $r.ok) { throw "The packaged app's self-test failed: $($r.error)" }
           if (-not $r.packaged) { throw "The packaged app doesn't know it's packaged" }
-          if ($r.launch_path -ne $alias) { throw "The packaged app would start at sign-in from $($r.launch_path)" }
+          if ($r.root -ne (Join-Path $env:USERPROFILE 'FreeHand App')) { throw "The packaged app would keep FreeHand in $($r.root)" }
+          if ($r.before -ne 'Disabled' -or $r.on -ne 'Enabled' -or $r.off -ne 'Disabled') { throw "Starting with Windows: $($r.before), $($r.on), $($r.off)" }
           Get-AppxPackage TracySmithConsulting.FreeHand | Remove-AppxPackage
 
       - name: Keep the Microsoft Store package

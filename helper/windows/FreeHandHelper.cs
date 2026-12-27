@@ -30,7 +30,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("FreeHand Helper")]
 [assembly: System.Reflection.AssemblyProduct("FreeHand")]
-[assembly: System.Reflection.AssemblyVersion("0.6.2.0")]
+[assembly: System.Reflection.AssemblyVersion("0.6.3.0")]
 
 namespace FreeHand.Helper
 {
@@ -55,6 +55,8 @@ namespace FreeHand.Helper
                 return SelfTestPull(args[1], args[2]);
             if (args.Length == 2 && args[0] == "--selftest-safety")
                 return SelfTestSafety(args[1]);
+            if (args.Length == 2 && args[0] == "--selftest-store")
+                return SelfTestStore(args[1]);
             bool first;
             using (var mutex = new Mutex(true, "FreeHandHelperSingleInstance", out first))
             {
@@ -70,6 +72,13 @@ namespace FreeHand.Helper
                 Application.SetCompatibleTextRenderingDefault(false);
                 bool background = Array.IndexOf(args, "--background") >= 0;
                 var settings = Settings.Load();
+                if (Store.Packaged && Store.StartedAtSignIn())
+                {
+                    background = true;
+                    // Switching WSL on needed a restart, and this carries on
+                    // with setup. Only once, if they decide not to finish.
+                    if (settings.Mode.Length == 0) SetupForm.StartWithWindows(false);
+                }
                 // Someone already using the Helper with a FreeHand elsewhere
                 // carries on as before: no setup screens.
                 if (settings.Mode.Length == 0 && settings.Paired) { settings.Mode = "server"; settings.Save(); }
@@ -189,10 +198,29 @@ namespace FreeHand.Helper
                 if (release != null)
                     foreach (Match m in Regex.Matches(release, @"ghcr\.io/tracysmithconsulting/[a-z-]+:\S+"))
                         result[m.Value.Split('/')[2].Split(':')[0]] = m.Value.Split(':')[1].Split('@')[0];
-                // Installed from the Microsoft Store (an MSIX package), and how
-                // Windows would start it at sign-in.
-                result["packaged"] = SetupForm.Packaged;
-                result["launch_path"] = SetupForm.LaunchPath;
+                result["ok"] = true;
+            }
+            catch (Exception ex) { result["ok"] = false; result["error"] = ex.ToString(); }
+            File.WriteAllText(outFile, new JavaScriptSerializer().Serialize(result));
+            return result.ContainsKey("error") ? 1 : 0;
+        }
+
+        // FreeHand.exe --selftest-store out.json: for the Microsoft Store
+        // version. Where it keeps FreeHand, and whether Windows lets it switch
+        // starting at sign-in on and off (it ends as it was).
+        static int SelfTestStore(string outFile)
+        {
+            var result = new Dictionary<string, object>();
+            try
+            {
+                result["packaged"] = Store.Packaged;
+                result["root"] = Engine.Root;
+                result["at_sign_in"] = Store.StartedAtSignIn();
+                var before = Store.Startup(null);
+                result["before"] = before;
+                result["on"] = Store.Startup(true);
+                result["off"] = Store.Startup(false);
+                if (before == "Enabled") Store.Startup(true);
                 result["ok"] = true;
             }
             catch (Exception ex) { result["ok"] = false; result["error"] = ex.ToString(); }
@@ -311,6 +339,18 @@ namespace FreeHand.Helper
         // front do that, so briefly share input with it. (Tapping Alt, the
         // usual trick, opens the menu bar in many apps, and then typing
         // would go into the menu.)
+        /// Is this program's window (its name, without .exe) the one in front?
+        public static bool InFront(string program)
+        {
+            try
+            {
+                uint pid;
+                GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+                using (var p = Process.GetProcessById((int)pid)) return p.ProcessName.Equals(program, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) { return false; }
+        }
+
         public static void Front(IntPtr h)
         {
             if (h == IntPtr.Zero) return;

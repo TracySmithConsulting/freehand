@@ -75,7 +75,8 @@ there's nothing to install, and it makes `FreeHandHelper.exe`.
 Apps in the Microsoft Store are signed by Microsoft, so Windows trusts
 them without a certificate of our own. Each build also makes
 `FreeHand.msix` (the build's **FreeHand-msix** download), and checks that
-it installs, starts, and writes where WSL can see on a throwaway computer.
+it installs, starts, writes where WSL can see, and can switch starting with
+Windows on and off, on a throwaway computer.
 
 To make it yourself: build the app, then
 `pwsh helper\windows\msix\build-msix.ps1`. The package description is
@@ -88,11 +89,21 @@ To put it in the Store:
    9NHGWS0Q83Z8), and `build-msix.ps1` uses its Product identity. A
    reservation lapses if nothing is submitted within three months.
 2. Upload `FreeHand.msix` in a new submission. It asks why the app needs
-   two restricted capabilities. *runFullTrust*: it's an ordinary Windows
+   one restricted capability, *runFullTrust*: it's an ordinary Windows
    program that sets up WSL and helps the user with other programs.
-   *unvirtualizedResources*: WSL keeps FreeHand's Linux in
-   `%LOCALAPPDATA%\FreeHand`, and FreeHand starts at sign-in from the
-   usual Run key, so its writes there must be real.
+
+The Store version differs from the download in two ways (`Store.cs`),
+because Windows keeps what a Store app writes in AppData and the registry
+private to it, and Microsoft turned down our request to change that:
+
+- FreeHand's Linux and the install log are in `%USERPROFILE%\FreeHand App`,
+  not `%LOCALAPPDATA%\FreeHand`.
+- It starts with Windows through a startup task, which people can also
+  switch off in Windows' Settings, under Apps, then Startup.
+
+An update that closes the app doesn't open it again. FreeHand itself keeps
+running, and the icon by the clock is back at the next sign-in, or when the
+app is opened.
 
 Uninstalling the Store app doesn't remove FreeHand's Linux. Use
 **Uninstall FreeHand** in the app first.
