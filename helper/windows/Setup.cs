@@ -217,7 +217,8 @@ namespace FreeHand.Helper
                 // Carry on after the restart, by itself.
                 try
                 {
-                    using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce"))
+                    if (Store.Packaged) StartWithWindows(true);  // setup opens, as nothing is installed yet (Program.Main)
+                    else using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce"))
                         key.SetValue("FreeHand setup", "\"" + LaunchPath + "\" --setup");
                 }
                 catch (Exception) { }
@@ -272,9 +273,11 @@ namespace FreeHand.Helper
                 steps.Items.Add(pct + "%: " + text);
                 steps.SelectedIndex = steps.Items.Count - 1;  // a screen reader reads the newest step
             }, null);
+            var keepKeyboard = KeepTheKeyboard();
             Task.Run(() => Engine.Install(progress, token), token).ContinueWith(t =>
             {
                 cancel = null;
+                keepKeyboard.Dispose();
                 if (t.IsCanceled || (t.Exception != null && t.Exception.GetBaseException() is OperationCanceledException))
                 {
                     ShowProblem("Setting up stopped. Nothing is lost: press Back, then Next, and FreeHand carries on from where it stopped.");
@@ -294,6 +297,23 @@ namespace FreeHand.Helper
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
+        /// WSL may open its welcome tour on top while the Store version installs
+        /// (Engine.SkipWslWelcome). Take the keyboard back once, so a screen
+        /// reader keeps reading the progress. The tour stays open behind.
+        System.Windows.Forms.Timer KeepTheKeyboard()
+        {
+            var timer = new System.Windows.Forms.Timer { Interval = 500 };
+            timer.Tick += delegate
+            {
+                if (IsDisposed || !Native.InFront("wslsettings")) return;
+                timer.Stop();
+                Engine.Note("WSL's welcome tour opened. Taking the keyboard back.");
+                Native.Front(Handle);
+            };
+            if (Store.Packaged) timer.Start();
+            return timer;
+        }
+
         // ── 5. Done ─────────────────────────────────────────────────────
 
         public bool PreviewOnly;
@@ -310,7 +330,13 @@ namespace FreeHand.Helper
             var words = Words(l, first + "\r\n\r\nPress Open FreeHand. Your web browser opens at FreeHand, which helps you choose how it thinks, " +
                 "in a few short steps.\r\n\r\nLater, you'll find FreeHand by the clock: right-click its icon to open, update or stop it.");
             var auto = new CheckBox { Text = "Start FreeHand when Windows starts", AutoSize = true, Checked = true };
-            auto.CheckedChanged += delegate { if (!PreviewOnly) StartWithWindows(auto.Checked); };
+            auto.CheckedChanged += delegate
+            {
+                if (PreviewOnly || StartWithWindows(auto.Checked) || !auto.Checked) return;
+                auto.Checked = false;
+                MessageBox.Show(this, "Windows didn't let FreeHand start by itself. You can switch it on in Windows' Settings, under Apps, then Startup.",
+                    "FreeHand", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
             l.Controls.Add(auto);
             AddButton("Close", Close);
             AddButton("Open FreeHand", delegate { OpenFreeHand(); Close(); }, true);
@@ -324,23 +350,27 @@ namespace FreeHand.Helper
 
         /// The app starts with Windows (in the background, by the clock), and
         /// starts FreeHand.
-        public static void StartWithWindows(bool on)
+        /// False if Windows didn't do as asked.
+        public static bool StartWithWindows(bool on)
         {
             try
             {
+                if (Store.Packaged) return Store.StartWithWindows(on);
                 using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
                 {
                     if (on) key.SetValue("FreeHand", "\"" + LaunchPath + "\" --background");
                     else key.DeleteValue("FreeHand", false);
                 }
+                return true;
             }
-            catch (Exception) { }
+            catch (Exception ex) { Engine.Note("Starting with Windows couldn't be changed: " + ex.GetBaseException().Message); return false; }
         }
 
         /// If FreeHand starts with Windows, start this copy of the app: after
         /// someone downloads a newer one, the old one would come back otherwise.
         public static void StartThisOneWithWindows()
         {
+            if (Store.Packaged) return;  // the Store keeps one copy, and updates it in place
             try
             {
                 using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
@@ -350,33 +380,9 @@ namespace FreeHand.Helper
             catch (Exception) { }
         }
 
-        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-        static extern int GetCurrentPackageFullName(ref int length, System.Text.StringBuilder name);
-
-        /// Installed from the Microsoft Store (an MSIX package)? Windows
-        /// answers 15700 (APPMODEL_ERROR_NO_PACKAGE) for a plain FreeHand.exe.
-        public static bool Packaged
-        {
-            get
-            {
-                try { int length = 0; return GetCurrentPackageFullName(ref length, null) != 15700; }
-                catch (Exception) { return false; }
-            }
-        }
-
         /// How Windows should start the app later, at sign-in or after a
-        /// restart. A Store app can't be started from its own folder, only by
-        /// the name its package gives it, FreeHand.exe in
-        /// %LOCALAPPDATA%\Microsoft\WindowsApps.
-        public static string LaunchPath
-        {
-            get
-            {
-                return Packaged
-                    ? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\FreeHand.exe")
-                    : Application.ExecutablePath;
-            }
-        }
+        /// restart. (The Store version has a startup task instead: Store.cs.)
+        static string LaunchPath { get { return Application.ExecutablePath; } }
     }
 
     /// A small window with progress, for Update and Uninstall from the tray.

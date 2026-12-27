@@ -54,7 +54,19 @@ namespace FreeHand.Helper
         // the home network.
         const string DockerdArgs = "--bip 172.31.200.1/24 --default-address-pool base=172.31.208.0/20,size=24";
 
-        public static string Root { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FreeHand"); } }
+        /// Where FreeHand's Linux and the install log are kept. The Microsoft
+        /// Store version uses the user's own folder: what a Store app writes in
+        /// %LOCALAPPDATA% goes to a private copy, which WSL can't see and
+        /// Windows deletes with the app.
+        public static string Root
+        {
+            get
+            {
+                return Store.Packaged
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "FreeHand App")
+                    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FreeHand");
+            }
+        }
 
         /// What happened while installing, step by step, so a person can send
         /// it to whoever helps them. It never holds secrets: commands aren't
@@ -419,6 +431,9 @@ namespace FreeHand.Helper
         /// for it, so mark it as seen, exactly as WSL does itself.
         static void SkipWslWelcome()
         {
+            // A Store app can't change WSL's settings. The tour may open then,
+            // and the setup window takes the keyboard back (Setup.cs, Install).
+            if (Store.Packaged) return;
             try
             {
                 using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Lxss"))

@@ -51,6 +51,29 @@ def test_it_starts_with_windows_in_the_background_and_can_be_switched_off():
     assert "Start FreeHand when Windows starts" in SETUP
 
 
+def test_the_store_version_needs_no_special_permission():
+    # Microsoft turned down unvirtualizedResources, so what the Store version
+    # writes in AppData and the registry is private to it: WSL can't see it.
+    from xml.etree import ElementTree
+    manifest = ElementTree.parse(ROOT / "helper" / "windows" / "msix" / "AppxManifest.xml").getroot()
+    asked = [e.get("Name") for e in manifest.iter() if e.tag.endswith("}Capability")]
+    assert asked == ["runFullTrust"]
+    task = next(e for e in manifest.iter() if e.tag.endswith("}StartupTask"))
+    assert task.get("Enabled") == "false"  # not before FreeHand is installed
+    store = (ROOT / "helper" / "windows" / "Store.cs").read_text(encoding="utf-8")
+    assert f'TaskId = "{task.get("TaskId")}"' in store
+    engine = (ROOT / "helper" / "windows" / "Engine.cs").read_text(encoding="utf-8")
+    assert 'SpecialFolder.UserProfile), "FreeHand App")' in engine
+    # The app people download stays where it was.
+    assert 'SpecialFolder.LocalApplicationData), "FreeHand")' in engine
+
+
+def test_every_registry_write_leaves_the_store_version_out():
+    for text in (SETUP, (ROOT / "helper" / "windows" / "Engine.cs").read_text(encoding="utf-8")):
+        for before in text.split("Registry.CurrentUser.CreateSubKey(")[:-1]:
+            assert "Store.Packaged" in before[-700:]
+
+
 def test_started_hidden_by_windows_it_still_starts_freehand():
     # A hidden window never gets its Load event, so the app used to sit by
     # the clock after a restart without starting FreeHand.
@@ -81,7 +104,7 @@ def test_messages_from_the_tray_come_to_the_front():
 def test_the_preview_changes_nothing():
     done = SETUP[SETUP.index("void Done(string first)"):]
     assert done.index("if (!PreviewOnly)") < done.index("settings.Save()")
-    assert "if (!PreviewOnly) StartWithWindows(auto.Checked)" in SETUP
+    assert "if (PreviewOnly || StartWithWindows(auto.Checked)" in SETUP
 
 
 def test_the_app_is_published_as_freehand_exe_and_old_links_still_work():

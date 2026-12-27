@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The Microsoft Store version of the Windows app needs one permission
+  less.** Microsoft turned that permission down, so the Store version now
+  keeps FreeHand's Linux in your own user folder and starts with Windows the
+  way Store apps do. The app you download from GitHub works as before.
+
 ## [0.1.49] — 2026-12-27
 
 The short version is in the
