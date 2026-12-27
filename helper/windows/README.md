@@ -101,6 +101,10 @@ private to it, and Microsoft turned down our request to change that:
 - It starts with Windows through a startup task, which people can also
   switch off in Windows' Settings, under Apps, then Startup.
 
+An update that closes the app doesn't open it again. FreeHand itself keeps
+running, and the icon by the clock is back at the next sign-in, or when the
+app is opened.
+
 Uninstalling the Store app doesn't remove FreeHand's Linux. Use
 **Uninstall FreeHand** in the app first.
 
