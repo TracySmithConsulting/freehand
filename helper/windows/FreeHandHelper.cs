@@ -579,8 +579,9 @@ namespace FreeHand.Helper
                 catch (Exception ex)
                 {
                     Engine.Note("The update didn't finish: " + ex.Message);
-                    var heard = Engine.TellPage(asked, "failed", "The update didn't finish: " + ex.Message);
-                    if (!heard) Ui(delegate { Tell("The update didn't finish: " + ex.Message + "\r\n\r\nTo try again, right-click the FreeHand icon by the clock and choose Update FreeHand."); });
+                    var why = "The update didn't finish: " + Engine.InPlainWords(ex.Message);
+                    var heard = Engine.TellPage(asked, "failed", why);
+                    if (!heard) Ui(delegate { Tell(why + "\r\n\r\nTo try again, right-click the FreeHand icon by the clock and choose Update FreeHand."); });
                 }
                 finally { localBusy = false; }
             });

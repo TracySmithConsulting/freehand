@@ -232,7 +232,7 @@ namespace FreeHand.Helper
                 Note("The download couldn't report its progress here (" + Last(o.Text) + "), so it carries on without.");
                 o = Beating(() => Compose("pull --quiet", 6 * 3600), 60, () => progress(meter.Shown, "Still downloading FreeHand..."));
             }
-            Must(o, "FreeHand couldn't be downloaded. Check the internet connection, then press Install again");
+            Must(o, "FreeHand couldn't be downloaded. Check the internet connection, then try again");
         }
 
         /// Turns the engine's download reports into the bar and, every
@@ -727,6 +727,14 @@ namespace FreeHand.Helper
                 return "";
             }
             catch (Exception) { return ""; }
+        }
+
+        /// What went wrong, without the technical details a screen reader would
+        /// read out letter by letter. Those are in the log.
+        public static string InPlainWords(string message)
+        {
+            int details = message.IndexOf(" (Details: ", StringComparison.Ordinal);
+            return details < 0 ? message : message.Substring(0, details) + Reason(message.Substring(details));
         }
 
         /// Tell the page how it's going. False when FreeHand isn't there to hear it.

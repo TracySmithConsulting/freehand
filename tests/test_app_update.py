@@ -156,6 +156,7 @@ def test_the_app_and_freehand_agree():
     assert '"/api/windows-app/update"' in ENGINE and '"X-FreeHand-App"' in ENGINE and '"freehand-app:" + secret' in ENGINE
     asked = APP[APP.index("void UpdateFromPage("):APP.index("void ShareFoldersLocal()")]
     assert "Engine.Update(" in asked and '"failed"' in asked
+    assert "Engine.InPlainWords(ex.Message)" in asked  # not a long technical code
     assert "WorkForm" not in asked  # no window takes the keyboard
 
 
