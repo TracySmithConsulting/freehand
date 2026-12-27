@@ -712,7 +712,6 @@ namespace FreeHand.Helper
                 TurnOnLocal();  // FreeHand runs while this app runs
                 WatchForUpdates();
                 SetupForm.StartThisOneWithWindows();
-                Store.ComeBackAfterAnUpdate();
             }
             hotkeyOk = Native.RegisterHotKey(Handle, 1, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, Native.VK_ESCAPE);
             if (!hotkeyOk) Log("Ctrl+Alt+Escape is in use by another program, so use the Stop button instead.");
