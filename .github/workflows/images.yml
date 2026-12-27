@@ -25,6 +25,7 @@ on:
       - .dockerignore
       - pyproject.toml
       - freehand/bridge/**
+      - workbench/**
       - install/**
       - .github/workflows/images.yml
   workflow_dispatch:
