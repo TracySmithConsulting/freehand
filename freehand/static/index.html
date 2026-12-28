@@ -126,6 +126,7 @@
       margin: 0.5rem 1rem; padding: 0.75rem 1rem; border: 2px solid currentColor; border-radius: 6px;
     }
     .update-notice p { margin: 0 0 0.5rem; }
+    .update-notice ol { margin: 0 0 0.5rem; padding-left: 1.75rem; }
     .skip-link {
       position: absolute;
       left: 1rem;
@@ -1158,6 +1159,14 @@
     <button type="button" id="new-version-update" hidden>Update now</button>
     <button type="button" class="secondary" id="new-version-later">Not now</button>
     <p id="new-version-progress" role="status" tabindex="-1"></p>
+  </div>
+  <!-- Shown to the owner when the Windows app is too old (core/windows_app.py) -->
+  <div id="old-app" class="update-notice" hidden>
+    <p id="old-app-text" role="status"></p>
+    <ol id="old-app-steps"></ol>
+    <p id="old-app-get" hidden><a id="old-app-link" href="https://github.com/TracySmithConsulting/freehand/releases"
+      rel="noopener">Download the new FreeHand app (FreeHand.exe)</a></p>
+    <button type="button" class="secondary" id="old-app-later">Not now</button>
   </div>
   <!-- Shown to the owner when a part of FreeHand has stopped (core/health.py) -->
   <div id="health-notice" class="update-notice" hidden>
@@ -3136,6 +3145,60 @@
         document.addEventListener('visibilitychange', function() { if (!document.hidden) check(); });
         window.addEventListener('focus', check);
       })();
+
+      // ---- Is the Windows app too old? (core/windows_app.py) ----
+      // "Not now" lasts until an even newer app is needed.
+      window.checkWindowsApp = function() {
+        var notice = document.getElementById('old-app');
+        var words = document.getElementById('old-app-text');
+        if (!notice || !words) return;
+        var KEY = 'freehand-old-app-later', later = '', needs = '', timer = null;
+        try { later = localStorage.getItem(KEY) || ''; } catch (e) {}
+        function away() {
+          var here = notice.contains(document.activeElement);
+          notice.hidden = true;
+          words.textContent = '';
+          var link = document.querySelector('#nav-list a[aria-current]') || document.getElementById('nav-toggle');
+          if (here && link) link.focus();
+        }
+        function show(d) {
+          needs = d['for'];
+          var steps = document.getElementById('old-app-steps');
+          steps.textContent = '';
+          d.steps.forEach(function(step) {
+            var li = document.createElement('li');
+            li.textContent = step;
+            steps.appendChild(li);
+          });
+          document.getElementById('old-app-get').hidden = !d.download;
+          if (d.download) document.getElementById('old-app-link').href = d.download;
+          notice.hidden = false;
+          // Filled in after it's shown, so screen readers read it out.
+          setTimeout(function() { if (!notice.hidden) words.textContent = d.why; }, 200);
+        }
+        function look() {
+          clearTimeout(timer);
+          apiFetch('/api/windows-app', { cache: 'no-store' })
+            .then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(d) {
+              if (!d) return;
+              if (d['for'] && d['for'] !== later) { if (notice.hidden) show(d); }
+              else if (!notice.hidden) {
+                away();
+                if (!d['for']) showStatus('The new FreeHand app is running. Thank you for updating it.', 'success');
+              }
+            })
+            .catch(function() {})
+            // Soon, while they're busy with the steps; otherwise now and then.
+            .then(function() { timer = setTimeout(look, notice.hidden ? 15 * 60 * 1000 : 30 * 1000); });
+        }
+        document.getElementById('old-app-later').onclick = function() {
+          later = needs;
+          try { localStorage.setItem(KEY, needs); } catch (e) {}
+          away();
+        };
+        look();
+      };
 
       // ---- Are memory and WhatsApp working? (core/health.py) ----
       // Always in the list under the Command Box; at the top of the page only
@@ -9586,6 +9649,7 @@
         if (me.owner && window.checkWelcome) window.checkWelcome();
         if (me.owner && window.checkNewVersion) window.checkNewVersion();
         if (me.owner && window.watchHealth) window.watchHealth();
+        if (me.owner && window.checkWindowsApp) window.checkWindowsApp();
         loadTasks();
         loadTier();
         startApprovalsPolling();
