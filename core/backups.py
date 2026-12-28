@@ -1,8 +1,8 @@
 """Backups of this FreeHand, for the Backups page (docs/backups.md).
 
 A backup is one zip file: everything in the vault (settings, chats, jobs,
-documents, keys), and FreeHand's long-term memories, exported from
-Hindsight. There are two ways to have one:
+documents, keys), FreeHand's long-term memories, exported from Hindsight,
+and everyone's workbench projects (core/workbench_backup.py). There are two ways to have one:
 
 - **Every day, by itself**, kept in the vault for a week (``.backups``).
   They aren't locked: the vault beside them holds the same keys.
@@ -26,7 +26,7 @@ Some things stay as they are now, whatever the backup says, so an old
 backup can't let anyone back in: FreeHand's own key, who's signed in on
 which device, and which computers are paired.
 
-Not in a backup: workbench projects, connections kept by OpenConnector and
+Not in a backup: connections kept by OpenConnector and
 the WhatsApp link (each lives in its own container), and voice models.
 
 Nothing here imports FreeHand's other parts at the top: ``finish_restore``
@@ -65,11 +65,15 @@ MAX_UPLOAD = 4 * 1024 * 1024 * 1024
 DAILY_FROM_HOUR = 2             # or when the computer is next on
 MIN_PASSWORD = 10
 MEMORIES = "memories.zip"
+PROJECT_RE = re.compile(r"projects/\d{1,6}\.tar\.gz")    # one person's workbench projects each
+MOST_PROJECTS_KEPT = 500 * 1024 * 1024      # in each backup on this computer: there are up to 13
+MOST_PROJECTS_IN_A_FILE = 3 * 1024 ** 3     # a file has to fit in MAX_UPLOAD to be opened again
 SUFFIX = ".fhbackup"
 SQLITE = b"SQLite format 3\x00"
 NAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{6}-(daily|before-restore|before-update)\.zip$")
 
 _busy = threading.Lock()        # one backup, or one putting back, at a time
+_noting = threading.RLock()     # state.json: memories and projects come back at the same time
 _job: dict = {}                 # what the page shows: {"what", "state", "message", ...}
 
 
@@ -113,10 +117,11 @@ def _state() -> dict:
 
 def _save_state(**changes) -> None:
     _tmp()
-    state = {**_state(), **changes}
-    fresh = _home() / "state.json.new"
-    fresh.write_text(json.dumps(state), encoding="utf-8")
-    os.replace(fresh, _home() / "state.json")
+    with _noting:
+        state = {**_state(), **changes}
+        fresh = _home() / "state.json.new"
+        fresh.write_text(json.dumps(state), encoding="utf-8")
+        os.replace(fresh, _home() / "state.json")
 
 
 def _now() -> str:
@@ -210,7 +215,7 @@ def _add(z: zipfile.ZipFile, path: Path, name: str, sums: dict) -> None:
     """One file into the zip, with its checksum."""
     digest = hashlib.sha256()
     entry = zipfile.ZipInfo(name, time.localtime()[:6])
-    entry.compress_type = zipfile.ZIP_DEFLATED
+    entry.compress_type = zipfile.ZIP_STORED if name.endswith(".gz") else zipfile.ZIP_DEFLATED
     with open(path, "rb") as source, z.open(entry, "w", force_zip64=True) as out:
         while chunk := source.read(1024 * 1024):
             digest.update(chunk)
@@ -225,7 +230,7 @@ def make(kind: str, say: Callable[[str], None] = lambda text: None, earlier: Opt
     ``earlier`` is a folder with the vault's own files (not those in its
     folders) as they were before an update by ``version``: they go in
     instead of today's."""
-    from core import long_memory
+    from core import long_memory, workbench_backup
     tmp = _tmp()
     files = {"vault/" + path.relative_to(_vault()).as_posix(): path for path in _files()}
     if earlier is not None:
@@ -248,6 +253,14 @@ def make(kind: str, say: Callable[[str], None] = lambda text: None, earlier: Opt
             memories = long_memory.export_bank(memory_file)
         except Exception as e:  # the rest is still worth having
             log.warning("backup: memories couldn't be exported: %s", e)
+        projects, packed = "missing", {}
+        say("Copying your workbench projects...")
+        project_files = copy.with_suffix(".projects")
+        try:
+            projects, packed = workbench_backup.export_all(
+                project_files, MOST_PROJECTS_IN_A_FILE if kind == "file" else MOST_PROJECTS_KEPT)
+        except Exception as e:
+            log.warning("backup: workbench projects couldn't be copied: %s", e)
         say("Copying your settings, chats and documents...")
         sums: dict = {}
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
@@ -268,9 +281,13 @@ def make(kind: str, say: Callable[[str], None] = lambda text: None, earlier: Opt
                     raise BackupError(f"FreeHand couldn't copy {path.name}, so there's no backup.")
             if memories == "saved":
                 _add(z, memory_file, MEMORIES, sums)
+            for name in packed:
+                _add(z, project_files / name, f"projects/{name}", sums)
+                (project_files / name).unlink()
             z.writestr("manifest.json", json.dumps({
                 "format": FORMAT, "app": version or _version(), "made": _now(), "kind": kind,
-                "memories": memories, "sha256": sums}))
+                "memories": memories, "projects": projects,
+                "whose": {f"projects/{name}": person for name, person in packed.items()}, "sha256": sums}))
         _private(out)
         say("Checking it...")
         check(out)
@@ -281,6 +298,7 @@ def make(kind: str, say: Callable[[str], None] = lambda text: None, earlier: Opt
     finally:
         for left in (copy, copy.with_suffix(".mem"), Path(str(copy) + "-journal")):
             left.unlink(missing_ok=True)
+        shutil.rmtree(copy.with_suffix(".projects"), ignore_errors=True)
 
 
 def _keep(made: Path, kind: str, spare: Optional[Path] = None) -> Path:
@@ -315,7 +333,7 @@ def _manifest(z: zipfile.ZipFile) -> dict:
 
 def _safe(name: str) -> bool:
     """A name that stays inside the vault when it's unpacked."""
-    if name == MEMORIES:
+    if name == MEMORIES or PROJECT_RE.fullmatch(name):
         return True
     parts = name.split("/")
     return (len(parts) > 1 and parts[0] == "vault" and parts[1] != FOLDER
@@ -423,7 +441,8 @@ def overview() -> dict:
             with zipfile.ZipFile(path) as z:
                 about = _manifest(z)
             kept.append({"name": path.name, "made": about.get("made", ""), "kind": found.group(1),
-                         "size": _size(path.stat().st_size), "memories": about.get("memories")})
+                         "size": _size(path.stat().st_size), "memories": about.get("memories"),
+                         "projects": about.get("projects")})
         except (BackupError, zipfile.BadZipFile, OSError):
             kept.append({"name": path.name, "made": "", "kind": found.group(1), "size": "", "damaged": True})
     state = _state()
@@ -461,7 +480,18 @@ def _say(text: str) -> None:
     _job["message"] = text
 
 
-MISSING = " Your long-term memories aren't in it, because FreeHand's memory couldn't be reached."
+def _left_out(about: dict) -> str:
+    """What isn't in a backup that was just made, and why."""
+    said = ""
+    if about.get("memories") == "missing":
+        said += " Your long-term memories aren't in it, because FreeHand's memory couldn't be reached."
+    why = {"missing": "the workbench couldn't be reached", "no room": "there isn't enough room on the disk",
+           "too big": "they're too big"}.get(about.get("projects"))
+    if why:
+        said += f" Your workbench projects aren't in it, because {why}."
+        if about["projects"] == "too big" and about.get("kind") != "file":
+            said += " A backup file you save can hold more."
+    return said
 
 
 def start_file(password: str) -> dict:
@@ -478,10 +508,10 @@ def start_file(password: str) -> dict:
             locked = _tmp() / f"file-{_job['id']}{SUFFIX}"
             lock(made, locked, password)
             with zipfile.ZipFile(made) as z:
-                missing = _manifest(z).get("memories") == "missing"
+                left_out = _left_out(_manifest(z))
         finally:
             made.unlink(missing_ok=True)
-        return {"message": "Your backup is ready." + (MISSING if missing else ""),
+        return {"message": "Your backup is ready." + left_out,
                 "file": f"FreeHand backup {datetime.now(_tz()).strftime('%Y-%m-%d')}{SUFFIX}",
                 "size": _size(locked.stat().st_size)}
     return _run("file", work)
@@ -505,8 +535,7 @@ def start_daily_now() -> dict:
         made = _keep(make("daily", _say), "daily")
         _save_state(problem="")
         with zipfile.ZipFile(made) as z:
-            missing = _manifest(z).get("memories") == "missing"
-        return {"message": "Backed up." + (MISSING if missing else "")}
+            return {"message": "Backed up." + _left_out(_manifest(z))}
     return _run("now", work)
 
 
@@ -695,7 +724,7 @@ def start_opening(upload: str, password: str) -> dict:
             raise
         path.unlink(missing_ok=True)
         return {"message": "The backup is whole.", "opened": upload, "made": about.get("made", ""),
-                "app": about.get("app", ""), "memories": about.get("memories")}
+                "app": about.get("app", ""), "memories": about.get("memories"), "projects": about.get("projects")}
     return _run("open", work)
 
 
@@ -756,11 +785,15 @@ def stage(source: Path, about: dict) -> None:
         for info in z.infolist():
             if info.filename == "manifest.json" or not _safe(info.filename):
                 continue
-            to = place / MEMORIES if info.filename == MEMORIES else new / info.filename[len("vault/"):]
+            to = new / info.filename[len("vault/"):] if info.filename.startswith("vault/") else place / info.filename
             to.parent.mkdir(parents=True, exist_ok=True)
             with z.open(info) as f, open(to, "wb") as out:
                 shutil.copyfileobj(f, out, 1024 * 1024)
             _private(to)
+    if (place / "projects").is_dir():
+        whose = {name.split("/")[1]: person for name, person in (about.get("whose") or {}).items()
+                 if PROJECT_RE.fullmatch(name)}
+        (place / "projects" / "whose.json").write_text(json.dumps(whose), encoding="utf-8")
     for path in new.rglob("*"):
         if path.is_file() and _is_database(path):
             conn = sqlite3.connect(str(path))
@@ -879,6 +912,10 @@ def finish_restore() -> None:
     if result["ok"] and memories.is_file():
         os.replace(memories, _home() / "memories-to-put-back.zip")
         result["memories"] = "waiting"
+    if result["ok"] and (place / "projects").is_dir():
+        shutil.rmtree(_home() / PROJECTS_WAITING, ignore_errors=True)    # from a backup put back before this one
+        os.replace(place / "projects", _home() / PROJECTS_WAITING)
+        result["projects"] = "waiting"
     _save_state(restored=result, told=False)
     shutil.rmtree(place, ignore_errors=True)
 
@@ -899,6 +936,8 @@ def after_restore() -> None:
             text = "FreeHand was put back from the backup. Everything it had before was backed up first."
             if restored.get("memories"):
                 text += " Your memories follow: FreeHand tells you when they're back."
+            if restored.get("projects"):
+                text += " So do your workbench projects."
             if held:
                 text += (f" {held} one-time job{'s' if held != 1 else ''} from before now "
                          f"{'are' if held != 1 else 'is'} paused, in case {'they have' if held != 1 else 'it has'} "
@@ -909,6 +948,52 @@ def after_restore() -> None:
         _save_state(told=True)
     if (_home() / "memories-to-put-back.zip").is_file():
         threading.Thread(target=_memories_back, name="memories-back", daemon=True).start()
+    if (_home() / PROJECTS_WAITING).is_dir():
+        threading.Thread(target=_projects_back, name="projects-back", daemon=True).start()
+
+
+def _note_restored(**changes) -> None:
+    with _noting:
+        _save_state(restored={**(_state().get("restored") or {}), **changes})
+
+
+PROJECTS_WAITING = "projects-to-put-back"
+
+
+def _projects_back(tries: int = 60, wait: float = 20.0) -> None:
+    """Everyone's workbench projects, one person at a time. Each file goes
+    once it's done, so if this is cut off, the next start does the rest."""
+    from core import notices, people, workbench_backup
+    place = _home() / PROJECTS_WAITING
+    trouble, binned = [], 0
+    if not workbench_backup.installed():
+        trouble.append("This FreeHand has no workbench.")
+    elif workbench_backup.whose(tries=tries, wait=wait) is None:
+        return      # it isn't there: try again at the next start
+    else:
+        try:
+            whose = json.loads((place / "whose.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            whose = {}
+        for name, person in sorted(whose.items()):
+            if not (place / name).is_file():
+                continue
+            try:
+                binned += len(workbench_backup.put_back(place / name, person).get("binned") or [])
+            except workbench_backup.CantPutBack as e:
+                if str(e) not in trouble:
+                    trouble.append(str(e))
+            (place / name).unlink(missing_ok=True)
+    shutil.rmtree(place, ignore_errors=True)
+    _note_restored(projects="failed" if trouble else "back")
+    if trouble:
+        text = "Some workbench projects from the backup couldn't be put back. " + " ".join(trouble)
+    else:
+        text = "Your workbench projects are back too."
+    if binned:
+        text += (f" {binned} that had changed since {'are' if binned != 1 else 'is'} in the workbench's bin, "
+                 "as you had them.")
+    notices.add(text, "Backups", person=people.OWNER_ID)
 
 
 def _memories_back(tries: int = 60, wait: float = 20.0) -> None:
@@ -928,8 +1013,7 @@ def _memories_back(tries: int = 60, wait: float = 20.0) -> None:
     else:
         return      # memory isn't there: try again at the next start
     archive.unlink(missing_ok=True)
-    restored = {**(_state().get("restored") or {}), "memories": "back" if done else "failed"}
-    _save_state(restored=restored)
+    _note_restored(memories="back" if done else "failed")
     notices.add("Your memories are back too." if done else
                 "FreeHand couldn't put the memories from the backup back. It still has the ones it had before.",
                 "Backups", person=people.OWNER_ID)

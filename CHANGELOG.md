@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Workbench projects are in the backups on the Backups page**, for everyone
+  who uses this FreeHand, with their undo history. Putting a backup back never
+  loses a project: one that has changed since goes into the workbench's bin,
+  and newer ones stay. Projects over 500 MB together are only in a backup file
+  you save, not in the ones kept on the computer. (`core/workbench_backup.py`)
+
 ## [0.1.51] — 2026-12-28
 
 The short version is in the
