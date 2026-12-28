@@ -18,6 +18,14 @@ the computer is next on, and keeps the last seven. They get you back from a
 mistake, but not from a broken computer. They aren't locked, as FreeHand's own
 folder beside them holds the same keys. You can turn this off.
 
+**Before an update.** However you update, FreeHand keeps how it was. The first
+time a new version starts, it copies its database, settings and keys before it
+changes anything, and makes a backup from that. It's in the same list, marked
+"from before an update", and the last three are kept. If there's a backup less
+than an hour old, as after **Update now**, that one is used instead. Putting
+one back returns your data to how it was, not FreeHand itself to the older
+version.
+
 **Put one back.** Choose one from the list, or open a file you saved. FreeHand
 checks it, backs up what it has now, restarts, and carries on as it was then.
 If you change your mind, put back the one it made just before.
