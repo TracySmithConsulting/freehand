@@ -1688,6 +1688,8 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     from core import problem_log
+    from core.scheduler import shutdown_scheduler
+    shutdown_scheduler()
     problem_log.stop()
 
 

@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Saving your first scheduled job can't fail by bad luck.** If FreeHand
+  happened to look for due jobs at that very moment, the job wasn't saved.
 - **A failed database change is no longer quiet.** If an update can't bring
   FreeHand's database up to date, it now says so in the log, and tries again.
 - **"Start FreeHand when Windows starts" says what's true.** Setting up again

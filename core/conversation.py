@@ -48,9 +48,7 @@ def _conn() -> sqlite3.Connection:
     )
     from core import people
     people.ensure_person_column(conn, "conversation_turns")
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(conversation_turns)")}
-    if "work_note" not in columns:
-        conn.execute("ALTER TABLE conversation_turns ADD COLUMN work_note TEXT NOT NULL DEFAULT ''")
+    database.add_columns(conn, "conversation_turns", {"work_note": "TEXT NOT NULL DEFAULT ''"})
     return conn
 
 
