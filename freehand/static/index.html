@@ -1908,7 +1908,7 @@
       <div id="people-newcomers" aria-live="polite"></div>
       <div id="people-list" aria-live="polite"><p class="empty-state">Loading...</p></div>
       <form id="owner-form" novalidate class="stack-top" hidden>
-        <h3 id="owner-form-heading">Your name and email address</h3>
+        <h3 id="owner-form-heading">Your name, email address and AI limit</h3>
         <div class="form-group">
           <label for="owner-name">Your name</label>
           <input type="text" id="owner-name" maxlength="60" autocomplete="off" aria-describedby="owner-name-hint">
@@ -1918,6 +1918,12 @@
           <label for="owner-email">Your email address (optional)</label>
           <input type="email" id="owner-email" maxlength="254" autocomplete="off" aria-describedby="owner-email-hint">
           <p class="hint" id="owner-email-hint"></p>
+        </div>
+        <div class="form-group">
+          <label for="owner-ai-limit">How often you may use AI in a month (optional)</label>
+          <input type="number" id="owner-ai-limit" min="0" max="100000" step="1" inputmode="numeric" aria-describedby="owner-ai-limit-hint">
+          <p class="hint" id="owner-ai-limit-hint">Leave it empty for no limit. A limit keeps your AI costs down if
+            something goes wrong. FreeHand tells you when most of it is used.</p>
         </div>
         <p class="error" id="owner-form-error" role="alert"></p>
         <button type="submit" id="owner-save">Save</button>
@@ -2485,6 +2491,16 @@
         <button type="button" id="oauth-save-btn">Save Facebook app</button>
       </fieldset>
 
+      <!-- core/problem_log.py -->
+      <fieldset id="problem-log">
+        <legend>If something goes wrong</legend>
+        <p class="hint" id="problem-log-hint">FreeHand keeps a list of its latest warnings and errors on this computer. If someone is
+          helping you, save it as a file and send it to them. FreeHand takes out keys and passwords it recognises, but
+          the file can have names or addresses in it, so send it only to someone you trust.</p>
+        <button type="button" id="problem-log-save" class="secondary" aria-describedby="problem-log-hint">Save the problem log</button>
+        <p id="problem-log-said" role="status"></p>
+      </fieldset>
+
     </section>
 
     <!-- Backups (core/backups.py) -->
@@ -2681,9 +2697,12 @@
             <input type="password" id="tg-token" placeholder="123456:ABC-DEF..." autocomplete="current-password">
           </div>
           <div class="form-group">
-            <label for="tg-whitelist">Allowed Chat IDs (comma-separated)</label>
-            <input type="text" id="tg-whitelist" placeholder="123456789, 987654321">
-            <p class="hint">Only these chats can talk to FreeHand. If this is empty, FreeHand ignores every chat.</p>
+            <label for="tg-whitelist">Your own Telegram chat ID</label>
+            <input type="text" id="tg-whitelist" placeholder="123456789" aria-describedby="tg-whitelist-hint">
+            <p class="hint" id="tg-whitelist-hint">FreeHand treats every private chat here as you, with your messages,
+              memories and accounts, so put only your own here. To let someone else in, add them under
+              <a href="#people">People</a>. A group's ID can go here too: in a group, FreeHand answers only people it
+              knows. Put a comma between IDs.</p>
           </div>
         </fieldset>
 
@@ -2756,12 +2775,14 @@
 
           <h3 class="wa-step">Step 3: Say who may talk to FreeHand</h3>
           <div class="form-group">
-            <label for="wa-allow">Phone numbers that may message FreeHand</label>
+            <label for="wa-allow">Your own phone numbers</label>
             <textarea id="wa-allow" rows="3" placeholder="+27 82 123 4567" aria-describedby="wa-allow-hint"></textarea>
             <p class="hint" id="wa-allow-hint">
-              One number per line, with country code. FreeHand ignores messages from
-              anyone not on this list. If you used a separate number in step 2, put
-              your own personal number here.
+              One number per line, with country code. If you used a separate number in
+              step 2, put your own personal number here. FreeHand treats every number
+              here as you, with your messages, memories and accounts, so to let someone
+              else in, add them under <a href="#people">People</a> instead. FreeHand
+              ignores messages from anyone it doesn't know.
             </p>
           </div>
           <div class="form-group">
@@ -5465,6 +5486,25 @@
           });
         })
         .catch(function() {});
+
+      var logButton = document.getElementById('problem-log-save');
+      if (logButton) logButton.addEventListener('click', function() {
+        var said = document.getElementById('problem-log-said');
+        said.textContent = '';
+        apiFetch('/api/problem-log').then(function(r) {
+          if (!r.ok) throw new Error('no log');
+          return r.text();
+        }).then(function(text) {
+          if (!text.trim()) { said.textContent = 'There\'s nothing in it: FreeHand has had no problems to write down.'; return; }
+          var a = document.createElement('a');
+          a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+          a.download = 'freehand-problems.txt';
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(function() { URL.revokeObjectURL(a.href); a.remove(); }, 60000);
+          said.textContent = 'Your browser is saving it as "freehand-problems.txt".';
+        }).catch(function() { said.textContent = 'FreeHand couldn\'t get the log. Try again in a moment.'; });
+      });
 
       document.getElementById('oauth-save-btn').addEventListener('click', function() {
         var providers = {};
@@ -8476,18 +8516,19 @@
             : codesByEmail
             ? 'Has no way to get a sign-in code yet. Add your email address here, or your Telegram under Chat apps, to sign in elsewhere.'
             : 'Signs in on this computer. Add your Telegram under Chat apps to sign in elsewhere.') +
-            ' Used AI ' + ((d.owner.ai_this_month || 0) === 1 ? 'once' : (d.owner.ai_this_month || 0) + ' times') + ' this month.';
+            ' ' + aiUse(d.owner);
           owner.appendChild(oi);
           var mine = document.createElement('button');
           mine.type = 'button';
           mine.className = 'secondary';
           mine.id = 'owner-change';
           mine.textContent = 'Change';
-          mine.setAttribute('aria-label', 'Change your name or email address');
+          mine.setAttribute('aria-label', 'Change your name, email address or AI limit');
           mine.onclick = function() {
             // "Owner" is what FreeHand calls an owner who hasn't given a name.
             el('owner-name').value = d.owner.name_given ? d.owner.name : '';
             el('owner-email').value = d.owner.email || '';
+            el('owner-ai-limit').value = d.owner.ai_per_month === null || d.owner.ai_per_month === undefined ? '' : d.owner.ai_per_month;
             el('owner-form-error').textContent = '';
             el('owner-form').hidden = false;
             el('owner-name').focus();
@@ -8586,7 +8627,13 @@
           el('owner-form').addEventListener('submit', function(e) {
             e.preventDefault();
             el('owner-form-error').textContent = '';
-            var mine = { email: el('owner-email').value };
+            // A number box gives '' for letters too, which would mean no limit.
+            if (el('owner-ai-limit').validity && el('owner-ai-limit').validity.badInput) {
+              el('owner-form-error').textContent = 'Use a whole number for how often you may use AI, or leave it empty.';
+              el('owner-ai-limit').focus();
+              return;
+            }
+            var mine = { email: el('owner-email').value, ai_per_month: el('owner-ai-limit').value };
             // Left empty, the name stays as it was: an owner needn't have one.
             if (el('owner-name').value.trim()) mine.name = el('owner-name').value;
             send('PUT', '/api/people/owner', mine)
@@ -8595,7 +8642,7 @@
                 render(d);
                 closeOwnerForm(true);
               })
-              .catch(function(err) { el('owner-form-error').textContent = err.message; el('owner-email').focus(); });
+              .catch(function(err) { el('owner-form-error').textContent = err.message; el(/whole number/.test(err.message) ? 'owner-ai-limit' : 'owner-email').focus(); });
           });
           el('owner-cancel').onclick = function() { closeOwnerForm(true); };
           // The suggestion follows their age until the parent chooses.

@@ -35,6 +35,14 @@
 #     `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
 #     and seed vault/encryption.key before first boot.
 
+# Docker keeps what each program prints, for "docker compose logs". Without
+# a limit that grows for as long as the program runs.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   # ── OpenConnector runtime ──────────────────────────────────────────
   open-connector:
@@ -46,6 +54,7 @@ services:
     image: ghcr.io/oomol-lab/open-connector@sha256:61e5e29a9ae7d8e817e8050d062ed57134e069cea3e7eef7cb15349c11b7a76d
     container_name: freehand-open-connector
     restart: unless-stopped
+    logging: *logging
     # 127.0.0.1 keeps OC off the network. If FreeHand is later reachable
     # over Tailscale, opt in to LAN exposure via HOST=0.0.0.0 in .env.
     ports:
@@ -96,6 +105,7 @@ services:
     image: ghcr.io/vectorize-io/hindsight@sha256:50311d02b4d5d2b7c5242bd336edf8735df8374eaad496a92f49c83b37d2aa06
     container_name: freehand-hindsight
     restart: unless-stopped
+    logging: *logging
     # This computer only: the API (8888) and Hindsight's own console (9999)
     # have no password. Other apps on this computer (Hermes) can share it.
     ports:
@@ -146,6 +156,7 @@ services:
         GID: ${GID:-1000}
     container_name: freehand-app
     restart: unless-stopped
+    logging: *logging
     # Starts as root only to hand the vault to a normal user, then
     # FreeHand runs as that user, never as root (scripts/container-start.sh).
     # FREEHAND_USER=uid:gid in .env starts it as that user instead.
@@ -268,6 +279,7 @@ services:
       context: ./freehand/bridge
     container_name: freehand-whatsapp-bridge
     restart: unless-stopped
+    logging: *logging
     # Runs as the image's "node" user. Nothing inside can gain more rights.
     security_opt:
       - no-new-privileges:true
@@ -297,6 +309,7 @@ services:
       context: ./workbench
     container_name: freehand-workbench
     restart: unless-stopped
+    logging: *logging
     # A tiny starter that tidies away finished programs, so they don't pile up.
     init: true
     # Only the powers it needs to give each person their own Linux user and
@@ -347,6 +360,7 @@ services:
       context: ./workbench
     container_name: freehand-workbench-gate
     restart: unless-stopped
+    logging: *logging
     command: ["python3", "-I", "/srv/workbench/gate.py"]
     # Nobody's user, in FreeHand's group so it can read the workbench key.
     user: "65534:${GID:-1000}"

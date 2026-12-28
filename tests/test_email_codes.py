@@ -414,6 +414,6 @@ def test_the_page_asks_for_the_addresses_with_labels_a_screen_reader_reads():
         assert f'<label for="{field}">{label}</label>' in html
         assert re.search(rf'<input type="(email|text)" id="{field}"[^>]*aria-describedby="{field}-hint"', html), field
         assert f'id="{field}-hint"' in html
-    assert "aria-label', 'Change your name or email address'" in html
+    assert "aria-label', 'Change your name, email address or AI limit'" in html
     assert "you can type that instead of your name" in html              # the sign-in screen says so
     assert 'id="sign-in-name" autocomplete="username" autocapitalize="words" spellcheck="false" maxlength="254"' in html

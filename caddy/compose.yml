@@ -15,11 +15,20 @@
 
 name: freehand-proxy
 
+# Docker keeps what each program prints, for "docker compose logs". Without
+# a limit that grows for as long as the program runs.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   caddy:
     image: caddy:2-alpine
     container_name: freehand-caddy
     restart: unless-stopped
+    logging: *logging
     ports:
       - "80:80"
       - "443:443"

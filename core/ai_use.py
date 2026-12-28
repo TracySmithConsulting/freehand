@@ -5,9 +5,11 @@ One use is one message FreeHand answered with AI, in a chat, a scheduled
 job, or through a team member (however many steps it took). Reminders and
 lists that need no AI don't count.
 
-The owner has no limit. A member has none until the owner sets one on the
-People page ("ai_per_month" on the person in settings). Over it, FreeHand
-answers without calling the AI at all, and says when it starts again.
+Nobody has a limit until the owner sets one on the People page: for a
+member ("ai_per_month" on the person in settings), or for themselves
+("owner_ai_per_month"), so that something gone wrong can't run up a bill.
+Over it, FreeHand answers without calling the AI at all, and says when it
+starts again. The owner is told when most of their own is used.
 Counts are kept per month in agent.db (table ``person_ai_use``).
 """
 from __future__ import annotations
@@ -17,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 SETTING = "ai_per_month"
+OWNER_SETTING = "owner_ai_per_month"
 MAX_LIMIT = 100_000
 
 
@@ -68,19 +71,24 @@ def used(person_id: Optional[str] = None, now: Optional[datetime] = None) -> dic
 
 
 def limit(person_id: Optional[str] = None, settings: Optional[dict] = None) -> Optional[int]:
-    """Their monthly limit, or None for no limit (always for the owner)."""
+    """Their monthly limit, or None for no limit."""
     from core import people
     person_id = _person(person_id)
-    if person_id == people.OWNER_ID:
-        return None
     s = settings if settings is not None else people._settings()
+    if person_id == people.OWNER_ID:
+        return _valid(s.get(OWNER_SETTING))
     for p in s.get("people") or []:
         if isinstance(p, dict) and str(p.get("id", "")).strip().lower() == person_id:
-            value = p.get(SETTING)
-            if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_LIMIT:
-                return value
-            return None
+            return _valid(p.get(SETTING))
     return None
+
+
+def _valid(value) -> Optional[int]:
+    ok = isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_LIMIT
+    return value if ok else None
+
+
+HOW_THE_OWNER_CHANGES_IT = "go to People and press Change beside your name"
 
 
 def refusal(person_id: Optional[str] = None, now: Optional[datetime] = None) -> Optional[str]:
@@ -92,6 +100,10 @@ def refusal(person_id: Optional[str] = None, now: Optional[datetime] = None) -> 
     runs = used(person_id, now)["runs"]
     if runs < cap:
         return None
+    if _person(person_id) == people.OWNER_ID:
+        return (f"You've used FreeHand's AI {runs} times this month, which is the limit you set for yourself, "
+                f"so it starts again on {next_month_name(now)}. To carry on now, "
+                f"{HOW_THE_OWNER_CHANGES_IT}, on FreeHand's page.")
     owner = people.list_people()[0]["name"]
     return (f"You've used FreeHand's AI {runs} times this month, which is the limit {owner} set, "
             f"so it starts again on {next_month_name(now)}. Ask {owner} if you need more.")
@@ -112,8 +124,21 @@ def count(usage: Optional[dict], person_id: Optional[str] = None, now: Optional[
             conn.commit()
         finally:
             conn.close()
+        _warn_the_owner(_person(person_id), now)
     except sqlite3.Error:
         pass  # counting must never break a reply
+
+
+def _warn_the_owner(person_id: str, now: Optional[datetime]) -> None:
+    """Once a month, when four fifths of the owner's own limit is used."""
+    from core import notices, people
+    cap = limit(person_id) if person_id == people.OWNER_ID else None
+    if not cap or cap < 5 or used(person_id, now)["runs"] != -(-cap * 4 // 5):
+        return
+    notices.add(f"You've used FreeHand's AI {used(person_id, now)['runs']} times this month, of the {cap} you "
+                f"allowed yourself. At {cap} it stops until {next_month_name(now)}. "
+                f"To change the limit, {HOW_THE_OWNER_CHANGES_IT}.",
+                title="Your AI limit", person=people.OWNER_ID)
 
 
 def parse_limit(value) -> Optional[int]:
@@ -131,13 +156,19 @@ def parse_limit(value) -> Optional[int]:
 
 
 def set_limit(person_id: str, value) -> Optional[int]:
-    """The owner sets a member's monthly limit; None or "" for no limit."""
+    """The owner sets someone's monthly limit; None or "" for no limit."""
     from core import agent_config, people
     cap = parse_limit(value)
     s = agent_config._load_settings()
+    if person_id == people.OWNER_ID:
+        s.pop(OWNER_SETTING, None)
+        if cap is not None:
+            s[OWNER_SETTING] = cap
+        agent_config._save_settings(s)
+        return cap
     entries = list(s.get("people") or [])
     for i, p in enumerate(entries):
-        if isinstance(p, dict) and str(p.get("id", "")).strip().lower() == person_id and person_id != people.OWNER_ID:
+        if isinstance(p, dict) and str(p.get("id", "")).strip().lower() == person_id:
             p = dict(p)
             if cap is None:
                 p.pop(SETTING, None)

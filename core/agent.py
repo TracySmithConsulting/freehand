@@ -825,7 +825,7 @@ async def run_agent(command: str, max_turns: int = 5, source: str = "", caller_i
         if not job and member is None and conversation.is_new_chat(command):
             conversation.start_fresh(conversation.conversation_key(source, caller_id))
             return {"text": conversation.FRESH_WORDS, "tools_used": [], "error": None, "new_chat": True}
-        # A member's monthly limit on AI (core/ai_use.py): over it, no AI call.
+        # Their monthly limit on AI (core/ai_use.py): over it, no AI call.
         from core import ai_use, children
         over = children.refusal(job=job) or ai_use.refusal()  # a child's quiet hours and daily limit too
         if over:

@@ -509,6 +509,7 @@ def _people_page() -> dict:
         "owner": {"id": owner["id"], "name": owner["name"], "email": owner.get("email", ""),
                   "name_given": bool((s.get("owner_name") or "").strip()),
                   "code_by": (sessions.CHANNEL_NAMES[w[0][0]] if (w := sessions.code_ways(people.OWNER_ID)) else None),
+                  "ai_per_month": ai_use.limit(owner["id"], s),
                   "ai_this_month": ai_use.used(owner["id"])["runs"]},
         # Whether this FreeHand has a mailbox to send codes from (core/mail_out.py).
         "codes_by_email": mail_out.configured(),
@@ -574,9 +575,12 @@ async def people_update(person_id: str, body: dict):
     body = body or {}
     from core import ai_use, children
     if person_id == people.OWNER_ID:
-        # The owner's own name and email address; nothing else of theirs is here.
+        # The owner's own name, email address and AI limit; nothing else of theirs is here.
         try:
+            cap = ai_use.parse_limit(body.get("ai_per_month"))  # a mistake changes nothing
             person = people.update_owner(body.get("name"), body.get("email"))
+            if "ai_per_month" in body:
+                ai_use.set_limit(person_id, cap)
         except people.PeopleError as e:
             raise HTTPException(status_code=400, detail=str(e))
         return {"person": person, **_people_page()}
@@ -1632,6 +1636,8 @@ async def startup_event():
     # project root into vault/agent.db. Runs ONCE per app boot, not on
     # every init_db() call (test fixtures monkeypatch DB_PATH and would
     # otherwise touch real files). Idempotent — no-op after first run.
+    from core import problem_log
+    problem_log.start()
     from core.database import migrate_legacy_root_db, init_db
     migrate_legacy_root_db()
     init_db()
@@ -1677,6 +1683,21 @@ async def startup_event():
     for conn in all_conns:
         if is_token_expired(conn["service"], conn["label"]):
             print(f"[FreeHand] Token expired for {conn['service']} ({conn['label']}): reconnect it in Connections")
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    from core import problem_log
+    problem_log.stop()
+
+
+@app.get("/api/problem-log", dependencies=[Depends(require_api_key)])
+async def problem_log_file():
+    """What went wrong lately, as one text file (core/problem_log.py). The
+    owner's only: not in MEMBER_ROUTES."""
+    from core import problem_log
+    return Response(await asyncio.to_thread(problem_log.text), media_type="text/plain; charset=utf-8",
+                    headers={"Cache-Control": "no-store"})
 
 
 PAGE_VERSION_MARK = "__FREEHAND_PAGE_VERSION__"

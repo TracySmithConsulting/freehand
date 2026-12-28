@@ -41,6 +41,12 @@ def test_freehand_gets_everything_it_needs():
     assert want - optional <= have
 
 
+def test_no_program_can_fill_the_disk_with_its_messages():
+    for setup in (INSTALL, DEV):
+        for name, service in setup["services"].items():
+            assert service["logging"] == {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}}, name
+
+
 def test_only_this_computer_can_reach_it():
     for name, service in INSTALL["services"].items():
         for port in service.get("ports", []):

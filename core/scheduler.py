@@ -544,8 +544,9 @@ def ai_allowed(conn: sqlite3.Connection, row, now: datetime) -> Optional[str]:
     if total >= lim["total"]:
         return f"can't use AI: all your scheduled jobs together have used it {lim['total']} times this month, which is the limit"
     if ai_use.refusal(person, now):
+        who = "you set for yourself" if person == people.OWNER_ID else f"{people.list_people()[0]['name']} set"
         return (f"can't use AI: you've used FreeHand's AI {ai_use.limit(person)} times this month, "
-                f"which is the limit {people.list_people()[0]['name']} set")
+                f"which is the limit {who}")
     return None
 
 
@@ -867,8 +868,10 @@ def run_due_tasks(now: Optional[datetime] = None) -> dict:
                 # on next month (or when the limit is raised).
                 result = {"text": "", "error": None, "held": True}
                 if row["limit_told"] != _month(now):
-                    from core import people as _people
-                    change = ("To change the limit, go to Scheduled jobs, Limits on AI use."
+                    from core import ai_use as _ai_use, people as _people
+                    change = (f"To change the limit, {_ai_use.HOW_THE_OWNER_CHANGES_IT}."
+                              if person == _people.OWNER_ID and _ai_use.refusal(person, now) else
+                              "To change the limit, go to Scheduled jobs, Limits on AI use."
                               if person == _people.OWNER_ID else
                               f"Ask {_people.list_people()[0]['name']} if you need more.")
                     result["text"] = (f"Your scheduled job \"{row['title']}\" {ai_allowed(conn, row, now)}, "
