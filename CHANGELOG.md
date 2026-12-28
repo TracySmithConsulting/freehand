@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.51] — 2026-12-28
+
+The short version is in the
+[release notes](https://github.com/TracySmithConsulting/freehand/releases/tag/v0.1.51).
+
 ### Added
 
 - **A backup from before every update, however you update.** The first time a
