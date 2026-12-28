@@ -1802,9 +1802,19 @@ def _from_the_app(request: Request) -> None:
 
 @app.get("/api/windows-app/update")
 async def windows_app_asks(request: Request):
-    from core import app_update
+    from core import app_update, windows_app
     _from_the_app(request)
+    await asyncio.to_thread(windows_app.seen, request.headers.get(windows_app.VERSION_HEADER, ""),
+                            request.headers.get(windows_app.STORE_HEADER, ""))
     return {"update": app_update.app_asks()}
+
+
+@app.get("/api/windows-app", dependencies=[Depends(require_api_key)])
+async def windows_app_out_of_date():
+    """What the owner should do if their Windows app is too old, else {}
+    (core/windows_app.py). Only the owner can put it right."""
+    from core import windows_app
+    return await asyncio.to_thread(windows_app.out_of_date)
 
 
 @app.post("/api/windows-app/update")

@@ -713,6 +713,9 @@ namespace FreeHand.Helper
             req.Method = method;
             req.Timeout = req.ReadWriteTimeout = 5000;
             req.Headers["X-FreeHand-App"] = PageKey();
+            // So FreeHand's page can say when this app is too old (core/windows_app.py).
+            req.Headers["X-FreeHand-App-Version"] = typeof(Engine).Assembly.GetName().Version.ToString(3);
+            req.Headers["X-FreeHand-App-Store"] = Store.Packaged ? "1" : "0";
             if (body != null)
             {
                 var bytes = Encoding.UTF8.GetBytes(body);

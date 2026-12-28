@@ -7,8 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.50] — 2026-12-28
+
+The short version is in the
+[release notes](https://github.com/TracySmithConsulting/freehand/releases/tag/v0.1.50).
+
 ### Added
 
+- **FreeHand says when your Windows app is too old.** The app by the clock
+  can't replace itself. If yours is older than 0.6.2, FreeHand's page now
+  says so at the top, with the steps and the download. It goes away by
+  itself once the new app is running.
 - **FreeHand says when its memory or WhatsApp stops.** It used to carry on
   without a word. Now, after five minutes, the page says so at the top, with
   what to do, and your devices get a notification if you've switched those

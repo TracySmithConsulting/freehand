@@ -40,6 +40,9 @@ first time, it asks where FreeHand runs:
   When a new version is out, FreeHand's page has an **Update now** button
   too: it leaves a note, which the app asks for every 10 seconds, and the app
   does the same as **Update FreeHand** (`core/app_update.py`).
+  The app can't replace itself. When it's too old, FreeHand's page tells
+  the owner how to get the new one (`core/windows_app.py`). If people really
+  need a new app, raise `OLDEST_FINE` there, after publishing the app.
   If Hermes or OpenClaw is on the computer, the install screen offers to let
   FreeHand read them, to bring in their memories (a tick box, ticked). By
   the clock, **Let FreeHand read Hermes and OpenClaw** does the same for a
