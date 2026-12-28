@@ -40,8 +40,12 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))    # python -I leaves this folder out
+import ops  # noqa: E402
 
 ROOT = Path(os.environ.get("WORKBENCH_ROOT", "/projects"))
 PEOPLE = ROOT / "people"
@@ -325,6 +329,8 @@ def disk(limit: int) -> dict:
 def handle(person: str, op: str, args: dict, limit: int) -> dict:
     if op == "held":   # before someone leaves: what they have (no folder is made for them)
         return held(person)
+    if op == "whose":   # for a backup
+        return {"people": whose()}
     if op in INSIDE_OPS:
         return {"error": f"The workbench can't do '{op}'."}
     if op == "hand_over":
@@ -365,6 +371,16 @@ def handle(person: str, op: str, args: dict, limit: int) -> dict:
     return result
 
 
+def _as_them(home: Path, uid) -> tuple:
+    """How a program is started as that person: (environment, Popen's arguments)."""
+    # A clean environment: nothing of the service's is passed on. (On
+    # Windows, where the tests also run, programs need its own.)
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8"}
+    if os.name == "nt":
+        env = {**os.environ, "HOME": str(home)}
+    return env, ({"user": uid, "group": uid, "extra_groups": []} if uid is not None else {})
+
+
 def _ops(person: str, home: Path, uid, op: str, args: dict, limit: int) -> dict:
     """Run one operation of ops.py, as the person's own user."""
     if op in ("run", "clone", "git_save"):
@@ -373,14 +389,7 @@ def _ops(person: str, home: Path, uid, op: str, args: dict, limit: int) -> dict:
     lock = _person_locks.setdefault(person, threading.Lock())
     with lock:
         request = json.dumps({"home": str(home), "op": op, "args": args})
-        kwargs = {}
-        if uid is not None:
-            kwargs = {"user": uid, "group": uid, "extra_groups": []}
-        # A clean environment: nothing of the service's is passed on. (On
-        # Windows, where the tests also run, programs need its own.)
-        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8"}
-        if os.name == "nt":
-            env = {**os.environ, "HOME": str(home)}
+        env, kwargs = _as_them(home, uid)
         if uid is not None:
             env["WORKBENCH_SANDBOX"] = "1"  # ops.py may then stop the person's leftover programs
         # ... but not the ones they started on purpose
@@ -398,6 +407,86 @@ def _ops(person: str, home: Path, uid, op: str, args: dict, limit: int) -> dict:
     except (ValueError, IndexError):
         result = {"error": "The workbench had a problem: " + (proc.stderr or "no answer").strip()[-300:]}
     return result
+
+
+# ── For FreeHand's backups (ops.py pack_all and put_back_all) ─────────
+
+def whose() -> dict:
+    """{person: bytes} of everyone with projects, before they're packed."""
+    out = {}
+    for person in _load_people():
+        home = _their_home(person)
+        if not home or not held(person)["projects"]:
+            continue
+        size = 0
+        for path, is_folder in ops.packed_paths(home):
+            try:
+                size += 0 if is_folder else os.lstat(path).st_size
+            except OSError:
+                pass
+        out[person] = max(1, size)
+    return out
+
+
+def _start(person: str, home: Path, uid, *words, **pipes) -> subprocess.Popen:
+    env, kwargs = _as_them(home, uid)
+    return subprocess.Popen([sys.executable, "-I", OPS, *words], cwd=str(home), env=env,
+                            stderr=subprocess.DEVNULL, **pipes, **kwargs)
+
+
+def pack(person: str, write) -> None:
+    """The person's projects, handed to ``write`` piece by piece. Nothing
+    else happens to their projects meanwhile."""
+    home = _their_home(person)
+    if not home:
+        raise ValueError("unknown person")
+    uid = _uid_of(person) if _as_root() else None
+    with _person_locks.setdefault(person, threading.Lock()):
+        proc = _start(person, home, uid, "pack", str(home), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        try:
+            while chunk := proc.stdout.read(1024 * 1024):
+                write(chunk)
+        finally:        # FreeHand went away: don't go on packing
+            proc.stdout.close()
+            proc.kill()
+            proc.wait()
+
+
+def unpack(person: str, read, length: int, limit: int) -> dict:
+    """A pack of ``length`` bytes from ``read`` becomes the person's projects."""
+    home, uid = person_home(person)
+    for job in running(person):     # nothing runs from a project that goes in the bin
+        _end(job)
+    room = max(0, limit - used_bytes(fresh=True))
+    with _person_locks.setdefault(person, threading.Lock()):
+        proc = _start(person, home, uid, "unpack", str(home), str(room),
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            listening = True
+            while length > 0 and (chunk := read(min(length, 1024 * 1024))):
+                length -= len(chunk)
+                try:
+                    if listening:
+                        proc.stdin.write(chunk)
+                except OSError:     # it refused; the rest is read, so FreeHand hears why
+                    listening = False
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            proc.stdin = None
+            out, _ = proc.communicate(timeout=1200)
+        except subprocess.TimeoutExpired:
+            return {"error": "The workbench took too long, so it was stopped."}
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    used_bytes(fresh=True)
+    try:
+        return json.loads(out)
+    except ValueError:
+        return {"error": "The workbench had a problem putting them back."}
 
 
 # ── The team folder: sharing copies between people ───────────────────
@@ -836,16 +925,43 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         self._send(404, {"error": "not found"})
 
+    def _pack(self, length: int) -> None:
+        person = str(json.loads(self.rfile.read(length) or b"{}").get("person", ""))
+        if not _their_home(person):
+            return self._send(404, {"error": "unknown person"})
+        self.send_response(200)
+        self.send_header("Content-Type", "application/gzip")
+        self.end_headers()
+        self.connection.settimeout(120)
+        try:
+            pack(person, self.wfile.write)
+        except OSError:     # FreeHand stopped listening
+            pass
+
+    def _unpack(self, query: str, length: int) -> None:
+        asked = dict(urllib.parse.parse_qsl(query))
+        self.connection.settimeout(120)
+        self._send(200, unpack(asked.get("person", ""), self.rfile.read, length,
+                               int(asked.get("limit_bytes") or DEFAULT_LIMIT)))
+
     def do_POST(self):
-        if self.path != "/op":
+        path, _, query = self.path.partition("?")
+        if path not in ("/op", "/pack", "/unpack"):
             return self._send(404, {"error": "not found"})
         given = self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
         if not self.key or not secrets.compare_digest(given, self.key):
             return self._send(401, {"error": "wrong key"})
         length = int(self.headers.get("Content-Length") or 0)
+        if path == "/unpack":
+            try:
+                return self._unpack(query, length)
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
         if length > MAX_BODY:
             return self._send(413, {"error": "That's too big for the workbench in one go."})
         try:
+            if path == "/pack":
+                return self._pack(length)
             body = json.loads(self.rfile.read(length) or b"{}")
             limit = int(body.get("limit_bytes") or DEFAULT_LIMIT)
             result = handle(str(body.get("person", "")), str(body.get("op", "")), body.get("args") or {}, limit)

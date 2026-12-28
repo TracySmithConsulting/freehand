@@ -438,7 +438,7 @@ def test_the_page_says_what_matters():
     section = re.sub(r"\s+", " ", section[:section.index("</section>")])
     assert "data-owner-only" in section and 'id="bk-status" role="status"' in section
     assert "If you forget the password, nobody can open the file" in section
-    assert "doesn't have your workbench projects" in section
+    assert "documents, keys, workbench projects, and what FreeHand remembers" in section
     for field in re.findall(r'<input [^>]*id="([^"]+)"', section):
         assert f'<label for="{field}"' in section or re.search(rf'<label><input [^>]*id="{field}"', section), field
 

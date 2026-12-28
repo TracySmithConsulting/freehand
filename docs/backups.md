@@ -36,11 +36,15 @@ Backups page.
 ### What's in it
 
 Your settings, chats, scheduled jobs, documents, skills and keys, those of
-everyone else who uses this FreeHand, and its long-term memory.
+everyone else who uses this FreeHand, its long-term memory, and everyone's
+workbench projects with their undo history.
 
 **Not in it:**
 
-- your workbench projects;
+- in the workbench: packages you installed (`node_modules`, `.venv`), the bin,
+  and copies shared with someone who hasn't taken them yet. If everyone's
+  projects are over 500 MB together, they're only in a file you save, and the
+  list says so;
 - connections made through OpenConnector, and WhatsApp's link. On the same
   computer they stay as they are; on a new one, connect them again;
 - voice models, which FreeHand downloads again, and your work folder.
@@ -53,6 +57,9 @@ everyone else who uses this FreeHand, and its long-term memory.
 - **Nothing is done twice.** One-time jobs that were due since the backup are
   paused, as they may have been done already. Approvals that were waiting are
   turned down.
+- **Workbench projects come back a little later, and nothing is lost.** One that
+  has changed since goes into the workbench's bin first. Newer projects stay.
+  If a project needs packages, ask FreeHand to install them again.
 - **Memories come back a little later,** into a memory bank of their own. The
   bank you had stays, and you can choose it on the Memory page.
 - Something you deleted stays in the daily backups for up to a week.

@@ -2536,8 +2536,8 @@
       <h2 id="bk-heading">Backups</h2>
       <p id="bk-hosted" hidden>Whoever hosts this FreeHand backs it up every night. If something is lost, ask them to put it back.</p>
       <div id="bk-all">
-        <p class="hint">A backup has your settings, chats, scheduled jobs, documents, keys, and what FreeHand remembers.
-          It doesn't have your workbench projects. On a new computer, some connections and WhatsApp need connecting again.</p>
+        <p class="hint">A backup has your settings, chats, scheduled jobs, documents, keys, workbench
+          projects, and what FreeHand remembers. On a new computer, some connections and WhatsApp need connecting again.</p>
         <p id="bk-status" role="status"></p>
 
         <h3>Save a backup somewhere else</h3>
@@ -5512,7 +5512,8 @@
             var li = document.createElement('li');
             var text = b.damaged ? 'A backup that can\'t be read (' + b.name + ')'
               : when(b.made) + ({ 'before-restore': ', made before putting another one back', 'before-update': ', from before an update' }[b.kind] || '') + ', ' + b.size +
-                (b.memories === 'missing' ? ', without memories' : '');
+                (b.memories === 'missing' ? ', without memories' : '') +
+                (['saved', 'none'].indexOf(b.projects) < 0 ? ', without workbench projects' : '');
             li.appendChild(document.createTextNode(text + ' '));
             if (!b.damaged) {
               var btn = document.createElement('button');
@@ -5603,7 +5604,9 @@
             el('bk-opened-heading').textContent = 'Backup from ' + when(job.made);
             el('bk-opened-text').textContent = 'It\'s whole and undamaged, made by FreeHand ' + (job.app || '(unknown version)') + '. ' +
               (job.memories === 'saved' ? 'It has what FreeHand remembered too.' :
-               job.memories === 'none' ? 'FreeHand had no memories yet.' : 'It doesn\'t have FreeHand\'s memories.');
+               job.memories === 'none' ? 'FreeHand had no memories yet.' : 'It doesn\'t have FreeHand\'s memories.') + ' ' +
+              (job.projects === 'saved' ? 'It has your workbench projects.' :
+               job.projects === 'none' ? 'There were no workbench projects.' : 'It doesn\'t have your workbench projects.');
             el('bk-opened').hidden = false;
             el('bk-opened-heading').focus();
           }).catch(quiet);
@@ -5613,7 +5616,8 @@
         function putBack(which, made) {
           if (working) { say('FreeHand is still busy with the last one.'); return; }
           if (!confirm('Put FreeHand back to how it was on ' + when(made) + '? Everything since then goes, for everyone who uses ' +
-                       'this FreeHand. What it has now is backed up first, so you can undo this.')) return;
+                       'this FreeHand. What it has now is backed up first, so you can undo this. Workbench projects are never lost: ' +
+                       'one that has changed since goes into the workbench\'s bin, and newer ones stay.')) return;
           run('Getting ready...', function() { return post('/api/backups/restore', which); }).then(function(job) {
             say(job.message);
             if (job.state !== 'restarting') return;

@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import time
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -671,6 +672,153 @@ def clear_home(home: Path) -> dict:
         else:
             p.unlink()
     return {"removed": removed}
+
+
+# ── For FreeHand's backups (core/workbench_backup.py) ─────────────────
+# A pack is a tar.gz of the person's projects, their undo history and plans.
+# Its last part, WHOLE, says it wasn't cut off.
+
+PACKED = ("projects", ".snapshots", ".plans")
+MADE_AGAIN = SKIP_DIRS - {".git"}
+WHOLE = ".whole"
+
+
+def packed_paths(home: Path):
+    """Everything that goes in a pack: (path, is a folder)."""
+    for top in PACKED:
+        for folder, folders, files in os.walk(home / top):
+            here = Path(folder)
+            links = [d for d in folders if (here / d).is_symlink()]
+            folders[:] = sorted(d for d in folders if d not in links and not (d in MADE_AGAIN and top == "projects" and here != home / top))
+            yield here, True
+            for name in sorted(files + links):
+                yield here / name, False
+
+
+class _Steady:
+    """A file that may be changing while it's read: always as many bytes as
+    the pack was told, so what comes after it stays readable."""
+    def __init__(self, f):
+        self.f = f
+
+    def read(self, n: int) -> bytes:
+        data = self.f.read(n)
+        return data + b"\0" * (n - len(data))
+
+
+def pack_all(home: Path, out) -> None:
+    import gzip
+    import io
+    import tarfile
+    skipped = 0
+    with gzip.GzipFile(fileobj=out, mode="wb", compresslevel=1) as zipped, \
+            tarfile.open(fileobj=zipped, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+        for path, is_folder in packed_paths(home):
+            try:
+                tar.inodes = {}         # a file with two names goes in twice, not as a link
+                info = tar.gettarinfo(str(path), path.relative_to(home).as_posix())
+                if info is None or not (is_folder or info.isreg() or info.issym()):
+                    continue            # a socket or a pipe
+                if not info.isreg():
+                    tar.addfile(info)
+                    continue
+                f = open(path, "rb")
+            except OSError:             # gone meanwhile, or its owner may not read it
+                skipped += path.is_symlink() or path.exists()
+                continue
+            with f:
+                tar.addfile(info, _Steady(f))
+        note = json.dumps({"skipped": skipped}).encode()
+        info = tarfile.TarInfo(WHOLE)
+        info.size = len(note)
+        tar.addfile(info, io.BytesIO(note))
+
+
+def _same(one: Path, other: Path) -> bool:
+    """The same files, but for what a pack leaves out (and git's own list of
+    when it last looked at each file)."""
+    import filecmp
+
+    def files(root: Path) -> dict:
+        found = {}
+        for folder, folders, names in os.walk(root):
+            here = Path(folder)
+            links = [d for d in folders if (here / d).is_symlink()]
+            folders[:] = [d for d in folders if d not in links and d not in MADE_AGAIN]
+            for name in names + links:
+                rel = (here / name).relative_to(root).as_posix()
+                if rel != ".git/index":
+                    found[rel] = here / name
+        return found
+    a, b = files(one), files(other)
+    if a.keys() != b.keys():
+        return False
+    for rel, path in a.items():
+        if path.is_symlink() or b[rel].is_symlink():
+            if not (path.is_symlink() and b[rel].is_symlink() and os.readlink(path) == os.readlink(b[rel])):
+                return False
+        elif not filecmp.cmp(path, b[rel], shallow=False):
+            return False
+    return True
+
+
+def put_back_all(home: Path, stream, room_bytes: int) -> dict:
+    """Projects from a pack become the person's again. Unpacked beside the
+    others first, so a damaged or too big one changes nothing. One that has
+    changed since goes into the bin; one that's the same is left alone."""
+    import tarfile
+    place = home / ".putting-back"
+    if place.exists():
+        _remove(place)
+    place.mkdir(parents=True)
+    whole, total, left_out = False, 0, 0
+    try:
+        try:
+            with tarfile.open(fileobj=stream, mode="r|gz") as tar:
+                for member in tar:
+                    if member.name == WHOLE:
+                        whole = True
+                        break
+                    if member.name.split("/")[0] not in PACKED or not (member.isreg() or member.isdir() or member.issym()):
+                        raise Refused("The projects in that backup are damaged.")
+                    total += member.size
+                    if total > room_bytes:
+                        raise Refused("The workbench hasn't enough room for them. Give it more space in Settings, or "
+                                      "empty its bin, then put the backup back again.")
+                    try:
+                        tar.extract(member, place, filter="data")
+                    except tarfile.FilterError:     # a link to somewhere else
+                        left_out += 1
+        except (tarfile.TarError, EOFError, zlib.error):
+            whole = False
+        if not whole:
+            raise Refused("The projects in that backup are damaged.")
+        back, binned, same = [], [], 0
+        (home / "projects").mkdir(parents=True, exist_ok=True)
+        for new in sorted((place / "projects").iterdir()) if (place / "projects").is_dir() else []:
+            name = new.name
+            if not new.is_dir() or not NAME_RE.fullmatch(name):
+                continue
+            now, store = home / "projects" / name, home / ".snapshots" / f"{name}.git"
+            if now.is_dir() and _same(new, now):
+                same += 1
+                continue
+            if now.exists() or store.exists() or _plan_file(home, name).exists():
+                now.mkdir(exist_ok=True)    # only its history was left
+                delete_project(home, name)
+                binned.append(name)
+            # The project itself last: cut off before that, it's done again.
+            for kept, there in ((place / ".snapshots" / store.name, store),
+                                (place / ".plans" / f"{name}.json", _plan_file(home, name)), (new, now)):
+                if kept.exists():
+                    there.parent.mkdir(parents=True, exist_ok=True)
+                    kept.rename(there)
+            back.append(name)
+        if back:
+            _log(home, "put back from a backup: " + ", ".join(back))
+        return {"back": back, "binned": binned, "same": same, "left_out": left_out}
+    finally:
+        _remove(place)
 
 
 # ── Files ─────────────────────────────────────────────────────────────
@@ -1318,6 +1466,17 @@ def do(home: Path | str, op: str, args: dict | None = None) -> dict:
 
 
 if __name__ == "__main__":  # pragma: no cover - run by service.py
+    if sys.argv[1:2] == ["pack"]:
+        os.umask(0o077)
+        pack_all(Path(sys.argv[2]), sys.stdout.buffer)
+        sys.exit()
+    if sys.argv[1:2] == ["unpack"]:
+        os.umask(0o077)
+        try:
+            print(json.dumps(put_back_all(Path(sys.argv[2]), sys.stdin.buffer, int(sys.argv[3]))))
+        except Refused as e:
+            print(json.dumps({"error": str(e)}))
+        sys.exit()
     request = json.loads(sys.stdin.read() or "{}")
     os.umask(0o077)
     print(json.dumps(do(request.get("home", ""), request.get("op", ""), request.get("args") or {})))
