@@ -563,6 +563,8 @@ async def people_add(body: dict):
         person = people.get(person["id"])
     except (people.PeopleError, children.ChildError) as e:
         raise HTTPException(status_code=400, detail=str(e))
+    from core import number_check
+    number_check.added(person["id"], person.get("whatsapp"))
     for channel in ("telegram", "whatsapp"):
         for value in person.get(channel, []):
             newcomers.forget(channel, people.identity(channel, value))
@@ -598,7 +600,28 @@ async def people_update(person_id: str, body: dict):
         person = people.get(person_id)
     except (people.PeopleError, children.ChildError) as e:
         raise HTTPException(status_code=400, detail=str(e))
+    from core import number_check
+    number_check.added(person_id, person.get("whatsapp"))
     return {"person": person, **_people_page()}
+
+
+@app.get("/api/number-checks", dependencies=[Depends(require_api_key)])
+async def numbers_to_check():
+    """WhatsApp numbers that wrote as someone FreeHand knows, and have to be
+    checked first (core/number_check.py). The owner's only."""
+    from core import number_check
+    return {"numbers": await asyncio.to_thread(number_check.waiting)}
+
+
+@app.post("/api/number-checks", dependencies=[Depends(require_api_key)])
+async def number_checked(body: dict):
+    """The owner says whether a number is that person's."""
+    from core import number_check
+    body = body or {}
+    if not isinstance(body.get("theirs"), bool):
+        raise HTTPException(status_code=400, detail="Say whether the number is theirs.")
+    done = await number_check.decide(str(body.get("person") or ""), str(body.get("number") or ""), body["theirs"])
+    return {"done": done, "numbers": await asyncio.to_thread(number_check.waiting)}
 
 
 @app.get("/api/children", dependencies=[Depends(require_api_key)])

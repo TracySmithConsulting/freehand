@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import server
-from core import agent_config, gateway, telegram_poll, voice
+from core import agent_config, gateway, number_check, telegram_poll, voice
 
 
 def save_settings(**values):
@@ -176,6 +176,7 @@ JID = "27821234567@s.whatsapp.net"
 
 def test_a_whatsapp_voice_note_is_heard_answered_and_echoed(whatsapp, monkeypatch):
     sent, routed = whatsapp
+    number_check.checked("owner", JID)
     save_settings(whatsapp_allow_from=["+27 82 123 4567"])
     seen = []
     monkeypatch.setattr(voice, "transcribe", lambda data, suffix: seen.append((data, suffix)) or {"text": "Will it rain?"})
@@ -199,6 +200,7 @@ def test_whatsapp_voice_notes_from_strangers_are_ignored(whatsapp, monkeypatch):
 
 def test_whatsapp_voice_note_problems_get_a_kind_reply(whatsapp, monkeypatch):
     sent, _ = whatsapp
+    number_check.checked("owner", JID)
     save_settings(whatsapp_allow_from=["+27 82 123 4567"])
     monkeypatch.setattr(voice, "transcribe", lambda d, s: {"text": "never"})
     assert run_wa(remote_jid=JID, text="", message_id="wa-3", audio={"too_long": True})["skipped"] == "too_long"

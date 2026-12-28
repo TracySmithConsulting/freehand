@@ -1160,6 +1160,13 @@
     <button type="button" class="secondary" id="new-version-later">Not now</button>
     <p id="new-version-progress" role="status" tabindex="-1"></p>
   </div>
+  <!-- Shown to the owner when a phone number has to be checked (core/number_check.py) -->
+  <div id="number-check" class="update-notice" hidden>
+    <p id="number-check-text" role="status" tabindex="-1"></p>
+    <button type="button" id="number-check-yes">Yes</button>
+    <button type="button" class="secondary" id="number-check-no">No, take this number off</button>
+    <button type="button" class="secondary" id="number-check-later">Decide later</button>
+  </div>
   <!-- Shown to the owner when the Windows app is too old (core/windows_app.py) -->
   <div id="old-app" class="update-notice" hidden>
     <p id="old-app-text" role="status"></p>
@@ -2011,7 +2018,9 @@
         </div>
         <div class="form-group">
           <label for="person-whatsapp">Their WhatsApp number (optional)</label>
-          <input type="tel" id="person-whatsapp" autocomplete="off" placeholder="+27 82 123 4567">
+          <input type="tel" id="person-whatsapp" autocomplete="off" placeholder="+27 82 123 4567" aria-describedby="person-whatsapp-hint">
+          <p class="hint" id="person-whatsapp-hint">The first time this number writes, FreeHand checks that it's really theirs:
+            with a code it sends to their Telegram or email, or by asking you here.</p>
         </div>
         <div class="form-group">
           <label for="person-email">Their email address (optional)</label>
@@ -2801,7 +2810,8 @@
               step 2, put your own personal number here. FreeHand treats every number
               here as you, with your messages, memories and accounts, so to let someone
               else in, add them under <a href="#people">People</a> instead. FreeHand
-              ignores messages from anyone it doesn't know.
+              ignores messages from anyone it doesn't know. The first time one of
+              these numbers writes, FreeHand checks with you that it's yours.
             </p>
           </div>
           <div class="form-group">
@@ -3145,6 +3155,85 @@
         document.addEventListener('visibilitychange', function() { if (!document.hidden) check(); });
         window.addEventListener('focus', check);
       })();
+
+      // ---- Is this phone number still theirs? (core/number_check.py) ----
+      // One question at a time. "Decide later" hides it until the page is
+      // opened again; meanwhile FreeHand doesn't answer that number.
+      window.checkNumbers = function() {
+        var notice = document.getElementById('number-check');
+        var words = document.getElementById('number-check-text');
+        if (!notice || !words) return;
+        var yes = document.getElementById('number-check-yes'), no = document.getElementById('number-check-no');
+        var later = {}, now = null, busy = false;
+        function key(n) { return n.person + ' ' + n.number; }
+        function question(n) {
+          var often = n.quiet ? 'for the first time in a long while' : 'for the first time';
+          return n.you
+            ? 'Someone wrote to FreeHand from ' + n.shown + ', one of your own WhatsApp numbers, ' + often + '. Is it you? ' +
+              'FreeHand won\'t answer that number until you say so.'
+            : 'Someone wrote to FreeHand from ' + n.name + '\'s WhatsApp number, ' + n.shown + ', ' + often + '. Is it really ' +
+              n.name + '? Phone companies give old numbers to new people, so ask ' + n.name + ' first, but not on that number. ' +
+              'FreeHand won\'t answer it until you say so.';
+        }
+        function show(numbers) {
+          var next = numbers.filter(function(n) { return !later[key(n)]; })[0] || null;
+          if ((next && key(next)) === (now && key(now))) return;
+          var here = notice.contains(document.activeElement);
+          now = next;
+          if (!next) {
+            notice.hidden = true;
+            words.textContent = '';
+            var link = document.querySelector('#nav-list a[aria-current]') || document.getElementById('nav-toggle');
+            if (here && link) link.focus();
+            return;
+          }
+          yes.textContent = next.you ? 'Yes, it\'s me' : 'Yes, it\'s ' + next.name;
+          notice.hidden = false;
+          words.textContent = '';
+          // Filled in after it's shown, so screen readers read it out.
+          setTimeout(function() {
+            if (!now) return;
+            words.textContent = question(now);
+            // To the next question, never to its Yes: a second press of
+            // Enter would answer it unread.
+            if (here) words.focus();
+          }, 200);
+        }
+        function look() {
+          if (busy || document.hidden) return;
+          apiFetch('/api/number-checks', { cache: 'no-store' })
+            .then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(d) { if (d && !busy) show(d.numbers); })
+            .catch(function() {});
+        }
+        function say(theirs) {
+          if (busy || !now) return;
+          busy = true;
+          var n = now;
+          apiFetch('/api/number-checks', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                           body: JSON.stringify({ person: n.person, number: n.number, theirs: theirs }) })
+            .then(function(r) { return r.json().then(function(d) { if (!r.ok) throw new Error(d.detail || 'That did not work.'); return d; }); })
+            .then(function(d) {
+              busy = false;
+              showStatus(!d.done ? 'That number was already dealt with.'
+                : theirs ? 'FreeHand answers ' + n.shown + ' from now on.'
+                : 'FreeHand no longer answers ' + n.shown + '. If that was a mistake, add it again ' +
+                  (n.you ? 'under Chat apps.' : 'on the People page.'), 'success');
+              show(d.numbers);
+            })
+            .catch(function(e) { busy = false; showStatus(e.message, 'error'); });
+        }
+        yes.onclick = function() { say(true); };
+        no.onclick = function() { say(false); };
+        document.getElementById('number-check-later').onclick = function() {
+          if (!now) return;
+          later[key(now)] = true;
+          look();
+        };
+        look();
+        setInterval(look, 60 * 1000);
+        document.addEventListener('visibilitychange', look);
+      };
 
       // ---- Is the Windows app too old? (core/windows_app.py) ----
       // "Not now" lasts until an even newer app is needed.
@@ -9650,6 +9739,7 @@
         if (me.owner && window.checkNewVersion) window.checkNewVersion();
         if (me.owner && window.watchHealth) window.watchHealth();
         if (me.owner && window.checkWindowsApp) window.checkWindowsApp();
+        if (me.owner && window.checkNumbers) window.checkNumbers();
         loadTasks();
         loadTier();
         startApprovalsPolling();

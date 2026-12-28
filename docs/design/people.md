@@ -476,8 +476,13 @@ FreeHand asks the administrator what should happen and then does all of it:
 
 **Recycled phone numbers.** WhatsApp links are matched by number, and
 phone companies give old numbers to new people. Removing a person's links
-when they leave is the main protection. For more, a new number could be
-asked for a one-time code from the console the first time it writes.
+when they leave is the main protection. A number is also checked before
+FreeHand answers it: the first time it writes, and after 60 quiet days
+(`core/number_check.py`, December 2026). A code goes to the person's
+Telegram or email for them to type in WhatsApp, or the owner says yes on
+FreeHand's page. What isn't covered: a number that changes hands without a
+quiet spell, and what FreeHand sends to a number by itself (a scheduled
+job's result, a sign-in code).
 
 ## Families and children
 
