@@ -2562,7 +2562,8 @@
         <h3>Backups on this computer</h3>
         <label><input type="checkbox" id="bk-daily" aria-describedby="bk-daily-hint"> Back up every day</label>
         <p class="hint" id="bk-daily-hint">In the night, or when this computer is next on. The last seven are kept.
-          They get you back from a mistake, but not from a broken computer.</p>
+          They get you back from a mistake, but not from a broken computer. FreeHand also keeps one from before
+          each of the last three updates.</p>
         <p><button type="button" class="secondary" id="bk-now">Back up now</button></p>
         <ul id="bk-list" class="plain-list" aria-label="Backups on this computer"></ul>
 
@@ -5510,7 +5511,7 @@
           d.kept.forEach(function(b) {
             var li = document.createElement('li');
             var text = b.damaged ? 'A backup that can\'t be read (' + b.name + ')'
-              : when(b.made) + (b.kind === 'daily' ? '' : ', made before putting another one back') + ', ' + b.size +
+              : when(b.made) + ({ 'before-restore': ', made before putting another one back', 'before-update': ', from before an update' }[b.kind] || '') + ', ' + b.size +
                 (b.memories === 'missing' ? ', without memories' : '');
             li.appendChild(document.createTextNode(text + ' '));
             if (!b.damaged) {

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A backup from before every update, however you update.** The first time a
+  new version starts, FreeHand copies its database, settings and keys before
+  it changes anything, and puts the backup on the Backups page. Until now only
+  Update now and the Linux install line made one. (`core/backups.py`)
 - **FreeHand checks a phone number before it answers it.** Phone companies
   give old numbers to new people, and a number can be typed wrongly. So the
   first time a WhatsApp number writes, or after 60 quiet days, FreeHand asks

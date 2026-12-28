@@ -10,6 +10,11 @@ Hindsight. There are two ways to have one:
   holds the keys to the person's accounts and may end up on a USB stick or
   in a cloud folder. FreeHand never keeps the password.
 
+And one is made around every update, by itself (``before_update``): when a
+new version starts for the first time, it copies its databases, settings
+and keys before it changes any of them, and makes a backup from that copy
+once it's running.
+
 Putting one back happens in two steps, so a FreeHand that's running never
 has its files changed under it. First everything is checked and unpacked
 beside the vault's files (``stage``). Then FreeHand restarts, and swaps them
@@ -53,7 +58,8 @@ FOLDER = ".backups"             # in the vault; core/people.py keeps everyone's 
 LOGS = ".logs"                  # core/problem_log.py: this computer's own, so not in a backup
 FORMAT = 1
 KEEP_DAILY = 7
-KEEP_BEFORE = 3                 # made just before putting another one back
+KEEP_BEFORE = 3                 # made just before putting another one back, or an update
+RECENT = 60 * 60                # Update now has just made one, so an update needs no other
 SPARE_BYTES = 300 * 1024 * 1024
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024
 DAILY_FROM_HOUR = 2             # or when the computer is next on
@@ -61,7 +67,7 @@ MIN_PASSWORD = 10
 MEMORIES = "memories.zip"
 SUFFIX = ".fhbackup"
 SQLITE = b"SQLite format 3\x00"
-NAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{6}-(daily|before-restore)\.zip$")
+NAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{6}-(daily|before-restore|before-update)\.zip$")
 
 _busy = threading.Lock()        # one backup, or one putting back, at a time
 _job: dict = {}                 # what the page shows: {"what", "state", "message", ...}
@@ -212,13 +218,21 @@ def _add(z: zipfile.ZipFile, path: Path, name: str, sums: dict) -> None:
     sums[name] = digest.hexdigest()
 
 
-def make(kind: str, say: Callable[[str], None] = lambda text: None) -> Path:
-    """A new backup, in the temporary folder. The caller moves it on."""
+def make(kind: str, say: Callable[[str], None] = lambda text: None, earlier: Optional[Path] = None,
+         version: str = "") -> Path:
+    """A new backup, in the temporary folder. The caller moves it on.
+
+    ``earlier`` is a folder with the vault's own files (not those in its
+    folders) as they were before an update by ``version``: they go in
+    instead of today's."""
     from core import long_memory
     tmp = _tmp()
-    files = _files()
+    files = {"vault/" + path.relative_to(_vault()).as_posix(): path for path in _files()}
+    if earlier is not None:
+        files = {name: path for name, path in files.items() if name.count("/") > 1}
+        files.update({"vault/" + path.name: path for path in _top_files(earlier) if path.name != PLAN})
     total = 0
-    for path in files:
+    for path in files.values():
         try:
             total += path.stat().st_size
         except OSError:
@@ -237,8 +251,7 @@ def make(kind: str, say: Callable[[str], None] = lambda text: None) -> Path:
         say("Copying your settings, chats and documents...")
         sums: dict = {}
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
-            for path in files:
-                name = "vault/" + path.relative_to(_vault()).as_posix()
+            for name, path in files.items():
                 try:
                     if _is_database(path):
                         _copy_database(path, copy)
@@ -256,7 +269,7 @@ def make(kind: str, say: Callable[[str], None] = lambda text: None) -> Path:
             if memories == "saved":
                 _add(z, memory_file, MEMORIES, sums)
             z.writestr("manifest.json", json.dumps({
-                "format": FORMAT, "app": _version(), "made": _now(), "kind": kind,
+                "format": FORMAT, "app": version or _version(), "made": _now(), "kind": kind,
                 "memories": memories, "sha256": sums}))
         _private(out)
         say("Checking it...")
@@ -538,6 +551,118 @@ def daily(now: Optional[datetime] = None) -> bool:
         return False
     finally:
         _busy.release()
+
+
+# ── Around an update ─────────────────────────────────────────────────
+
+PLAN = "before-update.plan"     # written last, so half a copy is never used
+
+
+def _update_copy() -> Path:
+    return _home() / "update"
+
+
+def _top_files(folder: Path) -> list[Path]:
+    return sorted(p for p in folder.iterdir()
+                  if p.is_file() and not p.is_symlink() and not p.name.endswith(("-wal", "-shm", "-journal")))
+
+
+def _just_backed_up() -> bool:
+    for path in _home().glob("*.zip"):
+        try:
+            if NAME_RE.match(path.name) and 0 <= time.time() - path.stat().st_mtime < RECENT:
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def before_update() -> bool:
+    """Called at every start, before FreeHand opens its database. If this is
+    another version than last time, copy what a new version may change: the
+    files at the top of the vault. Documents and the rest stay as they are,
+    so they can wait for finish_update_copy(). Whether a copy was made.
+
+    It never stops FreeHand from starting: the update has already happened."""
+    if hosted():
+        return False
+    now, last = _version(), _state().get("version")
+    if not now or now == last:
+        return False
+    vault, place = _vault(), _update_copy()
+    try:
+        if not (vault / "agent.db").is_file():
+            return False                # a new FreeHand: there's nothing to lose
+        if (place / PLAN).is_file():
+            return False                # still there from an update before this one, and older is safer
+        if _just_backed_up():
+            return False
+        files = _top_files(vault)
+        _room_for(sum(p.stat().st_size for p in files))
+        shutil.rmtree(place, ignore_errors=True)
+        place.mkdir(parents=True)
+        _private(place, 0o700)
+        for path in files:
+            to = place / path.name
+            if _is_database(path):
+                _copy_database(path, to)
+            else:
+                shutil.copyfile(path, to)
+            _private(to)
+        (place / PLAN).write_text(json.dumps({"from": last or ""}), encoding="utf-8")
+        return True
+    except Exception as e:
+        log.warning("no copy was made before the update to %s: %s", now, e)
+        shutil.rmtree(place, ignore_errors=True)
+        _tell_no_copy(str(e) if isinstance(e, BackupError) else "")
+        return False
+    finally:
+        try:
+            _save_state(version=now)
+        except OSError as e:
+            log.warning("couldn't note FreeHand's version: %s", e)
+
+
+def _tell_no_copy(why: str) -> None:
+    from core import notices, people
+    try:
+        notices.add("FreeHand was updated, but it couldn't make a backup of how it was before. "
+                    + (why + " " if why else "") + "You can see your backups on the Backups page.",
+                    "Backups", person=people.OWNER_ID)
+    except sqlite3.Error:
+        log.exception("couldn't tell the owner")
+
+
+def finish_update_copy(tries: int = 30, wait: float = 10.0) -> Optional[Path]:
+    """Make a whole backup from before_update()'s copy. In the background,
+    once FreeHand has started. If that's cut off, the next start does it."""
+    from core import long_memory
+    place = _update_copy()
+    if not (place / PLAN).is_file():
+        return None
+    for _ in range(tries):              # memory starts more slowly than FreeHand
+        state = long_memory.status()
+        if state["reachable"] or not state["enabled"]:
+            break
+        time.sleep(wait)
+    with _busy:
+        try:
+            before = json.loads((place / PLAN).read_text(encoding="utf-8")).get("from") or ""
+            made = _keep(make("before-update", earlier=place, version=before), "before-update")
+        except Exception as e:
+            log.warning("the copy from before the update couldn't be made into a backup: %s", e)
+            if not _state().get("update_problem"):      # once, not at every start
+                _tell_no_copy(str(e) if isinstance(e, BackupError) else "")
+                _save_state(update_problem=True)
+            return None
+        shutil.rmtree(place, ignore_errors=True)
+        _save_state(update_problem=False)
+        return made
+
+
+def after_start() -> None:
+    if (_update_copy() / PLAN).is_file():
+        threading.Thread(target=finish_update_copy, name="before-update", daemon=True).start()
 
 
 # ── Putting one back ─────────────────────────────────────────────────

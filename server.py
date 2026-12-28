@@ -1663,6 +1663,9 @@ async def startup_event():
     problem_log.start()
     from core.database import migrate_legacy_root_db, init_db
     migrate_legacy_root_db()
+    # The first start of another version: copy the database, settings and keys
+    # before anything here changes them.
+    await asyncio.to_thread(_backups.before_update)
     init_db()
     VAULT_DIR.mkdir(exist_ok=True)
     if not SCRIBBLE_PATH.exists():
@@ -1673,6 +1676,7 @@ async def startup_event():
     backfill_next_run()
     # Before any job runs: hold what was due since a backup that was just put back.
     _backups.after_restore()
+    _backups.after_start()
     get_scheduler()
     # Telegram without a public address: poll for messages (it idles until
     # a bot token is saved). FREEHAND_TELEGRAM_POLLING=0 turns it off.
