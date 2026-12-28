@@ -1833,6 +1833,14 @@ async def health_check():
     }
 
 
+@app.get("/api/health/parts", dependencies=[Depends(require_api_key)])
+async def health_of_parts():
+    """How FreeHand's memory and WhatsApp are doing (core/health.py). The
+    owner's only: nobody else can put them right."""
+    from core import health
+    return {"parts": await asyncio.to_thread(health.overview)}
+
+
 @app.get("/api/v1/status", dependencies=[Depends(require_api_key)])
 async def api_status():
     return {

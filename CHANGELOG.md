@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **FreeHand says when its memory or WhatsApp stops.** It used to carry on
+  without a word. Now, after five minutes, the page says so at the top, with
+  what to do, and your devices get a notification if you've switched those
+  on. "How FreeHand is doing", under the Command Box, always shows both.
+  WhatsApp counts only if you've connected it, and not while it's switched off.
 - **A log of what went wrong.** FreeHand now keeps its warnings and errors in
   a file on your computer. If someone is helping you, "Save the problem log"
   on the Settings page gives you a file to send them. FreeHand takes out keys

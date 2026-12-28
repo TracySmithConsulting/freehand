@@ -1137,8 +1137,24 @@ def get_scheduler() -> Optional[BackgroundScheduler]:
             name="Daily backup",
             replace_existing=True,
         )
+        # Is every part of FreeHand working? (core/health.py)
+        _scheduler.add_job(
+            _check_health,
+            IntervalTrigger(minutes=1),
+            id="health",
+            name="Health of FreeHand's parts",
+            replace_existing=True,
+        )
         _scheduler.start()
     return _scheduler
+
+
+def _check_health() -> None:
+    try:
+        from core import health
+        health.check()
+    except Exception as e:
+        print(f"[WARN] Couldn't check on FreeHand's parts: {e}")
 
 
 def _daily_backup() -> None:

@@ -1159,6 +1159,11 @@
     <button type="button" class="secondary" id="new-version-later">Not now</button>
     <p id="new-version-progress" role="status" tabindex="-1"></p>
   </div>
+  <!-- Shown to the owner when a part of FreeHand has stopped (core/health.py) -->
+  <div id="health-notice" class="update-notice" hidden>
+    <div id="health-notice-text" role="status"></div>
+    <button type="button" class="secondary" id="health-later">Hide this</button>
+  </div>
   <!-- On a phone or tablet: keep FreeHand on the home screen (docs/other-devices.md) -->
   <div id="install-notice" class="update-notice" hidden>
     <p id="install-text" role="status"></p>
@@ -1434,6 +1439,11 @@
           If you use a screen reader with speakers, try not to move around the page while it's listening:
           the microphone can hear your screen reader. Headphones stop that completely.
         </p>
+      </div>
+      <!-- The owner's: core/health.py -->
+      <div id="health-area" class="stack-top" hidden>
+        <h3 id="health-heading">How FreeHand is doing</h3>
+        <ul id="health-list"></ul>
       </div>
     </section>
 
@@ -3126,6 +3136,86 @@
         document.addEventListener('visibilitychange', function() { if (!document.hidden) check(); });
         window.addEventListener('focus', check);
       })();
+
+      // ---- Are memory and WhatsApp working? (core/health.py) ----
+      // Always in the list under the Command Box; at the top of the page only
+      // when one has been out for a few minutes. "Hide this" goes for that
+      // outage only.
+      window.watchHealth = function() {
+        var notice = document.getElementById('health-notice');
+        var words = document.getElementById('health-notice-text');
+        var list = document.getElementById('health-list');
+        if (!notice || !words || !list) return;
+        var hiddenFor = {}, wasOut = {}, asking = false;
+        // The notice had the keyboard and is going: on to the page they're on.
+        function moveOn() {
+          var link = document.querySelector('#nav-list a[aria-current]') || document.getElementById('nav-toggle');
+          if (link) link.focus();
+        }
+        function when(iso) {
+          var d = new Date(iso), time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          return d.toDateString() === new Date().toDateString() ? time : time + ' on ' + d.toLocaleDateString();
+        }
+        function line(p) {
+          if (p.state === 'ok') return p.name + ': ' + (p.id === 'whatsapp' ? 'connected.' : 'working.');
+          if (p.state === 'wait') return p.name + ': not answering just now. FreeHand keeps trying.';
+          return p.name + ': ' + (p.id === 'whatsapp' ? 'not connected' : 'not working') + ' since ' + when(p.since) + '. ' + p.help;
+        }
+        function show(parts) {
+          var lines = parts.map(line);
+          if (list.dataset.lines !== lines.join('\n')) {
+            list.dataset.lines = lines.join('\n');
+            list.textContent = '';
+            lines.forEach(function(text) {
+              var li = document.createElement('li');
+              li.textContent = text;
+              list.appendChild(li);
+            });
+          }
+          document.getElementById('health-area').hidden = !parts.length;
+          var out = parts.filter(function(p) { return p.state === 'out'; });
+          parts.forEach(function(p) {
+            if (p.state === 'ok' && wasOut[p.id]) {
+              delete wasOut[p.id];
+              showStatus(p.id === 'whatsapp' ? 'FreeHand is connected to WhatsApp again.' : 'FreeHand\'s memory is working again.', 'success');
+            }
+            if (p.state === 'out') wasOut[p.id] = p.since;
+          });
+          out = out.filter(function(p) { return hiddenFor[p.id] !== p.since; });
+          var key = out.map(function(p) { return p.id + p.since; }).join(' ');
+          if (words.dataset.key !== key) {  // changed only when there's news, so it's read out once
+            words.dataset.key = key;
+            var here = notice.contains(document.activeElement);
+            notice.hidden = !out.length;
+            words.textContent = '';
+            out.forEach(function(p) {
+              var line = document.createElement('p');
+              line.textContent = p.title + ', since ' + when(p.since) + '. ' + p.help;
+              words.appendChild(line);
+            });
+            if (here && !out.length) moveOn();
+          }
+        }
+        function look() {
+          if (asking || document.hidden) return;
+          asking = true;
+          apiFetch('/api/health/parts', { cache: 'no-store' })
+            .then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(d) { if (d) show(d.parts); })
+            .catch(function() {})  // FreeHand itself isn't answering: that has its own notice
+            .then(function() { asking = false; });
+        }
+        document.getElementById('health-later').onclick = function() {
+          Object.keys(wasOut).forEach(function(id) { hiddenFor[id] = wasOut[id]; });
+          words.dataset.key = '';
+          words.textContent = '';
+          notice.hidden = true;
+          moveOn();
+        };
+        look();
+        setInterval(look, 60 * 1000);
+        document.addEventListener('visibilitychange', look);
+      };
 
       // ---- Is there a newer FreeHand? ----
       // Asked when the owner opens the console. "Not now" hides it until
@@ -9495,6 +9585,7 @@
         if (window.setUpNotifications) window.setUpNotifications(me);
         if (me.owner && window.checkWelcome) window.checkWelcome();
         if (me.owner && window.checkNewVersion) window.checkNewVersion();
+        if (me.owner && window.watchHealth) window.watchHealth();
         loadTasks();
         loadTier();
         startApprovalsPolling();
