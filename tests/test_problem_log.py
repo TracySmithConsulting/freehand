@@ -37,7 +37,8 @@ def test_the_containers_own_output_still_has_them(kept, capfd):
 
 
 # Made up, and put together here so that no scanner takes them for real ones.
-@pytest.mark.parametrize("text,secret", [
+@pytest.mark.parametrize("text,made_up", [
+    # (what is logged, the invented value that mustn't reach the file)
     ("GET https://api.telegram.org/bot%s/getUpdates", "123456789:" + "AAbb" * 9),
     ("Authorization: Bearer %s", "abcDEF123" * 3),
     ("the key %s was refused", "sk-" + "or-v1-abc123" * 3),
@@ -47,13 +48,13 @@ def test_the_containers_own_output_still_has_them(kept, capfd):
     ("https://example.com/back?code=%s&state=1", "4/0Abcdef"),
     ("https://someone:%s@example.com/", "hunter2"),
 ])
-def test_keys_and_passwords_are_taken_out(kept, text, secret):
-    logging.getLogger("core.anything").error(text % secret)
+def test_keys_and_passwords_are_taken_out(kept, text, made_up):
+    logging.getLogger("core.anything").error(text % made_up)
     try:
-        raise ValueError(text % secret)
+        raise ValueError(text % made_up)
     except ValueError:
         logging.getLogger("core.anything").exception("it failed")
-    assert "it failed" in problem_log.text() and secret not in problem_log.text()
+    assert "it failed" in problem_log.text() and made_up not in problem_log.text()
 
 
 def test_ordinary_words_stay():
