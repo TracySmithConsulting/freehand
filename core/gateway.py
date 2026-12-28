@@ -732,12 +732,23 @@ async def handle_whatsapp_message(
         # Logged so the owner can find the exact id to allow (WhatsApp may
         # send a hidden-number "...@lid" id instead of the phone number).
         log.warning("WhatsApp message from %s ignored: not on whatsapp_allow_from", remote_jid)
-        from core import newcomers, people
+        from core import newcomers
         newcomers.note("whatsapp", people.identity("whatsapp", remote_jid))
         return {"ok": True, "skipped": "allow_from"}
 
     if message_id and not _first_delivery(f"whatsapp:{message_id}"):
         return {"ok": True, "duplicate": True}
+
+    if not owner:
+        # Phone companies give old numbers to new people, so a number is
+        # checked before FreeHand answers it as someone (core/number_check.py).
+        from core import number_check
+        person = people.person_for("whatsapp", remote_jid)
+        if person is None:  # taken off this very moment
+            return {"ok": True, "skipped": "allow_from"}
+        if not number_check.known(person, remote_jid):
+            _spawn(number_check.answer(person, remote_jid, text))
+            return {"ok": True, "checking": True}
 
     if audio is not None and not text:
         return _whatsapp_voice_note(remote_jid, audio)
@@ -891,6 +902,9 @@ def update_gateway_settings(updates: dict) -> dict:
             value = bool(value)
         settings[key] = value
     _save_settings(settings)
+    if "whatsapp_allow_from" in updates:
+        from core import number_check
+        number_check.added(people.OWNER_ID, settings["whatsapp_allow_from"])
     return get_gateway_status()
 
 

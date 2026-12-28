@@ -428,6 +428,9 @@ async def send_code(person_id: str, email_first: bool = False) -> dict:
         except Exception:
             sent = False
         if sent:
+            with _lock:
+                if person_id in _codes and channel == "whatsapp":
+                    _codes[person_id]["number"] = to
             return {"sent_to": CHANNEL_NAMES[channel]}
     with _lock:
         _codes.pop(person_id, None)
@@ -473,6 +476,10 @@ def check_code(person_id: str, code: str, device: str = "") -> dict:
         _codes.pop(person_id, None)
     if people.get(person_id) is None:
         return {"error": "You're not on this FreeHand any more."}
+    if waiting.get("number"):
+        # They read the code on that phone, so the number is theirs.
+        from core import number_check
+        number_check.checked(person_id, waiting["number"])
     return {"session": start(person_id, device), "person": person_id}
 
 

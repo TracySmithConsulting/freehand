@@ -80,6 +80,8 @@ def chat(monkeypatch):
 
 
 def test_message_answered_once_per_message_id(chat):
+    from core import number_check
+    number_check.checked("owner", JID)
     async def scenario():
         a = await gateway.handle_whatsapp_message(JID, "hi", "MSG1")
         b = await gateway.handle_whatsapp_message(JID, "hi", "MSG1")

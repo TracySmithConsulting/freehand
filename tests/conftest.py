@@ -71,6 +71,8 @@ def _isolate_persistent_state(tmp_path, monkeypatch):
     # What one test found about memory and WhatsApp isn't the next one's.
     import core.health as health
     health.forget()
+    import core.number_check as number_check
+    number_check._asked.clear()
 
     # The scheduler's settings (time zone, limits) and the team members
     # (core/team.py) live in the vault too.

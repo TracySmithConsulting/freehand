@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **FreeHand checks a phone number before it answers it.** Phone companies
+  give old numbers to new people, and a number can be typed wrongly. So the
+  first time a WhatsApp number writes, or after 60 quiet days, FreeHand asks
+  for a code it sends to that person's Telegram or email. Or the owner says
+  yes on FreeHand's page. Numbers already in use carry on without being
+  asked.
+
 ## [0.1.50] — 2026-12-28
 
 The short version is in the

@@ -41,6 +41,13 @@ def recent() -> list[dict]:
     return [dict(v) for v in items if not people.link_owner(v["channel"], v["id"], s)]
 
 
+def wrote(channel: str, ident: str) -> bool:
+    """Has this chat written to FreeHand in the last day?"""
+    with _lock:
+        seen = _seen.get((channel, str(ident)))
+        return bool(seen) and time.time() - seen["when"] <= KEEP_SECONDS
+
+
 def forget(channel: str, ident: str) -> None:
     with _lock:
         _seen.pop((channel, str(ident)), None)

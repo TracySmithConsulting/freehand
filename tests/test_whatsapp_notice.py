@@ -133,6 +133,9 @@ def test_a_number_thats_already_linked_carries_on_as_before(monkeypatch):
     gateway._background_tasks.clear()
     gateway._save_settings({"bridge_secret": "a-long-test-bridge-secret", "whatsapp_allow_from": ["+27 82 123 4567"]})
 
+    from core import conversation
+    conversation.add_turn(f"whatsapp:{PHONE}@s.whatsapp.net", "hello", "Hello!")  # it has been answered before
+
     async def scenario():
         out = await gateway.handle_whatsapp_message(f"{PHONE}@s.whatsapp.net", "hi", "MSG-NOTICE-1")
         while gateway._background_tasks:
