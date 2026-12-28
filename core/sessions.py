@@ -127,10 +127,7 @@ def _conn() -> sqlite3.Connection:
     )
     if str(database.DB_PATH) not in _checked_tables:
         # A table from before sessions remembered their device.
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(person_sessions)")}
-        if "device" not in columns:
-            conn.execute("ALTER TABLE person_sessions ADD COLUMN device TEXT NOT NULL DEFAULT ''")
-            conn.commit()
+        database.add_columns(conn, "person_sessions", {"device": "TEXT NOT NULL DEFAULT ''"})
         _checked_tables.add(str(database.DB_PATH))
     return conn
 

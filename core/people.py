@@ -297,9 +297,6 @@ def ensure_person_column(conn: sqlite3.Connection, table: str) -> None:
     """
     if table not in _TAGGED_TABLES:
         raise ValueError(f"not a person-tagged table: {table}")
-
-    def columns() -> set:
-        return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
     try:
         db = conn.execute("PRAGMA database_list").fetchone()[2] or ":memory:"
     except sqlite3.Error:
@@ -308,15 +305,9 @@ def ensure_person_column(conn: sqlite3.Connection, table: str) -> None:
     if key in _checked and db != ":memory:":
         return
     try:
-        cols = columns()
-        if cols and "person" not in cols:
-            try:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN person TEXT NOT NULL DEFAULT '{OWNER_ID}'")
-                conn.commit()
-            except sqlite3.Error:
-                if "person" not in columns():  # or something else added it just now
-                    raise
-        if cols:
+        if conn.execute(f"PRAGMA table_info({table})").fetchone():  # the table is there
+            from core import database
+            database.add_columns(conn, table, {"person": f"TEXT NOT NULL DEFAULT '{OWNER_ID}'"})
             _checked.add(key)
     except sqlite3.Error as e:
         # Never quietly: without the column, FreeHand can't tell whose each

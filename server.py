@@ -1688,6 +1688,8 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     from core import problem_log
+    from core.scheduler import shutdown_scheduler
+    shutdown_scheduler()
     problem_log.stop()
 
 
@@ -1831,6 +1833,14 @@ async def health_check():
         # (scripts/provision_tenant.py asks before it takes that off).
         **({"front_door": await visitors.ready()} if visitors.proxy_name() else {}),
     }
+
+
+@app.get("/api/health/parts", dependencies=[Depends(require_api_key)])
+async def health_of_parts():
+    """How FreeHand's memory and WhatsApp are doing (core/health.py). The
+    owner's only: nobody else can put them right."""
+    from core import health
+    return {"parts": await asyncio.to_thread(health.overview)}
 
 
 @app.get("/api/v1/status", dependencies=[Depends(require_api_key)])

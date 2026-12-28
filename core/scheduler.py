@@ -504,25 +504,18 @@ KINDS = ("do", "check", "think")
 def _ensure_deliver_column(conn: sqlite3.Connection) -> None:
     """Columns added in Nov 2026: where the result goes (core/notices.py),
     failures in a row, the kind of job and its action, and paused jobs."""
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
-    if "deliver_to" not in cols:
-        conn.execute("ALTER TABLE tasks ADD COLUMN deliver_to TEXT")
-    if "fail_count" not in cols:
-        conn.execute("ALTER TABLE tasks ADD COLUMN fail_count INTEGER NOT NULL DEFAULT 0")
-    if "kind" not in cols:
-        conn.execute("ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'think'")
-    if "action" not in cols:
-        conn.execute("ALTER TABLE tasks ADD COLUMN action TEXT")
-    # What a job used this month: AI runs and tokens (build step 4).
-    if "usage_month" not in cols:
-        conn.execute("ALTER TABLE tasks ADD COLUMN usage_month TEXT")
-        conn.execute("ALTER TABLE tasks ADD COLUMN month_runs INTEGER NOT NULL DEFAULT 0")
-        conn.execute("ALTER TABLE tasks ADD COLUMN month_tokens INTEGER NOT NULL DEFAULT 0")
-    if "limit_told" not in cols:  # the month the person was told a limit was reached
-        conn.execute("ALTER TABLE tasks ADD COLUMN limit_told TEXT")
-    if "team_member" not in cols:  # the team member who does the job (core/team.py)
-        conn.execute("ALTER TABLE tasks ADD COLUMN team_member TEXT")
-    conn.commit()
+    database.add_columns(conn, "tasks", {
+        "deliver_to": "TEXT",
+        "fail_count": "INTEGER NOT NULL DEFAULT 0",
+        "kind": "TEXT NOT NULL DEFAULT 'think'",
+        "action": "TEXT",
+        # What a job used this month: AI runs and tokens (build step 4).
+        "usage_month": "TEXT",
+        "month_runs": "INTEGER NOT NULL DEFAULT 0",
+        "month_tokens": "INTEGER NOT NULL DEFAULT 0",
+        "limit_told": "TEXT",   # the month the person was told a limit was reached
+        "team_member": "TEXT",  # the team member who does the job (core/team.py)
+    })
 
 
 def _month(now: datetime) -> str:
@@ -1137,8 +1130,24 @@ def get_scheduler() -> Optional[BackgroundScheduler]:
             name="Daily backup",
             replace_existing=True,
         )
+        # Is every part of FreeHand working? (core/health.py)
+        _scheduler.add_job(
+            _check_health,
+            IntervalTrigger(minutes=1),
+            id="health",
+            name="Health of FreeHand's parts",
+            replace_existing=True,
+        )
         _scheduler.start()
     return _scheduler
+
+
+def _check_health() -> None:
+    try:
+        from core import health
+        health.check()
+    except Exception as e:
+        print(f"[WARN] Couldn't check on FreeHand's parts: {e}")
 
 
 def _daily_backup() -> None:

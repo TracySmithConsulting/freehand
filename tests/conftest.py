@@ -68,6 +68,10 @@ def _isolate_persistent_state(tmp_path, monkeypatch):
     monkeypatch.setattr(server_module, "SCRIBBLE_PATH", vault / "00_Scribble.md")
     monkeypatch.setattr(server_module, "VAULT_SETTINGS_PATH", vault / "settings.json")
 
+    # What one test found about memory and WhatsApp isn't the next one's.
+    import core.health as health
+    health.forget()
+
     # The scheduler's settings (time zone, limits) and the team members
     # (core/team.py) live in the vault too.
     import core.scheduler as scheduler_module

@@ -84,7 +84,9 @@ def test_freehand_starts_even_if_it_cant_be_kept(capfd):
     assert "can't keep its log file" in err and "still said" in err and problem_log.text() == ""
 
 
-def test_only_the_owner_can_save_it():
+def test_only_the_owner_can_save_it(monkeypatch):
+    import server
+    monkeypatch.setattr(server, "get_scheduler", lambda: None)  # it would work on in the tests after this one
     s = agent_config._load_settings()
     s["people"] = [{"id": "thandi", "name": "Thandi", "role": "member"}]
     agent_config._save_settings(s)

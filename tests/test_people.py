@@ -130,6 +130,40 @@ def test_two_adding_the_column_at_once_is_no_problem(tmp_path):
     setup.close()
 
 
+def test_saving_the_first_job_while_the_due_ones_are_looked_for(tmp_path):
+    """On a real FreeHand the two meet now and then, each adding the
+    columns the jobs table is missing. None of them may fail."""
+    import threading
+    for n in range(15):
+        db = tmp_path / f"new{n}.db"
+        conn = sqlite3.connect(str(db))
+        conn.execute("create table tasks (id integer primary key, title text)")
+        conn.commit()
+        conn.close()
+        start, problems = threading.Barrier(4), []
+
+        def both():
+            mine = sqlite3.connect(str(db), timeout=30)
+            try:
+                start.wait()
+                scheduler._ensure_deliver_column(mine)
+                people.ensure_person_column(mine, "tasks")
+            except Exception as e:
+                problems.append(e)
+            finally:
+                mine.close()
+        threads = [threading.Thread(target=both) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert problems == []
+        conn = sqlite3.connect(str(db))
+        columns = [r[1] for r in conn.execute("PRAGMA table_info(tasks)")]
+        conn.close()
+        assert len(columns) == len(set(columns)) == 12
+
+
 def test_memories_are_tagged_with_whose_they_are(monkeypatch):
     sent = []
     monkeypatch.setattr(long_memory, "enabled", lambda: True)

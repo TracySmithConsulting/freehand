@@ -64,6 +64,26 @@ def migrate_legacy_root_db() -> bool:
     return True
 
 
+def add_columns(conn: sqlite3.Connection, table: str, columns: dict) -> None:
+    """Add the columns a table from an earlier version doesn't have yet:
+    {name: definition}. Two parts of FreeHand can come here at the same
+    moment (a job being saved while the due ones are looked for), so
+    finding that the other one was just ahead is fine. ``table`` and
+    ``columns`` are always FreeHand's own words, never a person's."""
+    def there() -> set:
+        return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+    have = there()
+    missing = {name: definition for name, definition in columns.items() if name not in have}
+    for name, definition in missing.items():
+        try:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+        except sqlite3.OperationalError:
+            if name not in there():
+                raise
+    if missing:
+        conn.commit()
+
+
 def init_db() -> sqlite3.Connection:
     """Initialize SQLite database with FTS5 enabled and create required tables.
 
