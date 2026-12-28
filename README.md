@@ -68,7 +68,8 @@ It checks the computer, switches on what Windows needs (one "allow
 changes?" and a restart), downloads FreeHand (about 1.8 GB), and opens it
 in the browser. No Docker Desktop, terminal or licence needed, and every
 screen works with a screen reader. Windows 10 (version 2004 or newer) or
-11, with about 12 GB of free space.
+11, with about 12 GB of free space: FreeHand takes about 7 GB of it, and the
+rest is room for updates and your own files.
 
 Until it's signed, Windows may say "Windows protected your PC": choose
 **More info**, then **Run anyway**. More in the

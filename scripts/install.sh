@@ -433,7 +433,7 @@ unbeat() { kill "$BEAT" 2>/dev/null || true; wait "$BEAT" 2>/dev/null || true; }
 say ""
 NEW=()
 if [ -n "$UPDATE" ]; then NEW=(-f "$(basename "$tmp")"); fi
-say "Downloading FreeHand: about 1.8 GB the first time (much less for an update), taking about 7 GB of space. On a slow connection this can take an hour or more."
+say "Downloading FreeHand: about 1.8 GB the first time (much less for an update), taking about 7 GB of space. Have about 12 GB free, so there's room for updates and your own files. On a slow connection this can take an hour or more."
 # Docker's own messages go to a log, not the screen: a screen reader would
 # read out every "Pulling" and "Started". If a step fails, the end of the
 # log is shown.

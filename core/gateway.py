@@ -598,8 +598,9 @@ async def handle_telegram_update(update: dict, *, from_polling: bool = False) ->
             # FreeHand up locally; a public webhook stays silent.
             _told_unknown_chats.add(chat_id)
             await _telegram_send_message(chat_id, (
-                "Hello! This FreeHand doesn't answer anyone on Telegram yet. To let it answer you, "
-                f"open FreeHand's Settings, find Telegram, and add this chat ID under Allowed Chat IDs: {chat_id}"))
+                f"Hello! This FreeHand doesn't answer anyone on Telegram yet. Your chat ID is {chat_id}. "
+                "If this FreeHand is yours, open its page, go to Chat apps, and put that number under "
+                "Your own Telegram chat ID. If it's someone else's, ask them to add you on its People page."))
         return {"ok": True}  # Otherwise silently drop — don't leak bot existence
 
     update_id = update.get("update_id")

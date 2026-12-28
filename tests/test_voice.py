@@ -83,7 +83,8 @@ def test_first_contact_while_nobody_is_allowed_gets_the_chat_id_once(telegram):
     text = {"update_id": 5, "message": {"chat": {"id": 99}, "text": "hi"}}
     run_update(text, from_polling=True)
     run_update({**text, "update_id": 6}, from_polling=True)
-    assert len(sent) == 1 and "99" in sent[0][1] and "Allowed Chat IDs" in sent[0][1]
+    assert len(sent) == 1 and "99" in sent[0][1] and "Your own Telegram chat ID" in sent[0][1]
+    assert "People page" in sent[0][1]  # someone else's FreeHand: they join as themselves, not as the owner
     assert routed == []
 
 

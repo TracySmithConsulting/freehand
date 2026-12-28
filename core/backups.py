@@ -50,6 +50,7 @@ from typing import Callable, Optional
 log = logging.getLogger("freehand.backups")
 
 FOLDER = ".backups"             # in the vault; core/people.py keeps everyone's tools out of it
+LOGS = ".logs"                  # core/problem_log.py: this computer's own, so not in a backup
 FORMAT = 1
 KEEP_DAILY = 7
 KEEP_BEFORE = 3                 # made just before putting another one back
@@ -155,8 +156,8 @@ def _files() -> list[Path]:
         raise BackupError(f"FreeHand couldn't open {Path(e.filename or vault).name} in its folder.")
     for folder, folders, names in os.walk(vault, onerror=cant):
         here = Path(folder)
-        if here == vault and FOLDER in folders:
-            folders.remove(FOLDER)
+        if here == vault:
+            folders[:] = [d for d in folders if d not in (FOLDER, LOGS)]
         folders[:] = sorted(d for d in folders if not (here / d).is_symlink())
         for name in sorted(names):
             path = here / name
@@ -701,7 +702,7 @@ def _keep_who_may_come_in(new: Path) -> None:
 def _move_all(source: Path, to: Path) -> None:
     to.mkdir(parents=True, exist_ok=True)
     for item in list(source.iterdir()):
-        if item.name != FOLDER:
+        if item.name not in (FOLDER, LOGS):
             os.replace(item, to / item.name)
 
 

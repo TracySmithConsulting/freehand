@@ -7,8 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A log of what went wrong.** FreeHand now keeps its warnings and errors in
+  a file on your computer. If someone is helping you, "Save the problem log"
+  on the Settings page gives you a file to send them. FreeHand takes out keys
+  and passwords it recognises. The file never grows past 8 MB, and what the
+  other parts of FreeHand print no longer grows without end either.
+- **The owner can set their own AI limit.** On the People page, press Change
+  beside your name. Nothing changes unless you set one. FreeHand tells you
+  when most of it is used, and stops using AI at the limit until the next
+  month, or until you change it.
+
 ### Changed
 
+- **Chat apps says who you're letting in.** The Telegram and WhatsApp boxes
+  now say that everyone listed there is treated as you, the owner, and send
+  you to the People page to let someone else in. A stranger's first message
+  to a new Telegram bot is answered the same way.
+- **One figure for disk space.** The README and the Linux installer now both
+  say FreeHand takes about 7 GB, and to have about 12 GB free.
 - **The Microsoft Store version of the Windows app needs one permission
   less.** Microsoft turned that permission down, so the Store version now
   keeps FreeHand's Linux in your own user folder and starts with Windows the
@@ -17,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A failed database change is no longer quiet.** If an update can't bring
+  FreeHand's database up to date, it now says so in the log, and tries again.
 - **"Start FreeHand when Windows starts" says what's true.** Setting up again
   when FreeHand was already installed showed the box ticked, even if it
   wasn't on. (Windows app 0.6.3)

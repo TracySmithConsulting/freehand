@@ -67,13 +67,48 @@ def test_over_the_limit_freehand_says_so_without_calling_the_ai(owner, llm):
     assert ai_use.used("thandi")["runs"] == 2  # the refusal isn't counted
 
 
-def test_the_owner_never_has_a_limit(owner, llm):
-    s = agent_config._load_settings()
-    s["owner_ai_per_month"] = 0
-    agent_config._save_settings(s)
-    assert ask("hi", "owner")["text"] == "ok"
-    with pytest.raises(people.PeopleError):
-        ai_use.set_limit("owner", 5)
+def test_the_owner_can_limit_themselves(owner, llm):
+    r = owner.put("/api/people/owner", json={"email": "", "ai_per_month": "2"})
+    assert r.status_code == 200 and r.json()["owner"]["ai_per_month"] == 2
+    assert ask("one", "owner")["text"] == "ok" and ask("two", "owner")["text"] == "ok"
+    third = ask("three", "owner")["text"]
+    assert "the limit you set for yourself" in third and "go to People and press Change" in third
+    assert "Ask" not in third  # there's nobody above the owner to ask
+    assert len(llm) == 2
+    # The page needs no AI, so the owner can always get out of it.
+    owner.put("/api/people/owner", json={"email": "", "ai_per_month": ""})
+    assert ai_use.limit("owner") is None and ask("four", "owner")["text"] == "ok"
+
+
+def test_changing_the_owners_name_keeps_their_limit_and_a_mistake_changes_nothing(owner):
+    ai_use.set_limit("owner", 50)
+    owner.put("/api/people/owner", json={"name": "Tracy S"})
+    assert ai_use.limit("owner") == 50
+    r = owner.put("/api/people/owner", json={"name": "Oops", "ai_per_month": "lots"})
+    assert r.status_code == 400 and "whole number" in r.json()["detail"]
+    assert people.get("owner")["name"] == "Tracy S" and ai_use.limit("owner") == 50
+
+
+def test_the_owner_is_told_once_when_most_of_it_is_used(owner):
+    from core import notices
+    ai_use.set_limit("owner", 10)
+    ai_use.set_limit("thandi", 10)
+    for _ in range(9):
+        ai_use.count({"calls": 1}, "owner", now=NOV)
+        ai_use.count({"calls": 1}, "thandi", now=NOV)
+    told = notices.unseen("owner")
+    assert len(told) == 1 and "8 times this month, of the 10" in told[0]["text"]
+    assert notices.unseen("thandi") == []
+
+
+def test_the_owners_jobs_stop_at_it_and_say_where_to_change_it(owner):
+    ai_use.set_limit("owner", 1)
+    ai_use.count({"calls": 1}, "owner", now=NOV)
+    conn, row = _job_row("owner")
+    try:
+        assert "the limit you set for yourself" in scheduler.ai_allowed(conn, row, NOV)
+    finally:
+        conn.close()
 
 
 def test_an_answer_without_ai_doesnt_count(owner, monkeypatch):

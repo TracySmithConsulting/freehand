@@ -640,11 +640,20 @@ def build_compose(
 #
 # Safe to edit by hand afterwards.
 
+# Docker keeps what each program prints, for "docker compose logs". Without
+# a limit that grows for as long as the program runs.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   open-connector:
     image: {OC_IMAGE}
     container_name: freehand-oc-{safe}
     restart: unless-stopped
+    logging: *logging
     # 127.0.0.1 keeps OC off the network. Caddy is the only way in.
     ports:
       - "127.0.0.1:{oc_port}:3001"
@@ -675,6 +684,7 @@ services:
     image: {HINDSIGHT_IMAGE}
     container_name: freehand-hindsight-{safe}
     restart: unless-stopped
+    logging: *logging
     environment:
       # Uses this tenant's FreeHand model through FreeHand (server.py
       # /internal/llm/v1), so the customer sets a model up once.
@@ -700,6 +710,7 @@ services:
     {bridge_source}
     container_name: freehand-whatsapp-{safe}
     restart: unless-stopped
+    logging: *logging
     security_opt:
       - no-new-privileges:true
     environment:
@@ -719,6 +730,7 @@ services:
     {freehand_source}
     container_name: freehand-app-{safe}
     restart: unless-stopped
+    logging: *logging
     # Starts as root only to hand the vault to a normal user (the host
     # user that owns it, set in .env), then FreeHand runs as that user.
     user: "${{FREEHAND_USER:-0:0}}"
@@ -778,6 +790,7 @@ services:
     {workbench_source}
     container_name: freehand-workbench-{safe}
     restart: unless-stopped
+    logging: *logging
     init: true
     cap_drop:
       - ALL
@@ -815,6 +828,7 @@ services:
     {workbench_source}
     container_name: freehand-workbench-gate-{safe}
     restart: unless-stopped
+    logging: *logging
     command: ["python3", "-I", "/srv/workbench/gate.py"]
     user: "65534:${{GID:-1000}}"
     cap_drop:

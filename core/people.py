@@ -12,6 +12,7 @@ Settings (vault/settings.json), all optional:
 
     "owner_name": "Tracy",
     "owner_email": "tracy@example.com",
+    "owner_ai_per_month": 1000,
     "people": [
         {"id": "thandi", "name": "Thandi", "role": "member",
          "telegram": ["123456789"], "whatsapp": ["+27 82 123 4567"],
@@ -238,8 +239,10 @@ def may_read_vault_file(rel_path: str, person_id: Optional[str] = None) -> bool:
     the owner everything except the other people's folders."""
     person_id = person_id or current()
     parts = [p for p in str(rel_path).replace("\\", "/").split("/") if p]
-    if parts and parts[0] == ".backups":
-        return False  # copies of everyone's things, keys included (core/backups.py)
+    if parts and parts[0] in (".backups", ".logs"):
+        # Copies of everyone's things, keys included (core/backups.py), and
+        # what went wrong for anyone (core/problem_log.py).
+        return False
     if len(parts) > 2 and parts[0] == WORKSPACES_DIR and parts[1] == SHARED_FOLDER:
         return True  # the shared folder: everyone's
     in_someones = bool(parts) and parts[0] == WORKSPACES_DIR
@@ -294,6 +297,9 @@ def ensure_person_column(conn: sqlite3.Connection, table: str) -> None:
     """
     if table not in _TAGGED_TABLES:
         raise ValueError(f"not a person-tagged table: {table}")
+
+    def columns() -> set:
+        return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
     try:
         db = conn.execute("PRAGMA database_list").fetchone()[2] or ":memory:"
     except sqlite3.Error:
@@ -302,14 +308,22 @@ def ensure_person_column(conn: sqlite3.Connection, table: str) -> None:
     if key in _checked and db != ":memory:":
         return
     try:
-        cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        cols = columns()
         if cols and "person" not in cols:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN person TEXT NOT NULL DEFAULT '{OWNER_ID}'")
-            conn.commit()
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN person TEXT NOT NULL DEFAULT '{OWNER_ID}'")
+                conn.commit()
+            except sqlite3.Error:
+                if "person" not in columns():  # or something else added it just now
+                    raise
         if cols:
             _checked.add(key)
-    except sqlite3.Error:
-        pass
+    except sqlite3.Error as e:
+        # Never quietly: without the column, FreeHand can't tell whose each
+        # row is, and what it does next would fail with a stranger message.
+        import logging
+        logging.getLogger(__name__).error("Couldn't bring the %s table in agent.db up to date: %s", table, e)
+        raise
 
 
 # ── Adding, changing and removing people (the People page) ───────────

@@ -4,6 +4,8 @@ one-person FreeHand everything is the owner's and nothing changes."""
 import asyncio
 import sqlite3
 
+import pytest
+
 from core import agent_config, conversation, gateway, long_memory, people, scheduler
 
 
@@ -80,6 +82,52 @@ def test_rows_from_before_people_become_the_owners(tmp_path):
     people.ensure_person_column(conn, "tasks")
     assert conn.execute("select title, person from tasks").fetchall() == [("old task", "owner")]
     conn.close()
+
+
+def test_a_failed_change_to_the_database_is_never_quiet(tmp_path, caplog):
+    db = tmp_path / "old.db"
+    conn = sqlite3.connect(str(db))
+    conn.execute("create table tasks (id integer primary key, title text)")
+    conn.commit()
+    conn.close()
+    conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
+    try:
+        with pytest.raises(sqlite3.Error):
+            people.ensure_person_column(conn, "tasks")
+    finally:
+        conn.close()
+    assert "Couldn't bring the tasks table in agent.db up to date" in caplog.text
+    # Not remembered as done: the next try, when it can write, works.
+    conn = sqlite3.connect(str(db))
+    people.ensure_person_column(conn, "tasks")
+    assert "person" in {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+    conn.close()
+
+
+def test_two_adding_the_column_at_once_is_no_problem(tmp_path):
+    db = tmp_path / "old.db"
+    setup = sqlite3.connect(str(db))
+    setup.execute("create table tasks (id integer primary key, title text)")
+    setup.commit()
+
+    class Slow:
+        """Something else adds the column between our look and our change."""
+        def __init__(self, conn):
+            self.conn = conn
+
+        def execute(self, sql):
+            if sql.startswith("ALTER"):
+                setup.execute(sql)
+                setup.commit()
+            return self.conn.execute(sql)
+
+        def commit(self):
+            self.conn.commit()
+    conn = sqlite3.connect(str(db))
+    people.ensure_person_column(Slow(conn), "tasks")
+    assert "person" in {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+    conn.close()
+    setup.close()
 
 
 def test_memories_are_tagged_with_whose_they_are(monkeypatch):

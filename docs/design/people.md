@@ -312,8 +312,9 @@ In a sensible order:
 
    **Built (November 2026): a monthly limit on AI per person**
    (`core/ai_use.py`). On the People page the owner sets how often each
-   member may use AI in a month. Empty means no limit, and the owner has
-   none.
+   member may use AI in a month. Empty means no limit. Since December
+   2026 the owner can set one for themselves too, beside their name, and is
+   told when four fifths of it is used.
    - **One use** is one message FreeHand answered with AI: in a chat, a
      scheduled job, or through a team member, however many steps it
      took. Reminders and lists don't count.
