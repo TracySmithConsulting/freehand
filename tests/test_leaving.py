@@ -4,13 +4,13 @@ id and a newcomer can't inherit it."""
 import contextlib
 import json
 import sqlite3
-import urllib.parse
 
 import pytest
 from fastapi.testclient import TestClient
 
 from core import (accounts, agent_config, conversation, database, leaving, long_memory, people,
                   scheduler, security, sessions)
+from tests.pretend_hindsight import PretendHindsight
 from server import app, get_or_create_api_key, SESSION_HEADER
 
 
@@ -23,48 +23,9 @@ def as_person(person_id):
         people.reset(token)
 
 
-class FakeBank:
-    """Hindsight's documents: one per thing remembered, with its tags.
-    Changing a document's tags or deleting it reaches its facts."""
-
-    def __init__(self):
-        self.docs = {}
-        self.reachable = True
-
-    def call(self, method, path, body=None, timeout=0):
-        if not self.reachable:
-            return None, None
-        if path.endswith("/memories") and method == "POST":
-            for item in body["items"]:
-                self.docs[str(len(self.docs) + 1)] = {"text": item["content"], "tags": list(item["tags"])}
-            return 200, {}
-        if path.endswith("/memories/recall"):
-            return 200, {"results": [{"text": d["text"]} for d in self.docs.values()
-                                     if set(d["tags"]) & set(body["tags"])]}
-        if "/documents?" in path:
-            query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
-            wanted = set(query["tags"])
-            assert query["tags_match"] == ["any_strict"]
-            found = [{"id": i, "tags": d["tags"]} for i, d in self.docs.items() if wanted & set(d["tags"])]
-            return 200, {"items": found[:int(query["limit"][0])]}
-        doc_id = urllib.parse.unquote(path.rsplit("/documents/", 1)[1])
-        if method == "DELETE":
-            del self.docs[doc_id]
-        elif method == "PATCH":
-            self.docs[doc_id]["tags"] = body["tags"]
-        return 200, {}
-
-    def whose(self, text):
-        return next(d["tags"] for d in self.docs.values() if d["text"] == text)
-
-
 @pytest.fixture
 def bank(monkeypatch):
-    fake = FakeBank()
-    monkeypatch.setattr(long_memory, "enabled", lambda: True)
-    monkeypatch.setattr(long_memory, "_ensure_bank", lambda: True)
-    monkeypatch.setattr(long_memory, "_call", fake.call)
-    return fake
+    return PretendHindsight(monkeypatch)
 
 
 class Client(TestClient):
@@ -94,7 +55,7 @@ def office(bank, monkeypatch):
                  "VALUES ('send_email', 'Send the invoice', '{}', 'pending', 'thandi')")
     conn.commit()
     conn.close()
-    bank.docs["shared"] = {"text": "The office closes at 5", "tags": ["person:thandi", "shared"]}
+    bank.add("The office closes at 5", ["person:thandi", "shared"])      # from before she had a store
     with as_person("owner"):
         scheduler.create_task("Tracy's own job", "0 9 * * *")
         assert long_memory.retain("Tracy likes long walks").get("saved")
@@ -124,7 +85,8 @@ def nothing_left_under(person_id, bank):
     assert rows("SELECT COUNT(*) FROM approvals WHERE person = ?", person_id)[0][0] == 0
     assert rows("SELECT COUNT(*) FROM conversation_turns WHERE person = ?", person_id)[0][0] == 0
     assert not (scheduler.VAULT_DIR / "people" / person_id).exists()
-    assert not any(f"person:{person_id}" in d["tags"] for d in bank.docs.values())
+    assert not any(f"person:{person_id}" in m["tags"] for m in bank.memories)
+    assert not any(person_id in name for name in bank.banks)
     assert person_id not in accounts.owners().values()
 
 
@@ -153,7 +115,7 @@ def test_removing_with_the_usual_choices(office, bank):
     job = rows("SELECT title, status, deliver_to, person FROM tasks WHERE title LIKE 'Thandi%'")
     assert job == [("Thandi's Monday summary (from Thandi)", "paused", None, "owner")]
     # Memories deleted; what she shared stays shared; the owner's untouched.
-    assert "Thandi's daughter plays netball" not in [d["text"] for d in bank.docs.values()]
+    assert "Thandi's daughter plays netball" not in [m["text"] for m in bank.memories]
     assert bank.whose("The office closes at 5") == ["shared"]
     assert bank.whose("Tracy likes long walks") == ["person:owner"]
     # Her account disconnected; the shared one untouched.

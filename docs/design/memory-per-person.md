@@ -1,13 +1,13 @@
 # A memory store for each person: design note
 
 Status: agreed with Tracy on 29 December 2026: for everyone, by itself, with no
-setting. Step 1 (the trial) is done; its results are below.
+setting. Built the same day (`core/memory_stores.py`), after a trial.
 
-## Now
+## Before
 
 Everyone on a FreeHand shares one Hindsight bank. Each memory is labelled with
 whose it is (`person:<id>`), and with `shared` if it's for everyone. Every
-search asks only for the person's own label and `shared` (`long_memory._scope`).
+search asks only for the person's own label and `shared`.
 That works, and was checked against a real Hindsight in November 2026.
 
 Two weak spots:
@@ -27,14 +27,14 @@ Two weak spots:
 - **If FreeHand can't tell whose bank to use, it uses none.** It never falls
   back to the owner's.
 
-Which bank is whose is kept in the settings, with a random ending
-(`freehand-sam-3f2a`). So two FreeHands on one Hindsight can't mix, and someone
+Which bank is whose is kept in `vault/memory_stores.json`, with a random ending
+(`freehand-for-sam-3f2a91c0`). So two FreeHands on one Hindsight can't mix, and someone
 added again with an old name doesn't get the old memories.
 
 A FreeHand with one person changes nothing, apart from using the shared bank
 for anything shared later.
 
-## What it touches
+## What it touched
 
 | Part | Change |
 | --- | --- |
@@ -55,8 +55,11 @@ Its own description says this uses no AI. Per person:
 3. Only if everything matches, use the new bank, and then delete their documents
    from the old one.
 
-Cut off at any point, it starts again without doubles. If it can't finish, that
-person keeps the old bank and nothing is deleted. Backups from before every
+This goes 50 documents at a time, in the background after a start, and only once
+the backup from before the update is made. New memories go to the new bank at
+once. Until everything has moved, both banks are searched, so nothing is missing
+meanwhile. Cut off at any point, it starts again without doubles. If a copy isn't
+the same, nothing is deleted and the old bank stays in use. Backups from before every
 update (0.1.51) are the way back. An older backup that's put back is moved again.
 
 Hindsight's summaries don't travel with chosen documents, so it makes them again,
@@ -85,19 +88,30 @@ Copying the whole bank and trimming it also worked, with no AI at all. It isn't
 used, because everyone's memories would be in one person's bank for a moment.
 
 Things to know when building: the export needs `include_bank_config=false` and
-`include_history=false` with `document_id`, and the import `mode=merge` with
-`document_conflict=skip`.
+`include_history=false` with `document_id`, and the import `mode=merge`. The
+code uses `document_conflict=replace`, so a half-made copy is made whole. A copied
+memory gets a new id.
 
-Not tried: thousands of memories, a real AI, and being cut off partway.
+## What the finished code showed
 
-## In three steps
+The same throwaway setup, with 1,620 made-up memories, while Hindsight was still
+writing its summaries:
 
-1. **Try the move** in a throwaway Hindsight. Done.
-2. **Separate banks for new memories**, the Memory page, leaving, and backups.
-3. **Move the memories that are there.**
+- **Killed four times partway.** After each one, everyone had exactly their own
+  memories. At the end none were missing, doubled or left behind. It took about
+  three minutes, with no AI for the facts.
+- **A backup** of everyone's took 5 seconds, and putting it back 50.
+- **Someone leaving** took 4 seconds to delete 960 memories, and 49 to give 300
+  to the owner.
+- **Hindsight couldn't make a new bank** once it held a few thousand memories, and
+  couldn't put a backup back either. Each bank gets a search index, and Docker's
+  64 MB of shared memory is too little to make one. Both compose files now give
+  it 1 GB. A Hindsight without that keeps everyone in the old bank, by label.
 
-Steps 2 and 3 are released together, so nobody's memories are split between two
-banks.
+- **Searching two stores of over a thousand memories at once** took 0.7 seconds,
+  against 0.24 for one.
+
+Not tried: a real AI.
 
 ## What it doesn't do
 

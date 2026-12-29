@@ -180,7 +180,7 @@ In a sensible order:
 
    **Built (November 2026): separation.** Recall, the Memory page,
    correcting and forgetting (also "forget that ..." in chat) reach only
-   the person's own memories and the shared pool (`long_memory._scope`).
+   the person's own memories and the shared pool (`memory_stores.places`).
    Someone else's memory is "not found".
    - A member's match is `any_strict`, so untagged memories never reach
      them.
@@ -193,7 +193,12 @@ In a sensible order:
      topics, the member recalled only their own and the shared facts and
      summaries. The owner recalled theirs, the shared and the untagged,
      and none of the member's. Hindsight builds summaries per tag set
-     ("combined" scoping), so they don't mix. No separate banks needed.
+     ("combined" scoping), so they don't mix.
+
+   **Built (December 2026): a store for each person.** The labels work, but
+   one mistake with them would have been a leak, so each person now has a
+   bank of their own and one more holds what's shared. The labels stay as a
+   second lock. See `docs/design/memory-per-person.md`.
 
    **Built (November 2026): "share this".** Saying "share this with the
    office" in chat, or ticking "Share it with everyone" on the Memory

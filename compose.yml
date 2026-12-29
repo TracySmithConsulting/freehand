@@ -105,6 +105,10 @@ services:
     image: ghcr.io/vectorize-io/hindsight@sha256:50311d02b4d5d2b7c5242bd336edf8735df8374eaad496a92f49c83b37d2aa06
     container_name: freehand-hindsight
     restart: unless-stopped
+    # Each new memory store gets a search index, and with a few thousand
+    # memories Docker's 64 MB of shared memory is too little to make one.
+    # Only used while it's being made.
+    shm_size: 1gb
     logging: *logging
     # This computer only: the API (8888) and Hindsight's own console (9999)
     # have no password. Other apps on this computer (Hermes) can share it.

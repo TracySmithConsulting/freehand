@@ -1677,6 +1677,9 @@ async def startup_event():
     # Before any job runs: hold what was due since a backup that was just put back.
     _backups.after_restore()
     _backups.after_start()
+    # Each person's memories in a store of their own (docs/design/memory-per-person.md).
+    from core import memory_stores
+    memory_stores.start()
     get_scheduler()
     # Telegram without a public address: poll for messages (it idles until
     # a bot token is saved). FREEHAND_TELEGRAM_POLLING=0 turns it off.

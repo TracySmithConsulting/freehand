@@ -9,11 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Each person's memories are in a store of their own**, and what's shared with
+  everyone is in one more. Until now everyone's were in one place, kept apart by
+  labels. FreeHand moves what's there by itself after the update, checks that
+  every memory arrived, and only then deletes the old copy. On your own, nothing
+  changes. (`core/memory_stores.py`, `docs/design/memory-per-person.md`)
 - **Workbench projects are in the backups on the Backups page**, for everyone
   who uses this FreeHand, with their undo history. Putting a backup back never
   loses a project: one that has changed since goes into the workbench's bin,
   and newer ones stay. Projects over 500 MB together are only in a backup file
   you save, not in the ones kept on the computer. (`core/workbench_backup.py`)
+
+### Fixed
+
+- **A backup's memories can be put back when there are thousands.** The memory
+  service had too little room to do it (`shm_size` in both compose files).
 
 ## [0.1.51] — 2026-12-28
 

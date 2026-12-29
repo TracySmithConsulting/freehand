@@ -20,8 +20,8 @@ Settings (``settings.json`` key ``memory``, then environment, then default):
 
 - ``hindsight_url`` / ``FREEHAND_HINDSIGHT_URL``: default
   ``http://127.0.0.1:8888`` (compose sets ``http://host.docker.internal:8888``).
-- ``bank_id`` / ``FREEHAND_MEMORY_BANK``: default ``freehand``. One bank per
-  person keeps memories from mixing.
+- ``bank_id`` / ``FREEHAND_MEMORY_BANK``: default ``freehand``. The owner's
+  bank. Everyone else has one of their own (core/memory_stores.py).
 - ``enabled``: default True. When Hindsight is unreachable every function
   returns quietly (empty results or an error dict), so chat still works.
 
@@ -79,8 +79,8 @@ def looks_secret(text: str) -> bool:
     return bool(_SECRET_PATTERNS.search(text or ""))
 
 
-def _bank_path(suffix: str = "") -> str:
-    return f"/v1/default/banks/{urllib.parse.quote(bank_id(), safe='')}{suffix}"
+def _bank_path(suffix: str = "", bank: Optional[str] = None) -> str:
+    return f"/v1/default/banks/{urllib.parse.quote(bank or bank_id(), safe='')}{suffix}"
 
 
 def _call(method: str, path: str, body: Optional[dict] = None, timeout: float = 10.0) -> tuple[Optional[int], Any]:
@@ -107,15 +107,17 @@ def _call(method: str, path: str, body: Optional[dict] = None, timeout: float = 
 _bank_ready: set = set()
 
 
-def _ensure_bank() -> bool:
+def _ensure_bank(bank: Optional[str] = None) -> bool:
     """Create the bank on first use (PUT is create-or-update)."""
-    key = (base_url(), bank_id())
+    key = (base_url(), bank or bank_id())
     if key in _bank_ready:
         return True
-    status, _ = _call("PUT", _bank_path(), {})
+    status, data = _call("PUT", _bank_path("", bank), {}, timeout=60.0)
     if status is not None and 200 <= status < 300:
         _bank_ready.add(key)
         return True
+    if status is not None:      # for example too little shared memory (docs/deployment/docker-compose.md)
+        log.warning("Hindsight couldn't make a memory store: %s", _detail(data) or status)
     return False
 
 
@@ -135,6 +137,7 @@ BANK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 def list_banks() -> dict:
     """The banks on this Hindsight, with how many memories each holds."""
+    from core import memory_stores
     code, data = _call("GET", "/v1/default/banks?limit=100", timeout=8.0)
     if code != 200 or not isinstance(data, dict):
         return {"error": "FreeHand's memory (Hindsight) isn't reachable right now.", "banks": [], "current": bank_id()}
@@ -142,7 +145,8 @@ def list_banks() -> dict:
         "bank_id": str(b.get("bank_id") or ""),
         "facts": int(b.get("fact_count") or 0),
         "last_write": b.get("last_write_at") or "",
-    } for b in data.get("banks") or [] if isinstance(b, dict) and b.get("bank_id")]
+    } for b in data.get("banks") or [] if isinstance(b, dict) and b.get("bank_id")
+        and not memory_stores.is_a_persons(b["bank_id"])]     # other people's aren't the owner's to choose
     current = bank_id()
     if not any(b["bank_id"] == current for b in banks):
         # Not created yet (FreeHand creates its bank on first use).
@@ -153,7 +157,10 @@ def list_banks() -> dict:
 
 def choose_bank(new_bank: str) -> dict:
     """Make FreeHand use another bank (created on first use if new)."""
+    from core import memory_stores
     new_bank = (new_bank or "").strip()
+    if memory_stores.is_a_persons(new_bank):
+        return {"ok": False, "message": "That bank holds someone else's memories, so choose another."}
     if not BANK_ID_RE.match(new_bank):
         return {"ok": False, "message": "Use letters, numbers, dashes, dots or underscores for the bank's name, up to 64."}
     from core.agent_config import _load_settings, _save_settings
@@ -163,7 +170,7 @@ def choose_bank(new_bank: str) -> dict:
     settings["memory"] = mem
     _save_settings(settings)
     return {"ok": True, "bank_id": new_bank,
-            "message": f"FreeHand now uses the memory bank \"{new_bank}\". Memories in the old bank are still there."}
+            "message": f"FreeHand now keeps your memories in the bank \"{new_bank}\". Memories in the old bank are still there."}
 
 
 def status() -> dict:
@@ -174,29 +181,33 @@ def status() -> dict:
     return {"enabled": True, "reachable": code == 200, "bank_id": bank_id(), "url": base_url()}
 
 
-def _scope(person_id: Optional[str] = None) -> tuple[list, str]:
-    """Whose memories this person may recall, list or change: their own
-    (tag ``person:<id>``) and the shared pool (tag ``shared``).
-
-    A member's match is strict: Hindsight's default, "any", also returns
-    memories with no tags at all. Those are from before FreeHand had
-    people, so they're the owner's, and only the owner's match includes
-    them. Hindsight builds its summaries (observations) per tag set, so a
-    summary never mixes one person's memories into another's (checked
-    against a real Hindsight, November 2026)."""
-    from core import people
-    person_id = person_id or people.current()
-    return [f"person:{person_id}", "shared"], ("any" if person_id == people.OWNER_ID else "any_strict")
+def _find(memory_id: str) -> Optional[tuple]:
+    """(the bank it's in, the memory) if the current person may see it."""
+    from core import memory_stores
+    for bank, tags, match in memory_stores.places():
+        code, data = _call("GET", _bank_path(f"/memories/{urllib.parse.quote(memory_id, safe='')}", bank))
+        if code == 200 and isinstance(data, dict):
+            have = set(data.get("tags") or [])
+            if have & set(tags) or (not have and match == "any"):
+                return bank, data
+    return None
 
 
-def _visible(memory_id: str) -> bool:
-    """Whether the current person may change or forget this memory."""
-    code, data = _call("GET", _bank_path(f"/memories/{urllib.parse.quote(memory_id, safe='')}"))
-    if code != 200 or not isinstance(data, dict):
-        return False
-    tags, match = _scope()
-    have = set(data.get("tags") or [])
-    return bool(have & set(tags)) or (not have and match == "any")
+def _in_each(places: list, ask) -> list:
+    """``ask(bank, tags, match)`` for every place at the same time."""
+    if len(places) < 2:
+        return [ask(*place) for place in places]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(len(places)) as pool:
+        return list(pool.map(lambda place: ask(*place), places))
+
+
+def _best_first(answers: list) -> list:
+    """Results from several stores, the best match first. Each store's own
+    order is kept when Hindsight doesn't say how good they are."""
+    found = [(-float((r.get("scores") or {}).get("final") or 0), rank, r)
+             for answer in answers for rank, r in enumerate(answer) if isinstance(r, dict)]
+    return [r for _score, _rank, r in sorted(found, key=lambda f: f[:2])]
 
 
 # ── Backups (core/backups.py) ────────────────────────────────────────
@@ -223,16 +234,19 @@ def _wait_for(operation: str, bank_path: str, minutes: float) -> dict:
     raise CantImport("it took too long")
 
 
-def export_bank(to) -> str:
-    """Write this FreeHand's whole memory bank to the file ``to``. Returns
+def export_bank(to, bank: Optional[str] = None) -> str:
+    """Write a whole memory bank (the owner's) to the file ``to``. Returns
     "saved", "none" (nothing was ever remembered) or "missing" (memory
     can't be reached, so the backup is without it)."""
-    import shutil
     code, _ = _call("GET", "/health", timeout=5.0)
     if code != 200:
         return "missing" if enabled() else "none"
-    bank = _bank_path()
-    code, data = _call("POST", f"{bank}/transfer/export", timeout=30.0)
+    return _export(to, _bank_path("", bank))
+
+
+def _export(to, bank: str, query: str = "") -> str:
+    import shutil
+    code, data = _call("POST", f"{bank}/transfer/export{query}", timeout=30.0)
     if code == 404 and "bank" in json.dumps(data or "").lower():
         return "none"
     if code != 202 or not isinstance(data, dict) or not data.get("operation_id"):
@@ -255,18 +269,45 @@ def export_bank(to) -> str:
         _call("DELETE", f"{bank}/operations/{urllib.parse.quote(operation, safe='')}/delete", timeout=30.0)
 
 
-def import_bank(archive) -> bool:
-    """Put exported memories in a bank of their own and use that from now
-    on. The bank FreeHand used until now isn't touched. False when memory
-    can't be reached yet; raises CantImport when it can't be done."""
-    import http.client
+def import_bank(archive, target: Optional[str] = None) -> bool:
+    """Put exported memories in a bank of their own: ``target``, or without
+    one, a new bank the owner uses from now on. The bank FreeHand used until
+    now isn't touched. False when memory can't be reached yet; raises
+    CantImport when it can't be done."""
     import time
-    from pathlib import Path
     code, _ = _call("GET", "/health", timeout=5.0)
     if code != 200 or not _ensure_bank():
         return False
+    if target:
+        return _send_archive(archive, {"mode": "restore", "target_bank_id": target})
     name = re.sub(r"-restored-\d+$", "", bank_id())[:40]
     target = f"{name}-restored-{time.strftime('%Y%m%d%H%M%S')}"
+    if not _send_archive(archive, {"mode": "restore", "target_bank_id": target}):
+        return False
+    chosen = choose_bank(target)
+    if not chosen.get("ok"):
+        raise CantImport(chosen.get("message", ""))
+    return True
+
+
+def copy_documents(source: str, to: str, ids: list) -> None:
+    """Copy documents, with what's remembered from them, to another bank.
+    Hindsight does it without any AI, and only makes its summaries again."""
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as folder:
+        archive = Path(folder) / "memories.zip"
+        query = "?" + urllib.parse.urlencode(
+            {"document_id": ids, "include_bank_config": "false", "include_history": "false"}, doseq=True)
+        if _export(archive, _bank_path("", source), query) != "saved" or not _send_archive(
+                archive, {"mode": "merge", "document_conflict": "replace"}, to):
+            raise CantImport("memory couldn't be reached")
+
+
+def _send_archive(archive, how: dict, bank: Optional[str] = None) -> bool:
+    """An export, into Hindsight. False when it can't be reached."""
+    import http.client
+    from pathlib import Path
     path = Path(archive)
     edge = "freehand-" + os.urandom(12).hex()
     start = (f'--{edge}\r\nContent-Disposition: form-data; name="file"; filename="memories.zip"\r\n'
@@ -280,8 +321,7 @@ def import_bank(archive) -> bool:
                 yield chunk
         yield end
     request = urllib.request.Request(
-        f"{base_url()}{_bank_path()}/transfer/import?" + urllib.parse.urlencode(
-            {"mode": "restore", "target_bank_id": target}),
+        f"{base_url()}{_bank_path('', bank)}/transfer/import?" + urllib.parse.urlencode(how),
         data=body(), method="POST",
         headers={"Content-Type": f"multipart/form-data; boundary={edge}",
                  "Content-Length": str(len(start) + path.stat().st_size + len(end))})
@@ -294,54 +334,76 @@ def import_bank(archive) -> bool:
         return False
     except (ValueError, KeyError, TypeError):
         raise CantImport("it gave no operation")
-    _wait_for(str(operation), _bank_path(), minutes=60)
-    chosen = choose_bank(target)
-    if not chosen.get("ok"):
-        raise CantImport(chosen.get("message", ""))
+    _wait_for(str(operation), _bank_path("", bank), minutes=60)
     return True
 
 
 SHARED_TAG = "shared"
 
 
-def _change_refusal(memory_id: str) -> Optional[str]:
-    """Why the current person may not correct or forget this memory, or
-    None. Anyone recalls the shared pool; only the person who shared a
-    memory, or the owner, changes it."""
+def _to_change(memory_id: str) -> tuple:
+    """(the bank it's in, None), or (None, why the current person may not
+    correct or forget it). Anyone recalls the shared pool; only the person
+    who shared a memory, or the owner, changes it."""
     from core import people
-    code, data = _call("GET", _bank_path(f"/memories/{urllib.parse.quote(memory_id, safe='')}"))
-    if code != 200 or not isinstance(data, dict) or not _visible(memory_id):
-        return "FreeHand couldn't find that memory."  # someone else's is "not found", like a wrong id
+    found = _find(memory_id)
+    if not found:
+        return None, "FreeHand couldn't find that memory."  # someone else's is "not found", like a wrong id
+    bank, data = found
     tags = set(data.get("tags") or [])
     me = people.current()
     if SHARED_TAG in tags and me != people.OWNER_ID and f"person:{me}" not in tags:
         owner = people.list_people()[0]["name"]
-        return f"Someone else shared that memory, so only they or {owner} can change it."
-    return None
+        return None, f"Someone else shared that memory, so only they or {owner} can change it."
+    return bank, None
 
 
 def recall(query: str, max_tokens: int = 600, timeout: float = 6.0) -> list[str]:
     """Short lines FreeHand should know for this message. [] on any problem."""
+    from core import memory_stores
     if not enabled() or not (query or "").strip():
         return []
-    if not _ensure_bank():
-        return []
-    tags, match = _scope()
-    code, data = _call(
-        "POST", _bank_path("/memories/recall"),
-        {"query": query[:2000], "max_tokens": max_tokens, "prefer_observations": True,
-         "tags": tags, "tags_match": match},
-        timeout=timeout,
-    )
-    if code != 200 or not isinstance(data, dict):
-        return []
+
+    def ask(bank, tags, match):
+        if not _ensure_bank(bank):
+            return []
+        code, data = _call(
+            "POST", _bank_path("/memories/recall", bank),
+            {"query": query[:2000], "max_tokens": max_tokens, "prefer_observations": True,
+             "tags": tags, "tags_match": match},
+            timeout=timeout,
+        )
+        return (data.get("results") or []) if code == 200 and isinstance(data, dict) else []
+    answers = _in_each(memory_stores.places(), ask)
+    # Several stores together may say no more than one would: it's paid for
+    # with every message (about four letters to a token).
+    room = max_tokens * 4 if sum(map(bool, answers)) > 1 else None
     lines, seen = [], set()
-    for r in data.get("results") or []:
-        text = clean_text(r.get("text", "")) if isinstance(r, dict) else ""
-        if text and text.lower() not in seen:
-            seen.add(text.lower())
-            lines.append(text)
+    for r in _best_first(answers):
+        text = clean_text(r.get("text", ""))
+        if not text or text.lower() in seen:
+            continue
+        if room is not None:
+            room -= len(text)
+            if room < 0:
+                break
+        seen.add(text.lower())
+        lines.append(text)
     return lines
+
+
+def _place_for(shared: bool = False) -> Optional[str]:
+    """The store a new memory of the current person goes in, made if it
+    isn't there yet. None when that can't be."""
+    from core import memory_stores, people
+    try:
+        bank = memory_stores.shared(make=True) if shared else memory_stores.own(people.current())
+        if bank and not _ensure_bank(bank):
+            bank = memory_stores.until_moved()
+    except memory_stores.StoresError as e:
+        log.warning("the list of memory stores can't be read: %s", e)
+        return None
+    return bank if bank and _ensure_bank(bank) else None
 
 
 def retain(text: str, context: str = "", wait: bool = False, shared: bool = False) -> dict:
@@ -355,17 +417,19 @@ def retain(text: str, context: str = "", wait: bool = False, shared: bool = Fals
         return {"error": "Nothing to remember."}
     if looks_secret(text):
         return {"error": "That looks like a password or key, so FreeHand won't keep it in memory."}
-    if not _ensure_bank():
+    bank = _place_for(shared)
+    if not bank:
         return {"error": "FreeHand's memory (Hindsight) isn't reachable right now."}
     # Whose memory this is (core/people.py). Recall, the Memory page and
-    # forgetting only reach the person's own and the shared pool (_scope).
+    # forgetting only reach the person's own and the shared pool
+    # (memory_stores.places).
     from core import people
     item = {"content": text[:8000], "tags": people.memory_tags() + ([SHARED_TAG] if shared else []),
             "metadata": {"person": people.current()}}
     if context:
         item["context"] = context[:200]
     code, data = _call(
-        "POST", _bank_path("/memories"), {"items": [item], "async": not wait},
+        "POST", _bank_path("/memories", bank), {"items": [item], "async": not wait},
         timeout=120.0 if wait else 15.0,
     )
     if code is None or not (200 <= code < 300):
@@ -384,14 +448,15 @@ def retain_many(lines: list, context: str, tag: str) -> dict:
     kept = [x for x in clean if not looks_secret(x)]
     if not kept:
         return {"saved": 0, "left_out": len(clean)}
-    if not _ensure_bank():
+    bank = _place_for()
+    if not bank:
         return {"error": "FreeHand's memory (Hindsight) isn't reachable right now."}
     from core import people
     tags = people.memory_tags() + [tag]
     items = [{"content": x, "tags": tags, "context": context[:200], "metadata": {"person": people.current()}}
              for x in kept]
     for start in range(0, len(items), 50):  # a few requests, not hundreds
-        code, _ = _call("POST", _bank_path("/memories"), {"items": items[start:start + 50], "async": True},
+        code, _ = _call("POST", _bank_path("/memories", bank), {"items": items[start:start + 50], "async": True},
                         timeout=30.0)
         if code is None or not (200 <= code < 300):
             return {"error": "FreeHand couldn't save those to memory. Try again later.", "saved": start}
@@ -402,15 +467,26 @@ def forget_tagged(tag: str) -> Optional[int]:
     """Delete the current person's memories marked with ``tag`` (their
     documents, so the facts and summaries made from them go too). How
     many, or None if memory can't be reached."""
-    from core import people
+    from core import memory_stores
     if not enabled():
         return 0
-    if not _ensure_bank():
+    done = 0
+    for bank, tags, _match in memory_stores.places():
+        gone = _forget_tagged_in(bank, tag) if tags[0] != SHARED_TAG else 0
+        if gone is None:
+            return None
+        done += gone
+    return done
+
+
+def _forget_tagged_in(bank: str, tag: str) -> Optional[int]:
+    from core import people
+    if not _ensure_bank(bank):
         return None
     me, done = f"person:{people.current()}", 0
     for _ in range(1000):
         params = {"tags": [me, tag], "tags_match": "all_strict", "limit": 100}  # theirs, from this import
-        code, data = _call("GET", _bank_path("/documents?" + urllib.parse.urlencode(params, doseq=True)))
+        code, data = _call("GET", _bank_path("/documents?" + urllib.parse.urlencode(params, doseq=True), bank))
         if code != 200 or not isinstance(data, dict):
             return None
         mine = [d for d in data.get("items") or [] if isinstance(d, dict) and d.get("id")
@@ -418,7 +494,7 @@ def forget_tagged(tag: str) -> Optional[int]:
         if not mine:
             return done
         for d in mine:
-            code, _ = _call("DELETE", _bank_path(f"/documents/{urllib.parse.quote(d['id'], safe='')}"), timeout=60.0)
+            code, _ = _call("DELETE", _bank_path(f"/documents/{urllib.parse.quote(d['id'], safe='')}", bank), timeout=60.0)
             if code is None or not 200 <= code < 300:
                 return None
             done += 1
@@ -427,35 +503,42 @@ def forget_tagged(tag: str) -> Optional[int]:
 
 def list_facts(limit: int = 50, offset: int = 0, query: str = "") -> dict:
     """Editable facts, newest first, for the Memory page."""
-    if not _ensure_bank():
-        return {"error": "FreeHand's memory (Hindsight) isn't reachable right now.", "items": []}
-    items = []
-    for fact_type in EDITABLE_TYPES:
+    from core import memory_stores, people
+    me = people.current()
+
+    def ask(place, fact_type):
+        bank, tags, match = place
+        if not _ensure_bank(bank):
+            return None
         # Fetch generously: duplicates are merged below.
-        tags, match = _scope()
         params = {"type": fact_type, "state": "valid", "limit": min(1000, (limit + offset) * 2),
                   "tags": tags, "tags_match": match}
         if query:
             params["q"] = query
-        code, data = _call("GET", _bank_path("/memories/list?" + urllib.parse.urlencode(params, doseq=True)))
-        if code != 200 or not isinstance(data, dict):
-            return {"error": "FreeHand couldn't read its memory right now.", "items": []}
-        from core import people
-        me = people.current()
-        for m in data.get("items") or []:
-            mtags = set(m.get("tags") or [])
-            mine = f"person:{me}" in mtags or (
-                me == people.OWNER_ID and not any(t.startswith("person:") for t in mtags))
-            shared = SHARED_TAG in mtags
-            items.append({
-                "id": m.get("id"),
-                "text": clean_text(m.get("text", "")),
-                "when": m.get("mentioned_at") or m.get("date") or "",
-                "type": fact_type,
-                "shared": shared,
-                "mine": mine,
-                "can_change": mine or not shared or me == people.OWNER_ID,
-            })
+        code, data = _call("GET", _bank_path("/memories/list?" + urllib.parse.urlencode(params, doseq=True), bank))
+        return [(fact_type, m) for m in data.get("items") or []] if code == 200 and isinstance(data, dict) else None
+    places = [(place, fact_type) for place in memory_stores.places() for fact_type in EDITABLE_TYPES]
+    answers = _in_each(places, ask)
+    if not answers or None in answers:
+        return {"error": "FreeHand's memory (Hindsight) isn't reachable right now.", "items": []}
+    items, met = [], set()
+    for fact_type, m in (found for answer in answers for found in answer):
+        if m.get("id") in met:
+            continue
+        met.add(m.get("id"))
+        mtags = set(m.get("tags") or [])
+        mine = f"person:{me}" in mtags or (
+            me == people.OWNER_ID and not any(t.startswith("person:") for t in mtags))
+        shared = SHARED_TAG in mtags
+        items.append({
+            "id": m.get("id"),
+            "text": clean_text(m.get("text", "")),
+            "when": m.get("mentioned_at") or m.get("date") or "",
+            "type": fact_type,
+            "shared": shared,
+            "mine": mine,
+            "can_change": mine or not shared or me == people.OWNER_ID,
+        })
     items.sort(key=lambda m: m["when"] or "", reverse=True)
     # The same fact is often saved more than once (said on the Memory page,
     # then again in a chat). Show it once; "ids" holds every copy so
@@ -478,10 +561,10 @@ def update_fact(memory_id: str, text: str) -> dict:
         return {"error": "The memory can't be empty. Use Forget to remove it."}
     if looks_secret(text):
         return {"error": "That looks like a password or key, so FreeHand won't keep it in memory."}
-    refused = _change_refusal(memory_id)
+    bank, refused = _to_change(memory_id)
     if refused:
         return {"error": refused}
-    code, data = _call("PATCH", _bank_path(f"/memories/{urllib.parse.quote(memory_id, safe='')}"),
+    code, data = _call("PATCH", _bank_path(f"/memories/{urllib.parse.quote(memory_id, safe='')}", bank),
                        {"text": text[:2000]}, timeout=60.0)
     if code == 200:
         return {"updated": True}
@@ -489,15 +572,15 @@ def update_fact(memory_id: str, text: str) -> dict:
 
 
 def forget_fact(memory_id: str, reason: str = "Forgotten at the user's request") -> dict:
-    refused = _change_refusal(memory_id)
+    bank, refused = _to_change(memory_id)
     if refused:
         return {"error": refused}
     mid = urllib.parse.quote(memory_id, safe="")
     # Hindsight also builds summary "observations" from facts. Retiring a
     # fact left those in place, so a forgotten fact could still be recalled
     # through its summary. Clear them first.
-    _call("DELETE", _bank_path(f"/memories/{mid}/observations"), timeout=30.0)
-    code, data = _call("PATCH", _bank_path(f"/memories/{mid}"),
+    _call("DELETE", _bank_path(f"/memories/{mid}/observations", bank), timeout=30.0)
+    code, data = _call("PATCH", _bank_path(f"/memories/{mid}", bank),
                        {"state": "invalidated", "reason": reason[:200]}, timeout=30.0)
     if code == 200:
         return {"forgotten": True}
@@ -506,20 +589,29 @@ def forget_fact(memory_id: str, reason: str = "Forgotten at the user's request")
 
 def forget_matching(description: str) -> dict:
     """For "forget that ..." in chat: retire the closest matching fact."""
-    if not _ensure_bank():
+    from core import memory_stores
+    places = memory_stores.places()
+
+    def ask(bank, tags, match):
+        if not _ensure_bank(bank):
+            return None
+        code, data = _call(
+            "POST", _bank_path("/memories/recall", bank),
+            {"query": description[:1000], "types": list(EDITABLE_TYPES), "max_tokens": 300,
+             "tags": tags, "tags_match": match},
+        )
+        return (data.get("results") or []) if code == 200 and isinstance(data, dict) else []
+    answers = _in_each(places, ask)
+    if not answers or None in answers:
         return {"error": "FreeHand's memory (Hindsight) isn't reachable right now."}
-    code, data = _call(
-        "POST", _bank_path("/memories/recall"),
-        {"query": description[:1000], "types": list(EDITABLE_TYPES), "max_tokens": 300,
-         "tags": _scope()[0], "tags_match": _scope()[1]},
-    )
-    results = (data or {}).get("results") if code == 200 and isinstance(data, dict) else None
+    results = _best_first(answers)
     if not results:
         return {"error": "FreeHand couldn't find a memory like that."}
     best = results[0]
     text = clean_text(best.get("text", ""))
     # Retire every saved copy of the same fact, not just the closest one.
-    ids = [r.get("id", "") for r in results if clean_text(r.get("text", "")).lower() == text.lower()]
+    ids = list(dict.fromkeys(r.get("id", "") for r in results
+                             if clean_text(r.get("text", "")).lower() == text.lower()))
     out = {}
     for mid in ids or [best.get("id", "")]:
         out = forget_fact(mid)

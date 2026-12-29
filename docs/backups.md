@@ -60,8 +60,9 @@ workbench projects with their undo history.
 - **Workbench projects come back a little later, and nothing is lost.** One that
   has changed since goes into the workbench's bin first. Newer projects stay.
   If a project needs packages, ask FreeHand to install them again.
-- **Memories come back a little later,** into a memory bank of their own. The
-  bank you had stays, and you can choose it on the Memory page.
+- **Memories come back a little later,** each person's into a new store of their
+  own. Your bank from before stays, and you can choose it on the Memory page.
+  Everyone else's from before are deleted when they leave.
 - Something you deleted stays in the daily backups for up to a week.
 
 ## On Linux: before every update, by itself

@@ -62,6 +62,9 @@ services:
     image: ghcr.io/vectorize-io/hindsight@sha256:50311d02b4d5d2b7c5242bd336edf8735df8374eaad496a92f49c83b37d2aa06
     container_name: freehand-hindsight
     restart: unless-stopped
+    # Room to make the search index of a new memory store, once there are a
+    # few thousand memories. Docker gives 64 MB, which is too little.
+    shm_size: 1gb
     logging: *logging
     environment:
       - HINDSIGHT_API_LLM_PROVIDER=openai

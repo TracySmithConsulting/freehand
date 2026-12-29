@@ -64,7 +64,8 @@ SPARE_BYTES = 300 * 1024 * 1024
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024
 DAILY_FROM_HOUR = 2             # or when the computer is next on
 MIN_PASSWORD = 10
-MEMORIES = "memories.zip"
+MEMORIES = "memories.zip"        # the owner's; everyone else's are in memories/ (core/memory_stores.py)
+MEMORIES_WAITING = "memories-to-put-back"
 PROJECT_RE = re.compile(r"projects/\d{1,6}\.tar\.gz")    # one person's workbench projects each
 MOST_PROJECTS_KEPT = 500 * 1024 * 1024      # in each backup on this computer: there are up to 13
 MOST_PROJECTS_IN_A_FILE = 3 * 1024 ** 3     # a file has to fit in MAX_UPLOAD to be opened again
@@ -230,7 +231,7 @@ def make(kind: str, say: Callable[[str], None] = lambda text: None, earlier: Opt
     ``earlier`` is a folder with the vault's own files (not those in its
     folders) as they were before an update by ``version``: they go in
     instead of today's."""
-    from core import long_memory, workbench_backup
+    from core import memory_stores, workbench_backup
     tmp = _tmp()
     files = {"vault/" + path.relative_to(_vault()).as_posix(): path for path in _files()}
     if earlier is not None:
@@ -246,11 +247,11 @@ def make(kind: str, say: Callable[[str], None] = lambda text: None, earlier: Opt
     out = tmp / f"new-{secrets.token_hex(6)}.zip"
     copy = tmp / f"copy-{secrets.token_hex(6)}"
     try:
-        memories = "missing"
+        memories, about_memories = "missing", {}
         say("Copying your memories...")
-        memory_file = copy.with_suffix(".mem")
+        memory_files = copy.with_suffix(".mem")
         try:
-            memories = long_memory.export_bank(memory_file)
+            memories, about_memories = memory_stores.export_all(memory_files)
         except Exception as e:  # the rest is still worth having
             log.warning("backup: memories couldn't be exported: %s", e)
         projects, packed = "missing", {}
@@ -280,13 +281,16 @@ def make(kind: str, say: Callable[[str], None] = lambda text: None, earlier: Opt
                     log.warning("backup: %s: %s", name, e)
                     raise BackupError(f"FreeHand couldn't copy {path.name}, so there's no backup.")
             if memories == "saved":
-                _add(z, memory_file, MEMORIES, sums)
+                if (memory_files / "owner.zip").is_file():
+                    _add(z, memory_files / "owner.zip", MEMORIES, sums)
+                for name in about_memories["whose_memories"]:
+                    _add(z, memory_files / Path(name).name, name, sums)
             for name in packed:
                 _add(z, project_files / name, f"projects/{name}", sums)
                 (project_files / name).unlink()
             z.writestr("manifest.json", json.dumps({
                 "format": FORMAT, "app": version or _version(), "made": _now(), "kind": kind,
-                "memories": memories, "projects": projects,
+                "memories": memories, **about_memories, "projects": projects,
                 "whose": {f"projects/{name}": person for name, person in packed.items()}, "sha256": sums}))
         _private(out)
         say("Checking it...")
@@ -296,8 +300,9 @@ def make(kind: str, say: Callable[[str], None] = lambda text: None, earlier: Opt
         out.unlink(missing_ok=True)
         raise
     finally:
-        for left in (copy, copy.with_suffix(".mem"), Path(str(copy) + "-journal")):
+        for left in (copy, Path(str(copy) + "-journal")):
             left.unlink(missing_ok=True)
+        shutil.rmtree(copy.with_suffix(".mem"), ignore_errors=True)
         shutil.rmtree(copy.with_suffix(".projects"), ignore_errors=True)
 
 
@@ -333,7 +338,8 @@ def _manifest(z: zipfile.ZipFile) -> dict:
 
 def _safe(name: str) -> bool:
     """A name that stays inside the vault when it's unpacked."""
-    if name == MEMORIES or PROJECT_RE.fullmatch(name):
+    from core import memory_stores
+    if name == MEMORIES or PROJECT_RE.fullmatch(name) or memory_stores.STORE_RE.fullmatch(name):
         return True
     parts = name.split("/")
     return (len(parts) > 1 and parts[0] == "vault" and parts[1] != FOLDER
@@ -689,6 +695,13 @@ def finish_update_copy(tries: int = 30, wait: float = 10.0) -> Optional[Path]:
         return made
 
 
+def memories_are_needed() -> bool:
+    """Is a copy of the memories as they were still to be made, or some
+    still to be put back? Nothing is moved until then (memory_stores)."""
+    return ((_update_copy() / PLAN).is_file() or (_home() / MEMORIES_WAITING).is_dir()
+            or (_staged() / "plan.json").is_file())
+
+
 def after_start() -> None:
     if (_update_copy() / PLAN).is_file():
         threading.Thread(target=finish_update_copy, name="before-update", daemon=True).start()
@@ -794,6 +807,16 @@ def stage(source: Path, about: dict) -> None:
         whose = {name.split("/")[1]: person for name, person in (about.get("whose") or {}).items()
                  if PROJECT_RE.fullmatch(name)}
         (place / "projects" / "whose.json").write_text(json.dumps(whose), encoding="utf-8")
+    if (place / MEMORIES).is_file() or (place / "memories").is_dir():
+        from core import memory_stores
+        (place / "memories").mkdir(exist_ok=True)
+        if (place / MEMORIES).is_file():
+            os.replace(place / MEMORIES, place / "memories" / "owner.zip")
+        whose = {name: str(person) for name, person in (about.get("whose_memories") or {}).items()
+                 if memory_stores.STORE_RE.fullmatch(name) and (place / name).is_file()}
+        # One from before each person had a store has everyone's in the owner's.
+        (place / "memories" / memory_stores.WAITING).write_text(json.dumps(
+            {"whose": whose, "mixed": about.get("memories_mixed", True)}), encoding="utf-8")
     for path in new.rglob("*"):
         if path.is_file() and _is_database(path):
             conn = sqlite3.connect(str(path))
@@ -831,6 +854,13 @@ def _keep_who_may_come_in(new: Path) -> None:
     if helpers.is_file():
         shutil.copyfile(helpers, new / "helpers.json")
         _private(new / "helpers.json")
+    # Whose memories are where stays true until the backup's own are back
+    # (memory_stores.put_back), and if it has none.
+    from core import memory_stores
+    stores = vault / memory_stores.FILE
+    if stores.is_file():
+        shutil.copyfile(stores, new / memory_stores.FILE)
+        _private(new / memory_stores.FILE)
 
     rows, columns = [], ("token_hash", "person", "created_at", "expires_at", "device")
     if (vault / "agent.db").is_file():
@@ -908,9 +938,9 @@ def finish_restore() -> None:
                   f"FreeHand's files from before are in {old}.")
             os.replace(plan_file, place / "plan.failed.json")
             return
-    memories = place / MEMORIES
-    if result["ok"] and memories.is_file():
-        os.replace(memories, _home() / "memories-to-put-back.zip")
+    if result["ok"] and (place / "memories").is_dir():
+        shutil.rmtree(_home() / MEMORIES_WAITING, ignore_errors=True)
+        os.replace(place / "memories", _home() / MEMORIES_WAITING)
         result["memories"] = "waiting"
     if result["ok"] and (place / "projects").is_dir():
         shutil.rmtree(_home() / PROJECTS_WAITING, ignore_errors=True)    # from a backup put back before this one
@@ -946,7 +976,7 @@ def after_restore() -> None:
             text = "FreeHand couldn't put the backup back, so everything is as it was before."
         notices.add(text, "Backups", person=people.OWNER_ID)
         _save_state(told=True)
-    if (_home() / "memories-to-put-back.zip").is_file():
+    if (_home() / MEMORIES_WAITING).is_dir():
         threading.Thread(target=_memories_back, name="memories-back", daemon=True).start()
     if (_home() / PROJECTS_WAITING).is_dir():
         threading.Thread(target=_projects_back, name="projects-back", daemon=True).start()
@@ -998,12 +1028,12 @@ def _projects_back(tries: int = 60, wait: float = 20.0) -> None:
 
 def _memories_back(tries: int = 60, wait: float = 20.0) -> None:
     """Memory starts more slowly than FreeHand, so wait for it."""
-    from core import long_memory, notices, people
-    archive = _home() / "memories-to-put-back.zip"
+    from core import long_memory, memory_stores, notices, people
+    waiting = _home() / MEMORIES_WAITING
     done = False
     for _ in range(tries):
         try:
-            if long_memory.import_bank(archive):
+            if memory_stores.put_back(waiting):
                 done = True
                 break
         except long_memory.CantImport as e:
@@ -1012,7 +1042,7 @@ def _memories_back(tries: int = 60, wait: float = 20.0) -> None:
         time.sleep(wait)
     else:
         return      # memory isn't there: try again at the next start
-    archive.unlink(missing_ok=True)
+    shutil.rmtree(waiting, ignore_errors=True)
     _note_restored(memories="back" if done else "failed")
     notices.add("Your memories are back too." if done else
                 "FreeHand couldn't put the memories from the backup back. It still has the ones it had before.",

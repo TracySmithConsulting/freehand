@@ -116,9 +116,13 @@ in the background, and shows what it remembers on the Memory page.
   old container (`docker rm -f hindsight`), then `docker compose up -d`.
   Compose warns that the volume "was not created by Docker Compose"; that
   is expected.
-- **Which memory bank.** FreeHand uses the bank `freehand` unless
-  `memory.bank_id` in `vault/settings.json` (or `FREEHAND_MEMORY_BANK`)
-  says otherwise.
+- **Which memory bank.** FreeHand uses the bank `freehand` for the owner's
+  memories unless `memory.bank_id` in `vault/settings.json` (or
+  `FREEHAND_MEMORY_BANK`) says otherwise. Everyone else has a bank of their
+  own, and one holds what's shared. Their names start with `freehand-for-`.
+- **A Hindsight you started yourself** needs `--shm-size 1g` on its `docker run`
+  line. Without it, it can't make a new bank once it holds a few thousand
+  memories. FreeHand's own has it.
 
 ## Environment variables
 

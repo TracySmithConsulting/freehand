@@ -165,9 +165,10 @@ def test_saving_the_first_job_while_the_due_ones_are_looked_for(tmp_path):
 
 
 def test_memories_are_tagged_with_whose_they_are(monkeypatch):
+    save_settings(people=[THANDI])
     sent = []
     monkeypatch.setattr(long_memory, "enabled", lambda: True)
-    monkeypatch.setattr(long_memory, "_ensure_bank", lambda: True)
+    monkeypatch.setattr(long_memory, "_ensure_bank", lambda bank=None: True)
     monkeypatch.setattr(long_memory, "_call", lambda method, path, body=None, timeout=0: sent.append(body) or (200, {}))
     token = people.set_current("thandi")
     try:

@@ -356,8 +356,8 @@ def test_a_backup_without_memories_says_so(vault, monkeypatch):
 def test_memories_go_back_after_the_restart(vault, monkeypatch):
     monkeypatch.setattr(long_memory, "export_bank", lambda to: (Path(to).write_bytes(b"memories"), "saved")[1])
     restore(backups._keep(backups.make("daily"), "daily").name)
-    waiting, got = vault / backups.FOLDER / "memories-to-put-back.zip", []
-    assert waiting.read_bytes() == b"memories"
+    waiting, got = vault / backups.FOLDER / backups.MEMORIES_WAITING, []
+    assert (waiting / "owner.zip").read_bytes() == b"memories"
     answers = [False, True]                 # memory starts more slowly than FreeHand
 
     def bring(path):
