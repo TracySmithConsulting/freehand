@@ -54,6 +54,7 @@ TOOL_CHOICES: dict[str, dict] = {
     "calendar_add": {"label": "Add to calendar", "tools": ["create_calendar_event"]},
     "facebook": {"label": "Facebook", "tools": ["list_facebook_pages", "post_to_facebook"]},
     "instagram": {"label": "Instagram", "tools": ["list_instagram_accounts", "post_to_instagram"]},
+    "comments": {"label": "Comments on your pages", "tools": ["list_comments", "reply_to_comment"]},
     "web": {"label": "Search the web and read websites", "tools": ["web_search", "extract_text", "get_axtree", "take_screenshot"]},
     "documents": {"label": "Word, Excel and PowerPoint files, and notes", "tools": ["read_docx", "write_docx", "read_xlsx", "read_pptx",
                                                                                  "read_text_file", "list_folder"]},
@@ -327,11 +328,17 @@ def tool_names(member: dict) -> list[str]:
     return names
 
 
+# Always asked about, so "Just do it" isn't offered for them: a public answer
+# to a stranger's words (core/comments.py).
+ALWAYS_ASK = frozenset({"reply_to_comment"})
+
+
 def _write_tools(choices) -> list[str]:
     from core.agent_config import get_tool_permission
     out = []
     for choice in choices or []:
-        out += [t for t in TOOL_CHOICES.get(choice, {}).get("tools", []) if get_tool_permission(t) == "write"]
+        out += [t for t in TOOL_CHOICES.get(choice, {}).get("tools", [])
+                if get_tool_permission(t) == "write" and t not in ALWAYS_ASK]
     return out
 
 

@@ -39,6 +39,8 @@ BUILTIN_GROUPS: dict[str, tuple[str, ...]] = {
     "search": ("web_search", "extract_text"),
     "facebook": ("list_facebook_pages", "post_to_facebook"),
     "instagram": ("list_instagram_accounts", "post_to_instagram"),
+    # Comments on the person's pages, through Buffer (core/comments.py).
+    "comments": ("list_comments", "reply_to_comment"),
     "documents": ("read_docx", "write_docx", "read_xlsx", "read_pptx"),
     "files": ("read_text_file", "list_folder", "bring_in_new_memories"),
     "walkthroughs": ("walkthrough_report",),
@@ -63,7 +65,7 @@ BUILTIN_GROUPS: dict[str, tuple[str, ...]] = {
 # Big groups only some people use: sent only when the words call for them
 # (or the model asks with load_tools), even outside lean mode. Together
 # they're about 1,500 tokens, which every message would otherwise carry.
-TOPIC_ONLY = frozenset({"work", "walkthroughs", "workbench"})
+TOPIC_ONLY = frozenset({"work", "walkthroughs", "workbench", "comments"})
 
 GROUP_SUMMARIES = {
     "skill_care": "save a new skill, or say how a skill went",
@@ -75,6 +77,7 @@ GROUP_SUMMARIES = {
     "search": "search the web and read web pages",
     "facebook": "Facebook pages and posts",
     "instagram": "Instagram account, posts, comments and messages",
+    "comments": "comments on the person's own Facebook, LinkedIn and YouTube pages: see which have no answer, and reply",
     "documents": "Word, Excel and PowerPoint files",
     "files": "the person's notes and folders: read Markdown or text files, list a folder, bring in what's new from Hermes, OpenClaw or their notes",
     "sheets": "Google Sheets",
@@ -107,6 +110,8 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
                "website", "page", "url", "link", "http", "https", "www", "article", "read"),
     "facebook": ("facebook", "fb", "page", "pages", "meta"),
     "instagram": ("instagram", "insta", "ig", "reel", "reels", "story", "stories"),
+    "comments": ("comment", "comments", "commented", "commenter", "mentions", "buffer", "linkedin", "youtube",
+                 "facebook"),
     "documents": ("doc", "docx", "word", "document", "documents", "excel", "xlsx", "spreadsheet",
                   "powerpoint", "pptx", "slides", "presentation", "file", "files"),
     "sheets": ("sheet", "sheets", "spreadsheet"),

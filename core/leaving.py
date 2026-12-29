@@ -281,9 +281,10 @@ async def remove(person_id: str, keep_files: bool = True, keep_jobs: bool = True
     _delete_rows("conversation_turns", person_id)
     _delete_rows("conversation_fresh", person_id)
     _delete_rows("notices", person_id)
-    from core import ai_use, children, number_check
+    from core import ai_use, children, comments, number_check
     number_check.forget_person(person_id)
     ai_use.forget(person_id)
+    comments.forget(person_id)  # their Buffer key, and the comments on their pages
     children.forget(person_id)
     from core.tools import workbench as _workbench
     _workbench.forget_github_key(person_id)  # their GitHub key goes with them

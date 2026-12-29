@@ -24,8 +24,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 TOOL = "schedule_job"
-TYPES = ("remind", "todos", "check_email", "check_page", "think")
-CHECK_TYPES = ("check_email", "check_page")
+TYPES = ("remind", "todos", "check_email", "check_page", "check_comments", "think")
+CHECK_TYPES = {"check_email": "email", "check_page": "page", "check_comments": "comments"}
 REPEATS = ("once", "hourly", "daily", "weekdays", "weekly", "monthly")
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 CHANNELS = ("telegram", "slack", "whatsapp")
@@ -34,7 +34,7 @@ KEYWORDS = {
     "remind", "reminder", "reminders", "schedule", "scheduled", "every", "daily", "weekly",
     "monthly", "tomorrow", "tonight", "later", "minutes", "hour", "hours", "alarm",
     "weekday", "weekdays", "morning", "evening", "o'clock", "oclock", *DAYS,
-    "hourly", "watch", "monitor", "notify", "alert", "changes", "changed",
+    "hourly", "watch", "monitor", "notify", "alert", "changes", "changed", "comments",
 }
 
 
@@ -56,7 +56,8 @@ def schema() -> dict:
                 "both are free (no AI runs), so use them whenever the job is only a message. "
                 "'check_email' (new emails from a sender or with some words) and 'check_page' (a web page "
                 "changes, or starts to mention some words) are free to check: code checks, and the person is "
-                "told only when something is found. With then='think', you're asked about what was found, "
+                "told only when something is found. 'check_comments' tells them about comments on their own "
+                "pages (Facebook, LinkedIn, YouTube) that have no answer, and suggests a reply. With then='think', you're asked about what was found, "
                 "following 'instructions'. Checks repeat, every hour by default. "
                 "Use 'think' only when the job needs work at the time, like a summary or a draft. "
                 "When the person names one of their team members to do it (\"have Dev ...\"), use 'think' "
@@ -79,7 +80,7 @@ def schema() -> dict:
                     "sender": {"type": "string", "description": "For 'check_email': part of the sender's name or address, e.g. 'fnb'."},
                     "words": {"type": "string", "description": "For checks: words to look for, separated by commas. Any one counts."},
                     "url": {"type": "string", "description": "For 'check_page': the page's full address."},
-                    "then": {"type": "string", "enum": ["tell", "think"], "description": "For checks: 'tell' (default, free) or 'think'."},
+                    "then": {"type": "string", "enum": ["tell", "think"], "description": "For checks: 'tell' (free) or 'think'. Default 'tell', but 'think' for 'check_comments'."},
                     "instructions": {"type": "string", "description": "For checks with then='think': what to do with what's found."},
                     "team_member": {"type": "string", "description": "For 'think': the name of the person's team member who should do it, if they asked for one."},
                 },
@@ -130,14 +131,16 @@ def build(spec: dict, tz=None, now: Optional[datetime] = None) -> dict:
     what = str(spec.get("what") or spec.get("title") or "").strip()[:200]
     if not what and kind == "todos":
         what = "Send me my to-do list"
+    if not what and kind == "check_comments":
+        what = "New comments on my pages"
     if not what:
         raise ValueError("Say what the job is.")
     action = None
     if kind in CHECK_TYPES:
-        then = str(spec.get("then") or "tell").strip().lower()
+        then = str(spec.get("then") or ("think" if kind == "check_comments" else "tell")).strip().lower()
         if then not in ("tell", "think"):
             then = "tell"
-        action = {"type": "check", "check": "email" if kind == "check_email" else "page",
+        action = {"type": "check", "check": CHECK_TYPES[kind],
                   "words": str(spec.get("words") or "").strip()[:200], "then": then,
                   "instructions": str(spec.get("instructions") or "").strip()[:500]}
         if kind == "check_email":
@@ -145,7 +148,7 @@ def build(spec: dict, tz=None, now: Optional[datetime] = None) -> dict:
             action["account"] = str(spec.get("account") or "").strip()[:100]
             if not action["sender"] and not action["words"]:
                 raise ValueError("Say who the email is from, or which words to look for.")
-        else:
+        elif kind == "check_page":
             url = str(spec.get("url") or "").strip()
             if url and "://" not in url:
                 url = "https://" + url
@@ -342,7 +345,10 @@ def run_tool(args: dict, source: str = "", caller_id: str = "") -> str:
         summary += f". {quiet.rstrip('.')}"
     free = job["kind"] != "think"
     note = {"do": "Free, no AI needed."}.get(job["kind"]) or cost(job["kind"], job["action"])
-    if job["kind"] == "check":
+    if job["kind"] == "check" and job["action"].get("check") == "comments":
+        note += (" The first check tells them about the comments already waiting; after that, about new ones, and "
+                 "once more about any still waiting after two days.")
+    elif job["kind"] == "check":
         note += " The first check only notes what's there now; after that, only new things count."
     # So the reply doesn't promise what FreeHand can't do.
     facts = ["The person can stop, pause or change it by asking in the chat, or on the Scheduled jobs screen."]

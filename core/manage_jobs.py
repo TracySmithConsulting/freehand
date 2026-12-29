@@ -131,7 +131,7 @@ def _spec_from(row: dict, tz) -> dict:
         spec = {"type": "todos"} if action.get("type") == "todos" else \
                {"type": "remind", "message": action.get("text") or row["title"]}
     elif kind == "check":
-        spec = {"type": "check_email" if action.get("check") == "email" else "check_page",
+        spec = {"type": f"check_{action.get('check') or 'page'}",
                 **{k: action.get(k) for k in CHECK_FIELDS + ("then", "instructions") if action.get(k)}}
     else:
         spec = {"type": "think"}
