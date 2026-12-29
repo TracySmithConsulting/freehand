@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in it, which FreeHand then put on the list as "Task to remember". If yours is
   there, you can delete it under Scheduled jobs.
 - **After a reply, the page says "FreeHand has answered."** It said "Agent responded."
+- **Screen readers no longer read the little triangle on the Menu button**, on a
+  phone or a zoomed-in page. They still say whether the menu is open.
 
 ## [0.1.51] — 2026-12-28
 

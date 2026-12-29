@@ -1027,8 +1027,17 @@
     #nav-toggle { display: none; }
     @media (max-width: 600px) {
       #nav-toggle { display: flex; width: 100%; justify-content: space-between; align-items: center; }
-      #nav-toggle::after { content: "\25BE"; margin-left: 0.5rem; }
-      #nav-toggle[aria-expanded="true"]::after { content: "\25B4"; }
+      /* The second line's empty text keeps screen readers from reading the
+         triangle out; the first is for browsers that don't know that yet. */
+      #nav-toggle::after {
+        content: "\25BE";
+        content: "\25BE" / "";
+        margin-left: 0.5rem;
+      }
+      #nav-toggle[aria-expanded="true"]::after {
+        content: "\25B4";
+        content: "\25B4" / "";
+      }
       nav[aria-label="Main navigation"] #nav-list { display: none; }
       nav[aria-label="Main navigation"].open #nav-list {
         display: flex; flex-direction: column; margin-top: 0.4rem;

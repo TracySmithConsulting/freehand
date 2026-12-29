@@ -26,3 +26,10 @@ def test_the_page_speaks_of_freehand_not_an_agent():
     page = (server.Path(server.__file__).parent / "freehand/static/index.html").read_text(encoding="utf-8")
     assert "showStatus('FreeHand has answered.', 'success')" in page
     assert "Agent responded" not in page
+
+
+def test_the_menu_triangle_is_not_read_out():
+    page = (server.Path(server.__file__).parent / "freehand/static/index.html").read_text(encoding="utf-8")
+    for triangle in ("25BE", "25B4"):
+        plain, silent = f'content: "\\{triangle}";', f'content: "\\{triangle}" / "";'
+        assert 0 < page.index(plain) < page.index(silent)  # the last one a browser knows wins
