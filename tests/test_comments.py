@@ -60,7 +60,7 @@ class Buffer:
 def buffer(monkeypatch):
     b = Buffer()
     monkeypatch.setattr(comments, "_post", b.post)
-    b.comments = [item("c1", "Gary", "Would love to chat about this"), item("c2", "Maureen", "Very proud of you")]
+    b.comments = [item("c1", "Sam", "How long did this take to make"), item("c2", "Nomsa", "Lovely work")]
     assert run(comments.save_key("owner", KEY))["saved"]
     b.asked.clear()
     return b
@@ -68,7 +68,7 @@ def buffer(monkeypatch):
 
 @pytest.fixture
 def ai(monkeypatch):
-    holder = {"calls": [], "answer": "1. Thank you, Maureen!\n2. Hi Gary, let's chat."}
+    holder = {"calls": [], "answer": "1. Thank you, Nomsa!\n2. Hi Sam, about a month."}
 
     async def fake(messages, *a, **k):
         holder["calls"].append((messages, a, k))
@@ -108,14 +108,14 @@ def test_someone_leaving_takes_their_key_and_comments(buffer):
 def test_the_first_check_tells_about_the_ones_already_waiting_then_only_new_ones(buffer):
     text, kept = run(checks.run({"check": "comments"}))
     assert text.startswith("You have 2 new comments.")
-    assert 'Gary commented on Facebook: "Would love to chat about this"' in text
+    assert 'Sam commented on Facebook: "How long did this take to make"' in text
     assert 'On your post: "My new app is here"' in text and "before you say yes" in text
     buffer.asked.clear()
     assert run(checks.run(kept))[0] == ""
     assert len(buffer.asked) == 1  # a quiet hour is one request
-    buffer.comments.append(item("c3", "Andrew", "Congrats!"))
+    buffer.comments.append(item("c3", "Pieter", "Well done!"))
     text, _ = run(checks.run(json.loads(json.dumps(kept))))
-    assert text.startswith("You have a new comment.") and "Andrew" in text and "Gary" not in text
+    assert text.startswith("You have a new comment.") and "Pieter" in text and "Sam" not in text
 
 
 def test_a_comment_still_waiting_after_two_days_is_mentioned_once_more(buffer, monkeypatch):
@@ -131,7 +131,7 @@ def test_a_comment_still_waiting_after_two_days_is_mentioned_once_more(buffer, m
 
 
 def test_own_answered_and_deleted_comments_arent_waiting(buffer):
-    buffer.comments = [item("c1", "Gary", "Hi"), item("c2", "Tracy", "Hello Gary", isOwnEngagement=True, parentId="c1"),
+    buffer.comments = [item("c1", "Sam", "Hi"), item("c2", "Tracy", "Hello Sam", isOwnEngagement=True, parentId="c1"),
                        item("c3", "Spam", "Buy", isDeleted=True), item("c4", "Ann", "Hi", status="replied")]
     assert run(comments.waiting()) == []
 
@@ -145,28 +145,28 @@ def test_replies_are_suggested_with_one_ai_call_that_has_no_tools(buffer, ai):
     text, kept = run(checks.run({"check": "comments", "then": "think", "instructions": "Friendly"}))
     assert len(ai["calls"]) == 1 and ai["calls"][0][1:] == ((), {})
     assert "Friendly" in ai["calls"][0][0][1]["content"] and kept["last_usage"]
-    assert 'A reply you could use: "Thank you, Maureen!"' in text
-    assert "Very proud of you" in text  # their own words are always there
+    assert 'A reply you could use: "Thank you, Nomsa!"' in text
+    assert "Lovely work" in text  # their own words are always there
     run(checks.run(kept))
     assert len(ai["calls"]) == 1  # nothing new, no AI
     listed = run(comments.list_comments())["comments"]
-    assert {c["from"]: c["suggested_reply"] for c in listed}["Gary"] == "Hi Gary, let's chat."
+    assert {c["from"]: c["suggested_reply"] for c in listed}["Sam"] == "Hi Sam, about a month."
 
 
 def test_a_comment_that_shouldnt_be_answered_gets_no_reply(buffer, ai):
-    ai["answer"] = "1. NONE\n2. Hi Gary!"
+    ai["answer"] = "1. NONE\n2. Hi Sam!"
     text, _ = run(checks.run({"check": "comments", "then": "think"}))
     assert text.count("A reply you could use") == 1
 
 
 def test_without_ai_or_when_it_fails_the_comments_still_come(buffer, ai, monkeypatch):
     text, _ = run(checks.run({"check": "comments", "then": "think"}, llm_ok=False))
-    assert "Gary" in text and not ai["calls"]
+    assert "Sam" in text and not ai["calls"]
 
     async def broken(*a, **k):
         raise RuntimeError("down")
     monkeypatch.setattr(agent, "call_llm", broken)
-    assert "Gary" in run(checks.run({"check": "comments", "then": "think"}))[0]
+    assert "Sam" in run(checks.run({"check": "comments", "then": "think"}))[0]
 
 
 def test_when_buffer_is_away_the_check_says_so_and_forgets_nothing(buffer):
@@ -206,8 +206,8 @@ def test_changing_when_it_checks_keeps_what_it_has_told(buffer):
 def test_the_approval_shows_the_comment_as_buffer_sent_it(buffer):
     run(comments.list_comments())
     shown = agent.describe_action("reply_to_comment", {"comment_id": "c1", "text": "Let's chat!"})
-    assert "Reply to Gary on Facebook, where everyone can read it." in shown
-    assert "Would love to chat about this" in shown and shown.endswith("Let's chat!")
+    assert "Reply to Sam on Facebook, where everyone can read it." in shown
+    assert "How long did this take to make" in shown and shown.endswith("Let's chat!")
 
 
 def test_a_reply_goes_out_once(buffer):
@@ -238,9 +238,9 @@ def test_replying_waits_for_a_yes_at_every_level(buffer, monkeypatch, tier):
     async def fake(*a, **k):
         return replies.pop(0)
     monkeypatch.setattr(agent, "call_llm", fake)
-    run(agent.run_agent("Answer Gary's comment"))
+    run(agent.run_agent("Answer Sam's comment"))
     assert buffer.sent == []
-    assert any("Reply to Gary" in json.dumps(a, default=str) for a in security.get_pending_approvals())
+    assert any("Reply to Sam" in json.dumps(a, default=str) for a in security.get_pending_approvals())
 
 
 def test_a_team_member_cant_be_told_to_just_reply():

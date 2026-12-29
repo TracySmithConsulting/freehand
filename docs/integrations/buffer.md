@@ -26,7 +26,7 @@ Buffer has a free plan.
   two days.
 - If you chose a suggested reply, the AI is asked once for all the new
   comments together, and only when there are any.
-- To answer, say for example "Answer Gary's comment". You see the comment and
+- To answer, say for example "Answer Sam's comment". You see the comment and
   the reply, and nothing is posted before you say yes.
 
 ## Good to know
