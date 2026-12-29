@@ -1,6 +1,7 @@
 # A memory store for each person: design note
 
-Status: a proposal for Tracy to read and change, before any code is written.
+Status: agreed with Tracy on 29 December 2026: for everyone, by itself, with no
+setting. Step 1 (the trial) is done; its results are below.
 
 ## Now
 
@@ -59,13 +60,39 @@ person keeps the old bank and nothing is deleted. Backups from before every
 update (0.1.51) are the way back. An older backup that's put back is moved again.
 
 Hindsight's summaries don't travel with chosen documents, so it makes them again,
-which may use a little AI.
+with a little AI (see the trial).
+
+## What the trial showed (29 December 2026)
+
+A throwaway Hindsight 1.1.0, sealed off, with a pretend AI that counted its
+requests, and 113 made-up memories of three people.
+
+- **Nothing was lost or changed.** Facts, corrections, dates, names and labels
+  were the same after the move. 40 documents took about 2 seconds.
+- **Running it twice made no doubles.**
+- **Deleting the originals left nothing behind:** no facts, summaries or
+  forgotten ones. With no label rule at all, a search of the old bank found none
+  of Sam's. Everyone else's memories were exactly as before.
+- **AI:** none to move facts. About one request for every six memories to make
+  the summaries again.
+- **Forgotten memories stay forgotten.** They aren't moved, so they can't be
+  brought back afterwards (only Hindsight's own console could). Their documents
+  do travel, with the original words, so those are left out and deleted.
+- **Searching two banks at once** took 0.28 seconds, against 0.24 for one.
+- **A bank that isn't there** gives an error, and asking doesn't make one.
+
+Copying the whole bank and trimming it also worked, with no AI at all. It isn't
+used, because everyone's memories would be in one person's bank for a moment.
+
+Things to know when building: the export needs `include_bank_config=false` and
+`include_history=false` with `document_id`, and the import `mode=merge` with
+`document_conflict=skip`.
+
+Not tried: thousands of memories, a real AI, and being cut off partway.
 
 ## In three steps
 
-1. **Try the move** in a throwaway Hindsight: do labels, dates, corrections and
-   forgotten memories survive it? What does it cost? Nothing is built on until
-   this is known.
+1. **Try the move** in a throwaway Hindsight. Done.
 2. **Separate banks for new memories**, the Memory page, leaving, and backups.
 3. **Move the memories that are there.**
 
@@ -78,10 +105,9 @@ banks.
   there can still read every bank. That's so today too.
 - It doesn't show the owner anyone else's memories, now or later.
 
-## To decide
+## Decided
 
-1. For everyone by itself, or a setting that's off at first (the review suggested
-   that)? Proposed: by itself. A setting means two ways to keep correct, and most
-   people wouldn't find it.
-2. When? Proposed: before the first family, office or hosted customer with more
-   than one person.
+- **For everyone, by itself.** The review suggested a setting that's off at first.
+  That means two ways to keep correct, and most people wouldn't find it.
+- **When:** released before the first family, office or hosted customer with more
+  than one person.
