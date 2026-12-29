@@ -24,8 +24,8 @@ keys (a password manager, a `.env` file, a key file, recovery codes), it asks
 again about that window, with a warning, even if looking was already allowed;
 that yes is for one look only. When it
 connects it tells FreeHand it is a Linux computer and what it can do
-(`{"type": "hello", "os": "linux", "can": ["windows", "look", "about"]}`; FreeHand
-does not use this yet). Anything else gets a plain sentence FreeHand can pass on,
+(`{"type": "hello", "os": "linux", "can": ["windows", "look", "about"]}`), so
+FreeHand offers the AI only those tools. Anything else gets a plain sentence FreeHand can pass on,
 such as "This Linux Helper can only look for now. Clicking and typing come later."
 After a drop it tries again every 5 seconds. If this computer is removed in
 FreeHand, the Helper forgets its pairing and tells you to pair again. If FreeHand

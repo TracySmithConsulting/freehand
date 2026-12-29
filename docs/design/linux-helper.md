@@ -121,21 +121,20 @@ what it can do:
 {"type": "hello", "os": "linux", "can": ["windows", "look", "about"]}
 ```
 
-`can` lists the requests it answers, so it grows stage by stage. In a later,
-separate pull request, `core/helper_hub.py` keeps this with the connection and
-then:
+`can` lists the requests it answers, so it grows stage by stage.
+`core/helper_hub.py` keeps this with the connection (only names it already
+knows, and only from the first `hello`) and then:
 
 - offers the model only the tools in `can` (so no screenshot tool and no
   taskbar fix are offered to a Linux computer that cannot do them);
-- uses the wording for that system ("the computer's accessibility", the
-  Linux system name instead of "Windows version", `apt` instead of winget);
+- uses words that fit any system where Stage 1 needs them ("its accessibility
+  interface", "system version"); the rest, such as `apt` instead of winget,
+  comes with the stage that needs it;
 - takes `taskbar` out of the fix list unless the computer is Windows.
 
-**It needs no server change to start.** The server today ignores any message
-that is not a result (`received()` returns early), so Stage 1 can send `hello`
-already and nothing breaks. Until the server pull request is merged, the model
-may still ask for something the Linux Helper cannot do, which is what the next
-part is for.
+**An older FreeHand still works.** It ignores any message that is not a result,
+so `hello` breaks nothing there. The model may then ask for something the Linux
+Helper cannot do, which is what the next part is for.
 
 ### What the Helper says when it is asked for something it cannot do
 

@@ -1014,11 +1014,12 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
     # The user's own computer, through the FreeHand Helper: only while one
     # is connected, and only when the message is about the computer (and
     # someone is there to approve it, so not in a scheduled job).
-    if helper_hub.device_now() and not job and not member:
+    computer = helper_hub.device_now()
+    if computer and not job and not member:
         if helper_hub.wanted([command, *earlier]):
-            tools.extend(helper_hub.schemas())
+            tools.extend(helper_hub.offered(computer, helper_hub.schemas()))
         if helper_hub.wanted_change([command, *earlier]):
-            tools.extend(helper_hub.change_schemas())
+            tools.extend(helper_hub.offered(computer, helper_hub.change_schemas()))
     usage = {"prompt_tokens": 0, "completion_tokens": 0, "calls": 0, "estimated": False}
 
     def count(resp: dict) -> None:
