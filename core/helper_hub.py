@@ -161,6 +161,7 @@ def remove(device_id: str) -> bool:
 # ── Connections ────────────────────────────────────────────────────────
 
 def connected(device: dict, send, close) -> None:
+    disconnected(device["id"])  # a reconnect: nothing waiting on the old connection can be answered
     _connected[device["id"]] = {"send": send, "close": close, "pending": {}, "since": time.time(),
                                 "person": device.get("person", people.OWNER_ID), "name": device["name"]}
     with _lock:
@@ -173,7 +174,11 @@ def connected(device: dict, send, close) -> None:
         _save(devices)
 
 
-def disconnected(device_id: str) -> None:
+def disconnected(device_id: str, send=None) -> None:
+    """``send`` names the connection that ended: after a reconnect, the old
+    one closing must not end the new one."""
+    if send and _connected.get(device_id, {}).get("send") != send:
+        return
     conn = _connected.pop(device_id, None)
     for fut in (conn or {}).get("pending", {}).values():
         if not fut.done():

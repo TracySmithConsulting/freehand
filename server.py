@@ -2874,7 +2874,7 @@ async def helper_connect(ws: WebSocket):
     except (WebSocketDisconnect, RuntimeError, ValueError):
         pass
     finally:
-        helper_hub.disconnected(device["id"])
+        helper_hub.disconnected(device["id"], ws.send_json)
 
 
 @app.post("/api/agent/command", dependencies=[Depends(require_api_key)])
