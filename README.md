@@ -13,6 +13,10 @@ keyboard, and you don't need to have used an AI agent before. It was built
 in South Africa, and it's yours: no subscription, and no company in the
 middle.
 
+**See it in three minutes:** [watch the FreeHand video on YouTube](https://youtu.be/Y0wRDoMmyyM).
+It has captions, and there's a [transcript that also describes the
+pictures](docs/video-transcript.md).
+
 ## What it can do
 
 - **Talk:** type or speak, and have replies read aloud. From its own
