@@ -379,6 +379,9 @@ def describe_action(tool: str, args: dict) -> str:
         where = "Facebook" if tool == "post_to_facebook" else "Instagram"
         text = args.get("content") or args.get("caption") or args.get("message") or ""
         return f"Post to {where}:\n\n{str(text)[:1500]}"
+    if tool == "reply_to_comment":
+        from core import comments
+        return comments.describe_reply(args)
     shown = ", ".join(f"{k}: {str(v)[:200]}" for k, v in args.items() if v not in (None, ""))
     return f"Use {tool}" + (f" ({shown})" if shown else "")
 
@@ -652,6 +655,13 @@ async def execute_tool(name: str, args: dict) -> dict:
                 content=args.get("content", ""),
                 media_url=args.get("media_url", ""),
             )
+            return {"content": json.dumps(result, default=str)}
+        elif name == "list_comments":
+            from core import comments
+            return {"content": json.dumps(await comments.list_comments(), default=str)}
+        elif name == "reply_to_comment":
+            from core import comments
+            result = await comments.reply(args.get("comment_id", ""), args.get("text", ""))
             return {"content": json.dumps(result, default=str)}
         elif name == "web_search":
             from core.tools.web_search import web_search
@@ -1348,6 +1358,28 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
                     "tell_the_person": _approval_hint(source, result.get("approval_id"))
                     if result.get("approval_id") else
                     "FreeHand's permission level doesn't allow deleting files.",
+                }
+            tool_result = {"role": "tool", "tool_call_id": tool_call["id"], "content": json.dumps(content)}
+        elif tool_name == "reply_to_comment":
+            # A public answer in the person's name to a stranger's words
+            # (core/comments.py): asks at every permission level, showing
+            # the comment as it came from Buffer.
+            from core import comments
+            refused = comments.reply_problem(tool_args)
+            if refused:
+                content = {"error": refused}
+            else:
+                result = intercept_action(
+                    "oauth_access", describe_action(tool_name, tool_args),
+                    {"tool": tool_name, "args": tool_args, "source": source, "caller_id": caller_id},
+                    source, caller_id, force_confirm=True,
+                )
+                content = {
+                    "error": "Waiting for the person's approval.",
+                    "approval_id": result.get("approval_id"),
+                    "tell_the_person": _approval_hint(source, result.get("approval_id"))
+                    if result.get("approval_id") else
+                    "FreeHand's permission level doesn't allow replying to comments.",
                 }
             tool_result = {"role": "tool", "tool_call_id": tool_call["id"], "content": json.dumps(content)}
         elif tool_name == "app_do" and (edge := await asyncio.to_thread(_apps_ask_first, tool_args)):

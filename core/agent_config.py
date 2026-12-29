@@ -275,6 +275,9 @@ TOOL_REGISTRY: Dict[str, str] = {
     "post_to_facebook":       "write",
     "list_instagram_accounts":"read",
     "post_to_instagram":      "write",
+    # Comments on the person's own pages (core/comments.py)
+    "list_comments":          "read",
+    "reply_to_comment":       "write",
     # Meta-utility
     "list_connections":       "read",
     # GitHub, read only (core/tools/github_read.py)
@@ -932,6 +935,24 @@ TOOL_SCHEMAS: Dict[str, Dict[str, Any]] = {
                 "max_results": {"type": "integer", "description": "1 to 10. Default 5."},
             },
             "required": ["query"],
+        },
+    },
+    "list_comments": {
+        "description": ("List the comments and mentions on the person's own pages (Facebook, LinkedIn, YouTube, "
+                        "through Buffer) that have no answer yet, newest first, with a suggested reply when "
+                        "FreeHand made one."),
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+    "reply_to_comment": {
+        "description": ("Post a public reply to a comment on the person's page (write action: they see the comment "
+                        "and the reply, and approve it). Use list_comments first."),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "comment_id": {"type": "string", "description": "The comment's id, from list_comments"},
+                "text": {"type": "string", "description": "The reply, in the person's own voice"},
+            },
+            "required": ["comment_id", "text"],
         },
     },
     "github_activity": {

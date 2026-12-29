@@ -1530,6 +1530,7 @@
           <label><input type="radio" name="job-type" value="todos"> Send me my to-do list (free)</label>
           <label><input type="radio" name="job-type" value="check_email"> Tell me about new emails (free to check)</label>
           <label><input type="radio" name="job-type" value="check_page"> Tell me when a web page changes (free to check)</label>
+          <label><input type="radio" name="job-type" value="check_comments"> Tell me about new comments on my pages (free to check)</label>
           <label><input type="radio" name="job-type" value="think"> Do something for me (uses AI each time)</label>
         </fieldset>
         <div class="form-group" id="task-title-group">
@@ -1552,10 +1553,10 @@
         </div>
         <fieldset id="task-then-group" hidden>
           <legend>When it finds something</legend>
-          <label><input type="radio" name="job-then" value="tell" checked> Just tell me (free)</label>
-          <label><input type="radio" name="job-then" value="think"> Read it and tell me what matters (uses AI only then)</label>
+          <label><input type="radio" name="job-then" value="tell" checked> <span>Just tell me (free)</span></label>
+          <label><input type="radio" name="job-then" value="think"> <span id="job-then-think">Read it and tell me what matters (uses AI only then)</span></label>
           <div class="form-group">
-            <label for="task-instructions">What should FreeHand look out for? (optional)</label>
+            <label for="task-instructions" id="task-instructions-label">What should FreeHand look out for? (optional)</label>
             <input type="text" id="task-instructions" placeholder="For example: tell me if I need to pay anything">
           </div>
         </fieldset>
@@ -2261,6 +2262,20 @@
       <div id="connections-list" aria-live="polite">
         <p class="empty-state">Loading connections...</p>
       </div>
+      <h3 id="pc-heading" class="stack-top">Comments on your pages</h3>
+      <p class="hint">FreeHand can tell you when someone comments on your Facebook, LinkedIn or YouTube page, and
+        post your answer when you say yes. It works through Buffer, which has a free plan. Connect your pages in
+        Buffer first. Then make a key on
+        <a href="https://publish.buffer.com/settings/api" target="_blank" rel="noopener noreferrer">Buffer's API page
+        (opens in a new tab)</a>. Let the key read your account and posts, and read and reply to comments
+        (Buffer calls comments "engagements"). FreeHand keeps the key locked away, and only you can use it.</p>
+      <p id="pc-state" role="status" aria-live="polite"></p>
+      <div class="form-group">
+        <label for="pc-key">Buffer key</label>
+        <input type="password" id="pc-key" autocomplete="off" spellcheck="false">
+      </div>
+      <button type="button" id="pc-save">Save the Buffer key</button>
+      <button type="button" class="secondary" id="pc-forget" hidden>Remove the Buffer key</button>
     </section>
 
     <!-- Help on my computer: the FreeHand Helper (docs/design/computer-helper.md) -->
@@ -4899,7 +4914,7 @@
 
       // Show only the questions that matter for the choices made.
       function updateJobForm() {
-        var type = jobType(), isCheck = type === 'check_email' || type === 'check_page';
+        var type = jobType(), isCheck = type.indexOf('check_') === 0, comments = type === 'check_comments';
         var repeatEl = jobEl('task-repeat');
         // A check that runs once only notes what's there: checks repeat.
         if (isCheck && repeatEl.value === 'once') repeatEl.value = 'hourly';
@@ -4910,13 +4925,26 @@
           isCheck ? 'A name for this check (optional)' : 'What to remind you about';
         jobEl('task-sender-group').hidden = type !== 'check_email';
         jobEl('task-url-group').hidden = type !== 'check_page';
-        jobEl('task-words-group').hidden = !isCheck;
+        jobEl('task-words-group').hidden = !isCheck || comments;
+        jobEl('job-then-think').textContent = comments
+          ? 'Tell me, and suggest a reply (uses AI only then)' : 'Read it and tell me what matters (uses AI only then)';
+        jobEl('task-instructions-label').textContent = comments
+          ? 'How do you like to reply? (optional)' : 'What should FreeHand look out for? (optional)';
+        jobEl('task-instructions').placeholder = comments
+          ? 'For example: friendly, and use their first name' : 'For example: tell me if I need to pay anything';
         jobEl('task-then-group').hidden = !isCheck;
         jobEl('task-date-group').hidden = repeat !== 'once';
         jobEl('task-weekday-group').hidden = repeat !== 'weekly';
         jobEl('task-dom-group').hidden = repeat !== 'monthly';
       }
       taskForm.addEventListener('change', updateJobForm);
+      // For comments, suggesting a reply is the useful choice to start with.
+      taskForm.addEventListener('change', function(e) {
+        if (!e.target || e.target.name !== 'job-type') return;
+        var then = taskForm.querySelector('input[name="job-then"][value="' +
+          (e.target.value === 'check_comments' ? 'think' : 'tell') + '"]');
+        if (then) then.checked = true;
+      });
       (function() {
         var d = new Date(), pad = function(n) { return (n < 10 ? '0' : '') + n; };
         jobEl('task-date').value = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
@@ -4929,12 +4957,12 @@
         clearError('task-form-error');
         var type = jobType();
         var title = document.getElementById('task-title').value.trim();
-        var isCheck = type === 'check_email' || type === 'check_page';
+        var isCheck = type.indexOf('check_') === 0;
         var sender = jobEl('task-sender').value ? jobEl('task-sender').value.trim() : '';
         var url = jobEl('task-url').value ? jobEl('task-url').value.trim() : '';
         var words = jobEl('task-words').value ? jobEl('task-words').value.trim() : '';
         if (isCheck && !title) {
-          title = type === 'check_email'
+          title = type === 'check_comments' ? 'New comments on my pages' : type === 'check_email'
             ? 'New emails' + (sender ? ' from ' + sender : '') + (words ? ' about ' + words : '')
             : 'Changes to ' + (url || 'a web page');
         }
@@ -6245,7 +6273,45 @@
       });
 
       // ---- Connections ----
+      // ---- Comments on your pages (core/comments.py) ----
+      function showCommentsKey(d) {
+        jobEl('pc-state').textContent = d.saved
+          ? 'Connected to Buffer' + (d.pages && d.pages.length ? ': ' + d.pages.join(', ') : '') +
+            '. To be told about new comments, add a job under Scheduled jobs. To change the key, paste a new one.'
+          : 'No Buffer key yet.';
+        jobEl('pc-forget').hidden = !d.saved;
+      }
+      function commentsKey(options) {
+        return apiFetch('/api/comments/key', options).then(function(res) {
+          return res.json().then(function(d) {
+            if (!res.ok) throw new Error(d.detail || 'That did not work.');
+            return d;
+          });
+        });
+      }
+      (function() {
+        var save = document.getElementById('pc-save'), input = document.getElementById('pc-key');
+        if (!save || !input) return;
+        save.onclick = function() {
+          var say = jobEl('pc-state');
+          if (!input.value.trim()) { say.textContent = 'Paste the key first.'; input.focus(); return; }
+          say.textContent = 'Checking the key with Buffer...';
+          commentsKey({ method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ key: input.value.trim() }) })
+            .then(function(d) { input.value = ''; showCommentsKey(d); })
+            .catch(function(e) { say.textContent = e.message; });
+        };
+        jobEl('pc-forget').onclick = function() {
+          commentsKey({ method: 'DELETE' }).then(function(d) {
+            showCommentsKey(d);
+            jobEl('pc-state').textContent = 'The Buffer key is removed from FreeHand.';
+            input.focus();
+          }).catch(function(e) { jobEl('pc-state').textContent = e.message; });
+        };
+      })();
+
       function loadConnections() {
+        if (document.getElementById('pc-state')) commentsKey().then(showCommentsKey).catch(function() {});
         var listEl = document.getElementById('connections-list');
         listEl.innerHTML = '<p class="empty-state">Loading...</p>';
 

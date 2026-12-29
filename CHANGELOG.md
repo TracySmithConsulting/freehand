@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **FreeHand can watch the comments on your pages** (Facebook, LinkedIn, YouTube
+  and others), so none goes unanswered. Under Scheduled jobs, choose "Tell me about
+  new comments on my pages". It checks every hour for free, tells you who wrote
+  what, suggests a reply if you like, and reminds you once about a comment that's
+  still waiting after two days. Answer from the chat: you see the comment and the
+  reply, and nothing is posted before you say yes. It works through Buffer, which
+  has a free plan, with your own key (under Connections).
+  (`core/comments.py`, `docs/integrations/buffer.md`)
 - **Each person's memories are in a store of their own**, and what's shared with
   everyone is in one more. Until now everyone's were in one place, kept apart by
   labels. FreeHand moves what's there by itself after the update, checks that

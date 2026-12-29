@@ -300,6 +300,8 @@ MEMBER_ROUTES = frozenset({
     ("GET", "/api/workbench/changes"), ("POST", "/api/workbench/go-back"),
     ("GET", "/api/workbench/link"),
     ("GET", "/api/workbench/github"), ("POST", "/api/workbench/github"), ("DELETE", "/api/workbench/github"),
+    # Their own Buffer key, for comments on their own pages (core/comments.py).
+    ("GET", "/api/comments/key"), ("POST", "/api/comments/key"), ("DELETE", "/api/comments/key"),
     ("GET", "/api/tasks"), ("POST", "/api/tasks"), ("GET", "/api/tasks/limits"),
     ("POST", "/api/tasks/{task_id}/pause"), ("DELETE", "/api/tasks/{task_id}"),
     ("GET", "/api/approvals"), ("POST", "/api/approvals/clear"),
@@ -2021,7 +2023,7 @@ async def get_team():
     from core import team
     from core.agent_config import get_tool_permission
     tools = [{"value": key, "label": c["label"],
-              "can_act": [t for t in c["tools"] if get_tool_permission(t) == "write"]}
+              "can_act": [t for t in c["tools"] if get_tool_permission(t) == "write" and t not in team.ALWAYS_ASK]}
              for key, c in team.TOOL_CHOICES.items()]
     from core import people
     # Who a team member can be shared with: everyone else on this FreeHand,
@@ -2369,6 +2371,30 @@ async def workbench_github_save_key(request: Request):
 async def workbench_github_forget_key(request: Request):
     from core.tools import workbench
     return workbench.forget_github_key(_workbench_person(request))
+
+
+@app.get("/api/comments/key", dependencies=[Depends(require_api_key)])
+async def comments_key_status():
+    """Whether this person has given FreeHand a Buffer key, and which pages
+    it reaches (never the key). core/comments.py"""
+    from core import comments
+    return comments.status()
+
+
+@app.post("/api/comments/key", dependencies=[Depends(require_api_key)])
+async def comments_save_key(request: Request):
+    from core import comments, people
+    body = await request.json() or {}
+    result = await comments.save_key(people.current(), str(body.get("key") or ""))
+    if result.get("error"):
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
+
+
+@app.delete("/api/comments/key", dependencies=[Depends(require_api_key)])
+async def comments_forget_key():
+    from core import comments, people
+    return comments.forget_key(people.current())
 
 
 @app.get("/api/workbench/link", dependencies=[Depends(require_api_key)])

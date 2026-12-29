@@ -15,6 +15,11 @@ A job's action looks like:
      "account": "", "then": "tell", "instructions": "", "state": {...}}
     {"type": "check", "check": "page", "url": "https://...", "words": "",
      "then": "tell", "state": {...}}
+    {"type": "check", "check": "comments", "then": "think", "state": {...}}
+
+"comments" is the odd one out: its first run tells about the comments that
+are already waiting for an answer, and "think" suggests a reply to each
+(core/comments.py).
 """
 from __future__ import annotations
 
@@ -23,12 +28,15 @@ import difflib
 import hashlib
 import html
 import ipaddress
+import logging
 import re
 import socket
 from typing import Optional
 from urllib.parse import urljoin, urlparse
 
-CHECKS = ("email", "page")
+log = logging.getLogger(__name__)
+
+CHECKS = ("email", "page", "comments")
 THEN = ("tell", "think")
 MAX_PAGE_BYTES = 2_000_000
 MAX_KEPT_TEXT = 30_000
@@ -228,11 +236,28 @@ async def _think(action: dict, report: str) -> Optional[str]:
     return (resp.get("content") or "").strip() or None
 
 
+async def _run_comments(action: dict, llm_ok: bool) -> tuple[str, dict]:
+    from core import comments
+    try:
+        found, action["state"] = await comments.check(action)
+    except comments.CommentsError as e:
+        raise CheckError(str(e))
+    fresh = [c for c in found["new"][:comments.SHOWN] if not c.get("suggestion")]
+    if fresh and llm_ok and action.get("then") == "think":
+        try:
+            await comments.suggest(action, fresh)
+        except Exception:  # the comments themselves matter more
+            log.exception("Couldn't suggest replies to comments")
+    return comments.report(found), action
+
+
 async def run(action: dict, llm_ok: bool = True) -> tuple[str, dict]:
     """Run a check job. Returns (message to send, or "" for nothing, the
     updated action to keep). Raises CheckError when the check can't be done."""
     action = dict(action or {})
     kind = action.get("check")
+    if kind == "comments":
+        return await _run_comments(action, llm_ok)
     if kind == "email":
         found, state = await check_email(action)
         report = describe_emails(found) if found else ""
@@ -255,7 +280,11 @@ async def run(action: dict, llm_ok: bool = True) -> tuple[str, dict]:
 
 def validate(action: dict) -> None:
     """Catch what can be caught when the job is set up, not an hour later."""
-    if (action or {}).get("check") == "page":
+    if (action or {}).get("check") == "comments":
+        from core import comments
+        if not comments.connected():
+            raise CheckError("FreeHand isn't connected to Buffer yet, which collects the comments. " + comments.WHERE)
+    elif (action or {}).get("check") == "page":
         _public_url(action.get("url", ""))
     elif (action or {}).get("check") == "email" and not email_accounts():
         raise CheckError("No email account is connected. Connect one under Connections first.")
