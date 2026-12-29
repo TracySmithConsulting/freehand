@@ -122,7 +122,10 @@ in the background, and shows what it remembers on the Memory page.
   own, and one holds what's shared. Their names start with `freehand-for-`.
 - **A Hindsight you started yourself** needs `--shm-size 1g` on its `docker run`
   line. Without it, it can't make a new bank once it holds a few thousand
-  memories. FreeHand's own has it.
+  memories. FreeHand's own has it. Give it
+  `-e HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING=true` and
+  `-e HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW=50` too. Without those, searching
+  hundreds of memories can take longer than FreeHand waits.
 
 ## Environment variables
 

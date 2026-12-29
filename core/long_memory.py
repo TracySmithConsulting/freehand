@@ -33,6 +33,7 @@ import json
 import logging
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -219,7 +220,6 @@ class CantImport(Exception):
 
 
 def _wait_for(operation: str, bank_path: str, minutes: float) -> dict:
-    import time
     path = f"{bank_path}/operations/{urllib.parse.quote(operation, safe='')}"
     until = time.monotonic() + minutes * 60
     while time.monotonic() < until:
@@ -274,7 +274,6 @@ def import_bank(archive, target: Optional[str] = None) -> bool:
     one, a new bank the owner uses from now on. The bank FreeHand used until
     now isn't touched. False when memory can't be reached yet; raises
     CantImport when it can't be done."""
-    import time
     code, _ = _call("GET", "/health", timeout=5.0)
     if code != 200 or not _ensure_bank():
         return False
@@ -358,6 +357,39 @@ def _to_change(memory_id: str) -> tuple:
     return bank, None
 
 
+# Hindsight finds memories at once, but ranking hundreds of them can take a
+# slow or busy computer longer than anyone should wait for an answer. Then
+# FreeHand asks for a smaller search, and goes on doing so for a while.
+QUICK_FOR = 600.0
+_quick_until = 0.0
+_gave_up = 0                # searches in a row with no answer in time
+
+
+def too_slow() -> bool:
+    """Is FreeHand answering without its memories, because even the small
+    search takes too long? (core/health.py)"""
+    return _gave_up >= 2
+
+
+def _search(bank: str, body: dict, timeout: float) -> list:
+    global _quick_until, _gave_up
+    for budget in ("low",) if time.monotonic() < _quick_until else ("mid", "low"):
+        began = time.monotonic()
+        code, data = _call("POST", _bank_path("/memories/recall", bank), {**body, "budget": budget}, timeout=timeout)
+        if code is not None:
+            _gave_up = 0
+            return (data.get("results") or []) if code == 200 and isinstance(data, dict) else []
+        if time.monotonic() - began < timeout * 0.9:
+            return []           # it isn't there, which is another matter
+        if budget == "mid":
+            log.warning("searching the memories took over %.0f seconds, so FreeHand does smaller searches for now",
+                        timeout)
+            _quick_until = time.monotonic() + QUICK_FOR
+    _gave_up += 1
+    log.warning("the memories couldn't be searched in time, so FreeHand answered without them")
+    return []
+
+
 def recall(query: str, max_tokens: int = 600, timeout: float = 6.0) -> list[str]:
     """Short lines FreeHand should know for this message. [] on any problem."""
     from core import memory_stores
@@ -367,13 +399,8 @@ def recall(query: str, max_tokens: int = 600, timeout: float = 6.0) -> list[str]
     def ask(bank, tags, match):
         if not _ensure_bank(bank):
             return []
-        code, data = _call(
-            "POST", _bank_path("/memories/recall", bank),
-            {"query": query[:2000], "max_tokens": max_tokens, "prefer_observations": True,
-             "tags": tags, "tags_match": match},
-            timeout=timeout,
-        )
-        return (data.get("results") or []) if code == 200 and isinstance(data, dict) else []
+        return _search(bank, {"query": query[:2000], "max_tokens": max_tokens, "prefer_observations": True,
+                              "tags": tags, "tags_match": match}, timeout)
     answers = _in_each(memory_stores.places(), ask)
     # Several stores together may say no more than one would: it's paid for
     # with every message (about four letters to a token).
@@ -599,7 +626,10 @@ def forget_matching(description: str) -> dict:
             "POST", _bank_path("/memories/recall", bank),
             {"query": description[:1000], "types": list(EDITABLE_TYPES), "max_tokens": 300,
              "tags": tags, "tags_match": match},
+            timeout=45.0,       # the whole search, however long: it must be the right one
         )
+        if code is None:
+            return None
         return (data.get("results") or []) if code == 200 and isinstance(data, dict) else []
     answers = _in_each(places, ask)
     if not answers or None in answers:
