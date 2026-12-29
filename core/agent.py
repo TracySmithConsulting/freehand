@@ -1574,7 +1574,7 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
                            **({"work_note": note} if note else {}))
     if not job and not delegated:
         if not final_response["text"] and not final_response["error"]:
-            # Never nothing: the page used to say only "Agent responded."
+            # Never nothing: the page used to say only that there was an answer.
             final_response["error"] = NO_ANSWER
         if final_response["error"]:
             log.warning("A message wasn't answered after %s AI calls: %s",

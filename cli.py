@@ -3,7 +3,6 @@ from pathlib import Path
 import sys
 import threading
 import webbrowser
-from datetime import date
 
 app = typer.Typer(
     help="FreeHand CLI - Local AI agent system with Tailscale access",
@@ -35,29 +34,8 @@ def _initialize_workspace(verbose: bool = True) -> None:
 
     scribble_path = vault_dir / "00_Scribble.md"
     if not scribble_path.exists():
-        scribble_content = """# 00_Scribble
-
-> Agent scratchpad for quick notes and ideas
-
-## Quick Notes
-
-- [ ] Task to remember
-- [ ] Idea to explore
-- [ ] Question to investigate
-
-## Recent Activity
-
-### {date}
-- Agent initialized
-
----
-
-*This file serves as the agent's working memory. Use it for:*
-- *Quick notes during agent operation*
-- *Temporarily storing information between tasks*
-- *Tracking ongoing investigations*
-"""
-        scribble_path.write_text(scribble_content.format(date=date.today().isoformat()))
+        from core.scheduler import NEW_PAD
+        scribble_path.write_text(NEW_PAD)
         if verbose:
             typer.echo("   [OK] Created " + str(scribble_path))
     elif verbose:
