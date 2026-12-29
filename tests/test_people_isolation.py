@@ -20,12 +20,12 @@ Two kinds of test:
 """
 import asyncio
 import contextlib
-import urllib.parse
 from datetime import datetime, timezone
 
 import pytest
 
 from core import agent_config, conversation, long_memory, manage_jobs, people, scheduler, security
+from tests.pretend_hindsight import PretendHindsight
 
 
 NOT_BUILT = pytest.mark.xfail(
@@ -191,58 +191,14 @@ def test_for_now_the_owners_console_still_answers_thandis_approvals(office):
 
 # ── Memories ─────────────────────────────────────────────────────────
 
-class FakeHindsight:
-    """Enough of Hindsight's memory bank: saving with tags, recall and the
-    list, filtered by tags the way Hindsight does it. Its default match,
-    "any", also returns memories with no tags; the strict ones don't."""
-
-    def __init__(self):
-        self.memories = []
-
-    def call(self, method, path, body=None, timeout=0):
-        if path.endswith("/memories") and method == "POST":
-            for item in body["items"]:
-                self.memories.append({"id": str(len(self.memories)), "text": item["content"],
-                                      "tags": list(item.get("tags") or [])})
-            return 200, {}
-        if path.endswith("/memories/recall"):
-            found = self._matching(body.get("tags"), body.get("tags_match", "any"))
-            return 200, {"results": [{"text": m["text"]} for m in found]}
-        if "/memories/list" in path:
-            query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
-            found = self._matching(query.get("tags"), (query.get("tags_match") or ["any"])[0])
-            return 200, {"items": [{"id": m["id"], "text": m["text"], "tags": m["tags"]} for m in found]}
-        memory = next((m for m in self.memories if path.split("/memories/")[-1].split("/")[0] == m["id"]), None)
-        if "/memories/" in path and memory is None:
-            return 404, {"detail": "Memory not found"}
-        if method == "GET":
-            return 200, dict(memory)
-        if method == "PATCH":
-            if body.get("state") == "invalidated":
-                self.memories.remove(memory)
-            elif "text" in body:
-                memory["text"] = body["text"]
-        return 200, {}
-
-    def _matching(self, tags, mode):
-        if not tags:
-            return list(self.memories)
-        strict = mode in ("any_strict", "all_strict", "exact")
-        return [m for m in self.memories
-                if set(m["tags"]) & set(tags) or (not m["tags"] and not strict)]
-
-
 @pytest.fixture
 def bank(monkeypatch):
-    fake = FakeHindsight()
-    monkeypatch.setattr(long_memory, "enabled", lambda: True)
-    monkeypatch.setattr(long_memory, "_ensure_bank", lambda: True)
-    monkeypatch.setattr(long_memory, "_call", fake.call)
+    fake = PretendHindsight(monkeypatch)
     with as_person("owner"):
         assert long_memory.retain(f"{SECRET}: the owner is planning to sell the business").get("saved")
     # A memory from before people existed: no tags at all.
-    fake.memories.append({"id": "old", "text": f"{SECRET}: an old untagged memory", "tags": []})
-    fake.memories.append({"id": "pool", "text": "The office closes at 5", "tags": ["shared"]})
+    fake.add(f"{SECRET}: an old untagged memory", [])
+    fake.add("The office closes at 5", ["shared"])
     with as_person("thandi"):
         assert long_memory.retain("Thandi takes rooibos, no sugar").get("saved")
     return fake

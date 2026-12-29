@@ -36,7 +36,6 @@ import logging
 import re
 import shutil
 import sqlite3
-import urllib.parse
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -71,20 +70,10 @@ def _count(table: str, person_id: str, where: str = "") -> int:
         return 0
 
 
-def _memory_documents(person_id: str) -> Optional[list]:
-    """Their memories as Hindsight documents (one per thing remembered),
-    or None if memory can't be reached. [] when memory is turned off."""
-    from core import long_memory
-    if not long_memory.enabled():
-        return []
-    if not long_memory._ensure_bank():
-        return None
-    params = {"tags": [f"person:{person_id}"], "tags_match": "any_strict", "limit": 100}
-    code, data = long_memory._call(
-        "GET", long_memory._bank_path("/documents?" + urllib.parse.urlencode(params, doseq=True)))
-    if code != 200 or not isinstance(data, dict):
-        return None
-    return [d for d in data.get("items") or [] if isinstance(d, dict) and d.get("id")]
+def _memories(person_id: str) -> Optional[int]:
+    """How many memories they have, or None if memory can't be reached."""
+    from core import long_memory, memory_stores
+    return memory_stores.held(person_id) if long_memory.enabled() else 0
 
 
 def _their_team(person_id: str) -> int:
@@ -111,14 +100,13 @@ def _workbench_projects(person_id: str) -> int:
 
 def what_they_have(person_id: str) -> dict:
     """For the People page, before the owner decides."""
-    docs = _memory_documents(person_id)
     return {
         "files": len(_files(person_id)),
         "workbench_projects": _workbench_projects(person_id),
         "jobs": _count("tasks", person_id),
         "team_members": _their_team(person_id),
         "approvals_waiting": _count("approvals", person_id, " AND status = 'pending'"),
-        "memories": None if docs is None else len(docs),
+        "memories": _memories(person_id),
         "accounts": their_accounts(person_id),
     }
 
@@ -183,33 +171,11 @@ def _delete_rows(table: str, person_id: str) -> None:
 
 
 def _handle_memories(person_id: str, keep: bool) -> Optional[int]:
-    """Give their memories to the owner, or delete them. Returns how many,
-    or None if memory couldn't be reached (try again later).
-
-    Each thing FreeHand remembered is one Hindsight document, and its
-    tags reach every fact and summary made from it, so changing or
-    deleting the document is enough (checked against a real Hindsight,
-    November 2026). The shared tag is kept: what they shared stays
-    shared."""
-    from core import long_memory, people
-    me, done = f"person:{person_id}", 0
-    for _ in range(1000):  # 100 at a time; never loop for ever
-        docs = _memory_documents(person_id)
-        if docs is None:
-            return None
-        if not docs:
-            return done
-        for doc in docs:
-            tags = [t for t in doc.get("tags") or [] if t != me]
-            if keep:
-                tags.append(f"person:{people.OWNER_ID}")
-            path = long_memory._bank_path(f"/documents/{urllib.parse.quote(doc['id'], safe='')}")
-            code, _ = (long_memory._call("PATCH", path, {"tags": tags}, timeout=60.0) if tags
-                       else long_memory._call("DELETE", path, timeout=60.0))
-            if code is None or not 200 <= code < 300:
-                return None
-            done += 1
-    return None
+    """Give their memories to the owner, or delete them, with their store.
+    Returns how many, or None if memory couldn't be reached (try again
+    later). What they shared stays shared (core/memory_stores.py)."""
+    from core import long_memory, memory_stores
+    return memory_stores.let_go(person_id, keep) if long_memory.enabled() else 0
 
 
 async def _disconnect(account: str) -> bool:

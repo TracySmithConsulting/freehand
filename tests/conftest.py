@@ -87,6 +87,10 @@ def _isolate_persistent_state(tmp_path, monkeypatch):
     # accounts. Port 9 (discard) refuses connections at once. Tests that
     # exercise these clients patch them directly.
     monkeypatch.setenv("FREEHAND_HINDSIGHT_URL", "http://127.0.0.1:9")
+    # Moving memories to each person's store waits in the background; tests
+    # of it call core/memory_stores.py directly.
+    import core.memory_stores as memory_stores
+    monkeypatch.setattr(memory_stores, "start", lambda: None)
     # Never poll a real Telegram bot from a test.
     monkeypatch.setenv("FREEHAND_TELEGRAM_POLLING", "0")
     import core.oauth.open_connector as open_connector

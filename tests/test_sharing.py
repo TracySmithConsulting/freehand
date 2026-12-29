@@ -5,14 +5,13 @@
 - the shared folder (vault/people/shared/): everyone reads and adds
   documents there, and its notes turn up in everyone's search."""
 import contextlib
-import json
-import urllib.parse
 
 import pytest
 from fastapi.testclient import TestClient
 
 from core import agent_config, long_memory, people, scheduler, sessions
 from core.tools import office
+from tests.pretend_hindsight import PretendHindsight
 from server import app, get_or_create_api_key, SESSION_HEADER
 
 
@@ -25,55 +24,13 @@ def as_person(person_id):
         people.reset(token)
 
 
-class FakeBank:
-    def __init__(self):
-        self.memories = []
-
-    def _matching(self, tags, mode):
-        strict = mode in ("any_strict", "all_strict", "exact")
-        return [m for m in self.memories if set(m["tags"]) & set(tags or []) or (not m["tags"] and not strict)]
-
-    def call(self, method, path, body=None, timeout=0):
-        if path.endswith("/memories") and method == "POST":
-            for item in body["items"]:
-                self.memories.append({"id": str(len(self.memories) + 1), "text": item["content"],
-                                      "tags": list(item["tags"])})
-            return 200, {}
-        if path.endswith("/memories/recall"):
-            return 200, {"results": [{"id": m["id"], "text": m["text"]}
-                                     for m in self._matching(body.get("tags"), body.get("tags_match"))]}
-        if "/memories/list" in path:
-            q = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
-            if q.get("type") != ["world"]:
-                return 200, {"items": []}
-            found = self._matching(q.get("tags"), q.get("tags_match", ["any"])[0])
-            return 200, {"items": [dict(m) for m in found]}
-        if path.endswith("/observations"):
-            return 200, {}
-        mid = path.split("/memories/")[-1].split("/")[0]
-        memory = next((m for m in self.memories if m["id"] == mid), None)
-        if memory is None:
-            return 404, {}
-        if method == "GET":
-            return 200, dict(memory)
-        if method == "PATCH":
-            if body.get("state") == "invalidated":
-                self.memories.remove(memory)
-            elif "text" in body:
-                memory["text"] = body["text"]
-        return 200, {}
-
-
 @pytest.fixture
 def office_people(monkeypatch):
     s = agent_config._load_settings()
     s.update(owner_name="Tracy", people=[{"id": "thandi", "name": "Thandi", "role": "member"},
                                          {"id": "sam", "name": "Sam", "role": "member"}])
     agent_config._save_settings(s)
-    bank = FakeBank()
-    monkeypatch.setattr(long_memory, "enabled", lambda: True)
-    monkeypatch.setattr(long_memory, "_ensure_bank", lambda: True)
-    monkeypatch.setattr(long_memory, "_call", bank.call)
+    bank = PretendHindsight(monkeypatch)
     clients = {
         "owner": TestClient(app, headers={"X-API-Key": get_or_create_api_key()}),
         "thandi": TestClient(app, headers={SESSION_HEADER: sessions.start("thandi")}),
@@ -155,27 +112,10 @@ def test_on_your_own_there_is_nothing_to_share_with(office_people):
     assert c["owner"].get("/api/memory/facts").json()["can_share"] is False
 
 
-def test_when_someone_leaves_what_they_shared_stays_shared(office_people, monkeypatch):
+def test_when_someone_leaves_what_they_shared_stays_shared(office_people):
     bank, c = office_people
     c["thandi"].post("/api/memory/facts", json={"text": "The office closes at 5 on Fridays", "shared": True})
     c["thandi"].post("/api/memory/facts", json={"text": "Thandi takes rooibos"})
-    docs = {}
-
-    def documents_call(method, path, body=None, timeout=0):
-        # Hindsight documents (core/leaving.py): one per memory here.
-        if "/documents?" in path:
-            q = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
-            return 200, {"items": [{"id": m["id"], "tags": m["tags"]} for m in bank.memories
-                                   if set(q["tags"]) & set(m["tags"])]}
-        if "/documents/" in path:
-            m = next(x for x in bank.memories if x["id"] == path.rsplit("/", 1)[1])
-            if method == "DELETE":
-                bank.memories.remove(m)
-            else:
-                m["tags"] = body["tags"]
-            return 200, {}
-        return bank.call(method, path, body, timeout)
-    monkeypatch.setattr(long_memory, "_call", documents_call)
     c["owner"].request("DELETE", "/api/people/thandi", json={})
     assert [(m["text"], m["tags"]) for m in bank.memories] == [("The office closes at 5 on Fridays", ["shared"])]
 

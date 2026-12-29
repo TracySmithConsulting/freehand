@@ -186,7 +186,8 @@ def find_other_hindsight() -> list | None:
         return None
     data = _get_json(HINDSIGHT_PROBE + "/v1/default/banks?limit=100") or {}
     return [{"bank_id": b.get("bank_id"), "facts": int(b.get("fact_count") or 0)}
-            for b in (data.get("banks") or []) if isinstance(b, dict) and b.get("bank_id")]
+            for b in (data.get("banks") or []) if isinstance(b, dict) and b.get("bank_id")
+            and not b["bank_id"].startswith("freehand-for-")]   # one person's (core/memory_stores.py)
 
 
 def memory_choice(banks: list, ask=input, say=print) -> dict:

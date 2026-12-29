@@ -4,13 +4,13 @@ memory (marked so it can be taken out), and nothing is unpacked to disk."""
 import contextlib
 import io
 import json
-import urllib.parse
 import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
 
-from core import agent_config, chat_import, long_memory, people, scheduler, sessions
+from core import agent_config, chat_import, people, scheduler, sessions
+from tests.pretend_hindsight import PretendHindsight
 from server import app, get_or_create_api_key, SESSION_HEADER
 
 CHATGPT = [{
@@ -51,38 +51,12 @@ def as_person(person_id):
         people.reset(token)
 
 
-class FakeBank:
-    def __init__(self):
-        self.docs = {}
-
-    def call(self, method, path, body=None, timeout=0):
-        if path.endswith("/memories") and method == "POST":
-            doc = str(len(self.docs) + 1)
-            self.docs[doc] = {"tags": body["items"][0]["tags"], "lines": [i["content"] for i in body["items"]]}
-            return 200, {}
-        if "/documents?" in path:
-            q = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
-            assert q["tags_match"] == ["all_strict"]
-            return 200, {"items": [{"id": i, "tags": d["tags"]} for i, d in self.docs.items()
-                                   if set(q["tags"]) <= set(d["tags"])]}
-        if "/documents/" in path and method == "DELETE":
-            self.docs.pop(path.rsplit("/", 1)[1], None)
-            return 200, {}
-        return 200, {}
-
-    def lines(self, person):
-        return [l for d in self.docs.values() if f"person:{person}" in d["tags"] for l in d["lines"]]
-
-
 @pytest.fixture
 def setup(monkeypatch):
     s = agent_config._load_settings()
     s.update(owner_name="Tracy", people=[{"id": "thandi", "name": "Thandi", "role": "member"}])
     agent_config._save_settings(s)
-    bank = FakeBank()
-    monkeypatch.setattr(long_memory, "enabled", lambda: True)
-    monkeypatch.setattr(long_memory, "_ensure_bank", lambda: True)
-    monkeypatch.setattr(long_memory, "_call", bank.call)
+    bank = PretendHindsight(monkeypatch)
     from core import memory
     monkeypatch.setattr(memory, "PROJECT_ROOT", scheduler.VAULT_DIR.parent)
     owner = TestClient(app, headers={"X-API-Key": get_or_create_api_key()})
@@ -115,7 +89,7 @@ def test_a_claude_export_with_its_memories(setup):
     assert r.status_code == 200, r.text
     assert (r.json()["source"], r.json()["memories"], r.json()["left_out"]) == ("claude", 2, 1)
     assert bank.lines("owner") == ["Lives in Durban", "Prefers short answers"]
-    assert all("import:claude" in d["tags"] for d in bank.docs.values())
+    assert all("import:claude" in m["tags"] for m in bank.memories)
     (note,) = (scheduler.VAULT_DIR / "imports" / "claude").glob("*.md")
     assert "Steep the tea first" in note.read_text(encoding="utf-8")
 
