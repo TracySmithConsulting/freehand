@@ -1669,7 +1669,8 @@ async def startup_event():
     init_db()
     VAULT_DIR.mkdir(exist_ok=True)
     if not SCRIBBLE_PATH.exists():
-        SCRIBBLE_PATH.write_text("# 00_Scribble\n\n> Agent scratchpad\n\n## Quick Notes\n\n- [ ] Task to remember\n")
+        from core.scheduler import NEW_PAD
+        SCRIBBLE_PATH.write_text(NEW_PAD)
     # R17-P2: repair legacy task rows (NULL next_run + duplicates) once
     # per boot, after the DB is initialized. Idempotent by design.
     from core.scheduler import backfill_next_run

@@ -3804,7 +3804,7 @@
               (u.calls === 1 ? ' model call.' : ' model calls.') + '</p>';
           }
           if (data.error && !data.text) showStatus('FreeHand couldn\u2019t answer that. Your message is back in the box.', 'error');
-          else if (!voiceReads && !data.questions) showStatus('Agent responded.', 'success');
+          else if (!voiceReads && !data.questions) showStatus('FreeHand has answered.', 'success');
           if (data.questions) {
             var first = responseEl.querySelector('.ask-form input');
             if (first && !voiceReads) first.focus();

@@ -341,6 +341,12 @@ def _is_owner(person_id: Optional[str] = None) -> bool:
     return (person_id or people.current()) == people.OWNER_ID
 
 
+# What the owner's pad starts with. No example entries: the sweep would make
+# them real to-dos and notes (until Dec 2026 every new FreeHand had a "Task to
+# remember").
+NEW_PAD = "# Scribble pad\n"
+
+
 def _scribble_path(person_id: Optional[str] = None) -> Path:
     return SCRIBBLE_PATH if _is_owner(person_id) else _workspace(person_id) / "00_Scribble.md"
 

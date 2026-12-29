@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answered without them and didn't say. Now it takes about a third of the time. If
   that's still too long, FreeHand does a smaller search, and if even that is too
   slow, "How FreeHand is doing" says so. "Forget that..." in chat waits longer too.
+- **A new FreeHand's to-do list starts empty.** Its scribble pad had an example
+  in it, which FreeHand then put on the list as "Task to remember". If yours is
+  there, you can delete it under Scheduled jobs.
+- **After a reply, the page says "FreeHand has answered."** It said "Agent responded."
 
 ## [0.1.51] — 2026-12-28
 
