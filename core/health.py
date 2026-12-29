@@ -32,6 +32,9 @@ OUT = {
     "memory": ("FreeHand's memory isn't working",
                "FreeHand still answers, but it can't use what it remembers about you, or remember anything new. "
                "What it already remembers isn't lost. It often comes back by itself. "),
+    "slow": ("FreeHand's memory is too slow",
+             "Looking up what FreeHand remembers takes too long, so it answers without it. Nothing is lost. "
+             "It may just be that this computer is very busy. Close what you don't need, and ask FreeHand something. "),
     "whatsapp": ("FreeHand isn't connected to WhatsApp",
                  "FreeHand isn't getting your WhatsApp messages. Check that the phone FreeHand is linked to is on and "
                  "has internet. Then, on that phone, look in WhatsApp under Linked devices. If FreeHand isn't "
@@ -81,6 +84,8 @@ def _memory(before: set) -> Optional[tuple]:
     if not ok and "memory" not in before and not (
             os.environ.get("FREEHAND_HINDSIGHT_URL") or long_memory._settings().get("hindsight_url")):
         return None
+    if ok and long_memory.too_slow():
+        return False, "slow"
     return ok, "memory"
 
 

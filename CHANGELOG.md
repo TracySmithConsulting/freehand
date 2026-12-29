@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A backup's memories can be put back when there are thousands.** The memory
   service had too little room to do it (`shm_size` in both compose files).
+- **FreeHand uses its memories again when there are many.** Looking them up could
+  take over ten seconds with a thousand memories. FreeHand waits six, so it
+  answered without them and didn't say. Now it takes about a third of the time. If
+  that's still too long, FreeHand does a smaller search, and if even that is too
+  slow, "How FreeHand is doing" says so. "Forget that..." in chat waits longer too.
 
 ## [0.1.51] — 2026-12-28
 

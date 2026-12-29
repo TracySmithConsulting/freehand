@@ -58,6 +58,16 @@ def test_memory_that_stays_away_is_told_once(world, caplog):
     assert world.after()["memory"]["state"] == "ok" and "Memory is working again" in caplog.text
 
 
+def test_memory_thats_too_slow_to_use_is_told_too(world, monkeypatch):
+    world.after()
+    monkeypatch.setattr(long_memory, "_gave_up", 2)
+    memory = world.after(10)["memory"]
+    assert memory["state"] == "out" and "answers without it" in memory["help"]
+    assert world.told == [("owner", "FreeHand's memory is too slow")]
+    monkeypatch.setattr(long_memory, "_gave_up", 0)
+    assert world.after()["memory"]["state"] == "ok"
+
+
 def test_one_that_comes_and_goes_doesnt_nag(world):
     for _ in range(5):
         world.bridge = dict(UP)

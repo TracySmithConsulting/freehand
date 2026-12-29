@@ -91,6 +91,9 @@ def _isolate_persistent_state(tmp_path, monkeypatch):
     # of it call core/memory_stores.py directly.
     import core.memory_stores as memory_stores
     monkeypatch.setattr(memory_stores, "start", lambda: None)
+    import core.long_memory as long_memory
+    monkeypatch.setattr(long_memory, "_quick_until", 0.0)
+    monkeypatch.setattr(long_memory, "_gave_up", 0)
     # Never poll a real Telegram bot from a test.
     monkeypatch.setenv("FREEHAND_TELEGRAM_POLLING", "0")
     import core.oauth.open_connector as open_connector

@@ -72,6 +72,12 @@ services:
       - HINDSIGHT_API_LLM_API_KEY=${FREEHAND_LLM_PROXY_TOKEN:?FREEHAND_LLM_PROXY_TOKEN is not set (the installer makes it)}
       - HINDSIGHT_API_LLM_MODEL=freehand
       - HINDSIGHT_API_WORKER_ID=freehand
+      # Memories are ranked on the processor. Sorted by length first, that takes
+      # about a third of the time, with the same result.
+      - HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING=true
+      # When it's still too slow, FreeHand asks for a "low" search. By itself
+      # that ranks just as many (300).
+      - HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW=50
     volumes:
       - hindsight-data:/home/hindsight/.pg0
     healthcheck:

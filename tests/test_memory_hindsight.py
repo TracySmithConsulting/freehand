@@ -267,3 +267,67 @@ def test_setup_offers_a_new_bank_by_default():
     answers = iter(["3"])
     own = setup_env.memory_choice(banks, ask=lambda p: next(answers), say=lambda *a: None)
     assert own == {"FREEHAND_OWN_MEMORY": "1", "HINDSIGHT_PORT": "8890", "HINDSIGHT_CONSOLE_PORT": "9990"}
+
+
+# ── A search that takes too long (Dec 2026) ──────────────────────────
+
+@pytest.fixture
+def slow(monkeypatch):
+    """Hindsight whose searches take as long as the test says. {budget: seconds}"""
+    takes, asked, clock = {"mid": 1, "low": 1}, [], [1000.0]
+    monkeypatch.setattr(long_memory.time, "monotonic", lambda: clock[0])
+
+    def call(method, path, body=None, timeout=10.0):
+        if not path.endswith("/recall"):
+            return 200, {}
+        budget = body.get("budget", "mid")
+        asked.append(budget)
+        clock[0] += min(takes[budget], timeout)
+        return (None, None) if takes[budget] > timeout else (200, {"results": [{"id": "a", "text": budget}]})
+    monkeypatch.setattr(long_memory, "_call", call)
+    long_memory._bank_ready.clear()
+    return takes, asked, clock
+
+
+def test_a_slow_search_becomes_a_smaller_one(slow):
+    takes, asked, clock = slow
+    assert long_memory.recall("x") == ["mid"]
+    takes["mid"] = 12
+    assert long_memory.recall("x") == ["low"] and asked == ["mid", "mid", "low"]
+    assert long_memory.recall("x") == ["low"] and asked[3:] == ["low"]  # not six seconds every time
+    clock[0] += long_memory.QUICK_FOR
+    takes["mid"] = 1
+    assert long_memory.recall("x") == ["mid"] and not long_memory.too_slow()
+
+
+def test_when_even_that_is_too_slow_it_isnt_kept_quiet(slow, caplog):
+    takes, _, _ = slow
+    takes.update(mid=12, low=12)
+    assert long_memory.recall("x") == [] and not long_memory.too_slow()     # once can happen
+    assert long_memory.recall("x") == [] and long_memory.too_slow()
+    assert "answered without them" in caplog.text
+    takes["low"] = 1
+    assert long_memory.recall("x") == ["low"] and not long_memory.too_slow()
+
+
+def test_a_memory_that_isnt_there_isnt_called_slow(monkeypatch):
+    monkeypatch.setattr(long_memory, "_call", lambda m, p, *a, **k: (None, None) if "recall" in p else (200, {}))
+    for _ in range(3):
+        assert long_memory.recall("x") == []
+    assert not long_memory.too_slow() and long_memory._quick_until == 0
+
+
+def test_forgetting_waits_for_the_whole_search(slow):
+    takes, asked, _ = slow
+    takes["mid"] = 20
+    assert long_memory.forget_matching("x").get("forgotten") and asked == ["mid"]
+    takes["mid"] = 60
+    assert "isn't reachable" in long_memory.forget_matching("x")["error"]
+
+
+def test_hindsight_is_set_up_to_search_quickly():
+    from pathlib import Path
+    for name in ("compose.yml", "install/compose.yml"):
+        text = (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
+        assert "HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING=true" in text
+        assert "HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW=50" in text
