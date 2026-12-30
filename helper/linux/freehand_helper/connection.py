@@ -20,7 +20,7 @@ helper/windows/FreeHandHelper.cs, with the same rules:
   is asked for something it cannot do"), never silence.
 
 On connecting it first says what it is: `{type: "hello", os: "linux", can: [...]}`. FreeHand
-ignores any message that is not a result today, so this changes nothing there yet.
+then offers its AI only the tools on that list; an older FreeHand ignores the message.
 
 `answer` has no network in it, so the rules can be tested on their own; `Connection` takes the
 way to connect as an argument, so the loop can be tested without a server.
