@@ -155,7 +155,7 @@ install_engine() {
     need_root
     # The password now, while nothing else is being said.
     if [ -n "$SUDO" ] && ! $SUDO -n true 2>/dev/null; then
-        say "Linux may ask for your password. Nothing shows while you type it; press Enter at the end."
+        say "Linux may ask for your password. You may see nothing, or only stars, while you type it. Press Enter at the end."
         $SUDO true || stop "installing the Docker engine needs your administrator password. Nothing was changed."
     fi
     say "Installing the Docker engine. This can take a few minutes."
