@@ -95,8 +95,25 @@ need_root() {
     fi
 }
 
+# ── Long steps ──────────────────────────────────────────────────────
+
+# Other programs' messages go to a log, not the screen: a screen reader would
+# read out every "Unpacking", "Pulling" and "Started". If a step fails, the
+# end of the log is shown.
+LOG="$HOME_DIR/install-log.txt"
+show_log() { say ""; say "The last lines of $LOG:"; tail -n 15 "$LOG"; }
+
+# Says it's still going every minute while a long step works.
+beat() {
+    local message="$1"
+    ( while sleep 60; do say "  $message"; done ) &
+    BEAT=$!
+}
+unbeat() { kill "$BEAT" 2>/dev/null || true; wait "$BEAT" 2>/dev/null || true; }
+
 # ── The Docker engine ───────────────────────────────────────────────
 
+ENGINE_ADDED=""
 have_engine() {
     command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1
 }
@@ -136,7 +153,20 @@ install_engine() {
     say "  $install"
     ask "Install it now?" || stop "the Docker engine is needed. Install it yourself, then run this again."
     need_root
-    $SUDO sh -c "$install"
+    # The password now, while nothing else is being said.
+    if [ -n "$SUDO" ] && ! $SUDO -n true 2>/dev/null; then
+        say "Linux may ask for your password. You may see nothing, or only stars, while you type it. Press Enter at the end."
+        $SUDO true || stop "installing the Docker engine needs your administrator password. Nothing was changed."
+    fi
+    say "Installing the Docker engine. This can take a few minutes."
+    mkdir -p "$HOME_DIR"
+    ENGINE_ADDED=yes
+    beat "Still installing the Docker engine..."
+    # No questions: nobody would see them. (Only apt reads this setting.)
+    if ! $SUDO sh -c "export DEBIAN_FRONTEND=noninteractive; $install" < /dev/null > "$LOG" 2>&1; then
+        unbeat; show_log
+        stop "the Docker engine couldn't be installed. Check the internet connection, and that no other program is installing updates, then run this again."
+    fi
     # Start it now, and whenever the computer starts.
     if command -v systemctl >/dev/null 2>&1; then
         $SUDO systemctl enable --now docker
@@ -144,7 +174,8 @@ install_engine() {
         $SUDO rc-update add docker default && $SUDO service docker start
     elif command -v service >/dev/null 2>&1; then
         $SUDO service docker start
-    fi
+    fi < /dev/null >> "$LOG" 2>&1 || true    # if it isn't running, the check further on says so
+    unbeat
     have_engine || stop "the Docker engine was installed, but 'docker compose' isn't working. Install Docker's compose plugin (https://docs.docker.com/compose/install/linux/), then run this again."
 }
 
@@ -422,24 +453,11 @@ BACKUP_SH
 
 # ── Download and start ──────────────────────────────────────────────
 
-# Says it's still going every minute while a long step works.
-beat() {
-    local message="$1"
-    ( while sleep 60; do say "  $message"; done ) &
-    BEAT=$!
-}
-unbeat() { kill "$BEAT" 2>/dev/null || true; wait "$BEAT" 2>/dev/null || true; }
-
 say ""
 NEW=()
 if [ -n "$UPDATE" ]; then NEW=(-f "$(basename "$tmp")"); fi
 say "Downloading FreeHand: about 1.8 GB the first time (much less for an update), taking about 7 GB of space. Have about 12 GB free, so there's room for updates and your own files. On a slow connection this can take an hour or more."
-# Docker's own messages go to a log, not the screen: a screen reader would
-# read out every "Pulling" and "Started". If a step fails, the end of the
-# log is shown.
-LOG="$HOME_DIR/install-log.txt"
-: > "$LOG"
-show_log() { say ""; say "The last lines of $LOG:"; tail -n 15 "$LOG"; }
+[ -n "$ENGINE_ADDED" ] || : > "$LOG"
 beat "Still downloading..."
 if ! compose ${NEW[@]+"${NEW[@]}"} pull --quiet >> "$LOG" 2>&1; then unbeat; show_log; rm -f "$tmp"; stop "FreeHand couldn't be downloaded. Check the internet connection, then run this again."; fi
 unbeat

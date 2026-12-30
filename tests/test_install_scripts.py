@@ -124,9 +124,10 @@ else:
 '''
 
 
-def _pretend(tmp_path, *, docker=True, system="Linux", memory_kb=8000000, os_release='ID=ubuntu\nPRETTY_NAME="Ubuntu 24.04 LTS"\n'):
+def _pretend(tmp_path, *, docker=True, engine_after="", system="Linux", memory_kb=8000000, os_release='ID=ubuntu\nPRETTY_NAME="Ubuntu 24.04 LTS"\n'):
     """A folder of pretend commands, and the environment to run with them.
-    docker=False: a docker that isn't working, so the engine is needed."""
+    docker=False: a docker that isn't working, so the engine is needed.
+    engine_after="works" or "fails": what installing the engine then does."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "log.txt"
@@ -149,6 +150,13 @@ def _pretend(tmp_path, *, docker=True, system="Linux", memory_kb=8000000, os_rel
         tool("docker", "exit 1\n")
     for manager in ("apt-get", "dnf", "sudo", "systemctl", "service"):
         tool(manager, f'echo "{manager} $*" >> "{log}"\nexit 0\n')
+    if engine_after:   # sudo runs what it's given, and apt-get talks, as the real ones do
+        tool("sudo", '[ "$1" = -n ] && shift\nexec "$@"\n')
+        works = bin_dir / "docker.works"
+        (tmp_path / "docker.py").write_text(PRETEND_DOCKER, encoding="utf-8")
+        tool("docker", f'[ -e "{works}" ] || exit 1\nexec "{sys.executable}" "{tmp_path / "docker.py"}" "{tmp_path}" "$@"\n')
+        tool("apt-get", f'echo "Unpacking $*"\n[ "{engine_after}" = fails ] && {{ echo "E: Could not get lock"; exit 100; }}\n'
+                        f'[ "$1" = install ] && touch "{works}"\nexit 0\n')
     tool("curl", f'''echo "curl $*" >> "{log}"
 out=""
 while [ $# -gt 0 ]; do
@@ -238,6 +246,27 @@ if RUNS_HERE:
         # The pretend engine still doesn't work afterwards, so it stops there.
         assert "apt-get install -y docker.io docker-compose-v2" in r.stdout
         assert "apt-get" in log.read_text(encoding="utf-8")
+
+
+    def test_installing_docker_is_quiet_and_goes_to_the_log(tmp_path):
+        """About 900 lines went past a screen reader (30 December 2026)."""
+        env, home, _ = _pretend(tmp_path, docker=False, engine_after="works")
+        env["FREEHAND_YES"] = "1"
+        r = _run(env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "Installing the Docker engine. This can take a few minutes." in r.stdout
+        assert "FreeHand is ready" in r.stdout and "Unpacking" not in r.stdout + r.stderr
+        kept = (home / "install-log.txt").read_text(encoding="utf-8")
+        assert "Unpacking install -y docker.io" in kept and "Container freehand-app Started" in kept
+
+
+    def test_when_docker_cant_be_installed_it_says_why(tmp_path):
+        env, home, _ = _pretend(tmp_path, docker=False, engine_after="fails")
+        env["FREEHAND_YES"] = "1"
+        r = _run(env)
+        assert r.returncode == 1
+        assert "E: Could not get lock" in r.stdout and "the Docker engine couldn't be installed" in r.stdout
+        assert not (home / "compose.yml").exists()
 
 
     def test_it_says_so_plainly_on_a_mac(tmp_path):
