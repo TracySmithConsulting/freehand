@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Installing on Linux is quieter.** When it installs Docker, it says so in one
+  line, and Docker's hundreds of lines go to the install log instead of past your
+  screen reader. If it fails, you see the end of the log and what to do. It also
+  says when your password may be asked for.
+
 ## [0.1.52] — 2026-12-29
 
 ### Added
