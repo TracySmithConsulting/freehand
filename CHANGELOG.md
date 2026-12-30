@@ -7,12 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.53] — 2026-12-30
+
 ### Fixed
 
 - **Installing on Linux is quieter.** When it installs Docker, it says so in one
   line, and Docker's hundreds of lines go to the install log instead of past your
   screen reader. If it fails, you see the end of the log and what to do. It also
   says when your password may be asked for.
+- **FreeHand no longer loses a computer that has just reconnected.** After a
+  laptop woke up or changed network, FreeHand could say that no computer was
+  connected while its Helper said it was. Found and fixed by Cole Rodney
+  Migisha. (`core/helper_hub.py`)
+
+### Changed
+
+- **A computer is offered only what its Helper can do.** This is for the Linux
+  Helper, which isn't ready to use yet: it can look, but not click or type.
+  Nothing changes on Windows. Also by Cole Rodney Migisha.
+  (`docs/design/linux-helper.md`)
 
 ## [0.1.52] — 2026-12-29
 
