@@ -175,6 +175,42 @@ def test_a_disconnect_ends_a_waiting_request():
     assert "disconnected" in asyncio.run(go())["error"]
 
 
+def test_an_old_connection_closing_does_not_end_the_new_one():
+    """A Helper that reconnects before FreeHand noticed the old connection die
+    keeps its new connection."""
+    paired = helper_hub.pair(helper_hub.new_code()["code"], "Laptop")
+    device = paired["device_id"]
+    with connect(paired["token"]) as old:
+        old.receive_json()
+        with connect(paired["token"]) as new:
+            new.receive_json()
+            old.close()
+            time.sleep(0.3)
+            assert helper_hub.device_now() == device
+        for _ in range(100):
+            if device not in helper_hub._connected:
+                break
+            time.sleep(0.02)
+        assert helper_hub.device_now() is None  # its own close still ends it
+
+
+def test_a_reconnect_ends_what_was_waiting_on_the_old_connection():
+    async def go():
+        sent = asyncio.Event()
+
+        async def send(message):
+            sent.set()
+
+        async def close():
+            pass
+        helper_hub.connected({"id": "d3", "name": "PC"}, send, close)
+        waiting = asyncio.ensure_future(helper_hub.request("d3", "package", {"do": "install"}))
+        await sent.wait()
+        helper_hub.connected({"id": "d3", "name": "PC"}, send, close)
+        return await asyncio.wait_for(waiting, 2)
+    assert asyncio.run(go()) == {"ok": False, "error": "The computer disconnected."}
+
+
 def test_removing_a_computer_ends_its_access():
     paired = helper_hub.pair(helper_hub.new_code()["code"], "Old PC")
     assert keyed().delete("/api/helpers/" + paired["device_id"]).json()["ok"]
