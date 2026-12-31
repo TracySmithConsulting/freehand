@@ -60,6 +60,7 @@ FORMAT = 1
 KEEP_DAILY = 7
 KEEP_BEFORE = 3                 # made just before putting another one back, or an update
 RECENT = 60 * 60                # Update now has just made one, so an update needs no other
+CLOCK_SLACK = 5                 # seconds a new file's time may be ahead of the clock, as on Windows
 SPARE_BYTES = 300 * 1024 * 1024
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024
 DAILY_FROM_HOUR = 2             # or when the computer is next on
@@ -605,7 +606,7 @@ def _top_files(folder: Path) -> list[Path]:
 def _just_backed_up() -> bool:
     for path in _home().glob("*.zip"):
         try:
-            if NAME_RE.match(path.name) and 0 <= time.time() - path.stat().st_mtime < RECENT:
+            if NAME_RE.match(path.name) and -CLOCK_SLACK <= time.time() - path.stat().st_mtime < RECENT:
                 return True
         except OSError:
             pass
