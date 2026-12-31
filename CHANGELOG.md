@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Clear out many emails with one question.** Ask FreeHand to move, say, your
+  Promotions emails to Trash. It says how many there are, who they're from and
+  what stays, and moves them once you say yes. For Gmail, and for Outlook with
+  a newer OpenConnector. Nothing is deleted for good.
+  (`core/mail_cleanup.py`, `docs/integrations/google-microsoft.md`)
+
+### Fixed
+
+- **FreeHand no longer goes round in circles in Gmail and other connected
+  apps.** It now keeps a short note of what it did there, so "go ahead" carries
+  on instead of starting over. If it still runs out of steps on the same work
+  twice, it says so. (`core/work_notes.py`)
+
 ## [0.1.54] — 2026-12-31
 
 ### Security

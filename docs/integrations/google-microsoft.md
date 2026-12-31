@@ -75,6 +75,25 @@ Ask FreeHand as usual, for example "read my work email" or "what's on my
 calendar this week". If an account isn't connected yet, FreeHand says which
 one and how to connect it.
 
+## Clearing out emails
+
+Ask, for example, "move the promotions in my Gmail to Trash, but keep
+anything from example.org". You can choose by sender, words in the subject,
+how old the emails are, or a Gmail category (Promotions, Social, Updates or
+Forums), or name single emails.
+
+FreeHand finds the emails and asks you once: how many, who they're from and
+what stays. Nothing moves until you say yes, and only the emails you were
+asked about move. At most 5,000 go in one clean-up, only from the inbox, and
+starred or flagged emails stay unless you picked them yourself.
+
+Nothing is deleted for good. Gmail keeps emails in Trash for 30 days, and
+Outlook keeps them in Deleted Items. A long clean-up carries on by itself,
+and FreeHand leaves you a notice when it's done.
+
+Outlook needs an OpenConnector that has the `outlook.move_message` action.
+Without it, FreeHand says so.
+
 ## Notes
 
 - The Microsoft apps' Tenant setting in OpenConnector decides which accounts

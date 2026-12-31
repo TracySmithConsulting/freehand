@@ -133,6 +133,7 @@ KEYWORD_STEPS = (
     ("forget", "Updating what FreeHand remembers"),
     ("send_email", "Sending the email"),
     ("draft", "Writing a draft"),
+    ("clean_up_email", "Finding the emails to clean up"),
     ("email", "Checking your email"),
     ("calendar", "Checking your calendar"),
     ("facebook", "Working on Facebook"),

@@ -39,6 +39,7 @@ SETTING = "account_owners"
 _TOOL_KINDS = {
     "read_email": "email", "send_email": "email", "open_email": "email",
     "reply_to_email": "email", "save_email_draft": "email",
+    "clean_up_email": "email",
     "list_calendar_events": "calendar", "create_calendar_event": "calendar",
     "read_sheets": "sheets", "read_sheet_range": "sheets",
     "list_zoom_meetings": "meetings", "schedule_zoom_meeting": "meetings",

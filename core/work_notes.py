@@ -16,10 +16,13 @@ message uses ("Make the changes you suggested").
 from __future__ import annotations
 
 import json
-from typing import Iterable, List
+import re
+from typing import Iterable, List, Optional
 
 MARK = "[Work notes"
 MAX_LINES = 25
+APPS = "In connected apps:"
+RAN_OUT = "The steps ran out before this was finished."
 
 
 def line(name: str, args, content) -> str:
@@ -79,12 +82,118 @@ def note(log: Iterable[str], out_of_steps: bool) -> str:
         lines = lines[:5] + [f"... {len(lines) - MAX_LINES + 5} more ..."] + lines[-(MAX_LINES - 6):]
     out = "- " + "\n- ".join(lines)
     if out_of_steps:
-        out += "\nThe steps ran out before this was finished."
+        out += "\n" + RAN_OUT
     out += ("\nNext time: if the person agrees or says go ahead, carry on from here. Make the agreed changes "
             "first, on the newest saved copy, in as few document_edit calls as you can (\"paragraphs\" changes "
             "many at once). Don't read again what's listed above; read only the document you're changing, "
             "and only if you need its paragraph numbers.")
     return out
+
+
+# ── Connected apps and email (31 Dec 2026) ─────────────────────────────
+# The same for work in Gmail, WordPress and the rest: "Go" listed the same
+# 800 emails again, seven times. A note says what was done and how far it
+# got, never what an email or page said.
+
+_PAGE_KEYS = ("pageToken", "page_token", "nextLink", "cursor", "after", "offset", "page")
+_NEXT_KEYS = ("nextPageToken", "next_page_token", "next_cursor", "nextLink")
+
+
+def app_step(name: str, args, content) -> Optional[dict]:
+    """What one step in a connected app did, or None for other tools."""
+    args = args if isinstance(args, dict) else {}
+    if name == "app_do":
+        from core.tools import apps
+        did = f"{apps._display(str(args.get('app') or '').lower())}: {str(args.get('action') or '').replace('_', ' ')}"
+        inputs = args.get("inputs") if isinstance(args.get("inputs"), dict) else {}
+    elif name in ("clean_up_email", "read_email", "open_email") or name.startswith(("oc_", "co_")):
+        did, inputs = name.replace("_", " "), args
+    else:
+        return None
+    try:
+        result = json.loads(content) if isinstance(content, str) else {}
+    except ValueError:
+        result = {}
+    result = result if isinstance(result, dict) else {}
+    shown = []
+    for key, value in inputs.items():
+        if key in _PAGE_KEYS or value in (None, "", [], {}):
+            continue
+        if isinstance(value, (list, dict)):
+            value = f"{len(value)} given" if len(value) > 5 or isinstance(value, dict) else ", ".join(map(str, value))
+        shown.append(f"{key} {' '.join(str(value).split())[:70]}")
+    step = {"did": did, "with": "; ".join(shown)[:200], "found": None, "next": "", "problem": "", "waiting": False,
+            "page": next((str(inputs[k]) for k in _PAGE_KEYS if inputs.get(k)), "")}
+    if result.get("approval_id"):
+        step["waiting"] = result["approval_id"]
+        return step
+    if result.get("error"):
+        step["problem"] = " ".join(str(result.get("tell_the_person") or result["error"]).split())[:120]
+        return step
+    data = result.get("result") if isinstance(result.get("result"), dict) else result
+    if isinstance(data.get("found"), int):
+        step["found"] = data["found"]
+    else:
+        step["found"] = next((len(v) for v in data.values() if isinstance(v, list)), None)
+    following = next((str(data[k]) for k in _NEXT_KEYS if data.get(k)), "")
+    step["next"] = following if len(following) <= 80 else "more"
+    return step
+
+
+def app_note(steps: Iterable[dict], out_of_steps: bool) -> str:
+    """The note for work in connected apps, or "" when there was none."""
+    groups: dict = {}
+    for s in steps:
+        groups.setdefault((s["did"], s["with"]), []).append(s)
+    if not groups:
+        return ""
+    lines = []
+    for (did, inputs), same in list(groups.items())[-8:]:
+        last, found = same[-1], [s["found"] for s in same if s["found"] is not None]
+        said = f"- {did}" + (f" ({inputs})" if inputs else "") + (f", {len(same)} times" if len(same) > 1 else "")
+        if last["waiting"]:
+            said += f": waiting for the person's yes (approval {last['waiting']}). Tell them so; don't do it again"
+        elif last["problem"]:
+            said += f": didn't work: {last['problem']}"
+        elif found:
+            said += f": {sum(found)} found"
+        if last["next"]:
+            said += "; not all of it" + (f", the next page is {last['next']}" if last["next"] != "more" else "")
+        lines.append(said)
+    out = APPS + "\n" + "\n".join(lines)
+    if out_of_steps:
+        out += "\n" + RAN_OUT
+    return out + ("\nThe lists and ids you collected are gone: only this note is kept. If the person says go ahead, "
+                  "don't list the same things again: do the next step. For many emails at once use clean_up_email, "
+                  "which makes the list itself.")
+
+
+def _last_note(history: list) -> str:
+    for message in reversed(history or []):
+        if message.get("role") == "assistant":
+            text = str(message.get("content") or "")
+            return text[text.find(MARK):] if MARK in text else ""
+    return ""
+
+
+def going_round(history: list, steps: list) -> bool:
+    """True when the steps ran out on the same kind of work as last time,
+    with nothing to show for it: saying "go" again won't help."""
+    before = _last_note(history)
+    if not steps or APPS not in before or RAN_OUT not in before.split(APPS, 1)[1]:
+        return False
+    if any(s["waiting"] for s in steps):
+        return False  # it's asked the person something
+    # Carrying on from the next page isn't a circle; starting over and
+    # getting to that page again is, so only where each kind of step began.
+    began: dict = {}
+    for s in steps:
+        began.setdefault(s["did"], s["page"])
+    following = set(re.findall(r"the next page is (\S+)$", before, re.M))
+    if following & set(began.values()):
+        return False
+    lines = [line for line in before.split(APPS, 1)[1].splitlines() if line.startswith("- ")]
+    return all(any(line.startswith("- " + s["did"]) for line in lines) for s in steps)
 
 
 def strip(reply: str) -> str:
@@ -104,7 +213,16 @@ def as_history(work_note: str) -> str:
 
 def under_way(history: list) -> bool:
     """True when FreeHand's last reply did document work."""
-    for message in reversed(history or []):
-        if message.get("role") == "assistant":
-            return MARK in str(message.get("content") or "")
-    return False
+    text = _last_note(history).split(APPS, 1)[0]
+    return "\n- " in text
+
+
+def groups_under_way(history: list) -> tuple:
+    """The tool groups the last reply was working with, so "Go" has them."""
+    found = ["work"] if under_way(history) else []
+    note = _last_note(history)
+    if APPS in note:
+        found.append("apps")
+        if re.search(r"mail|outlook", note.split(APPS, 1)[1], re.I):
+            found.append("email")
+    return tuple(found)

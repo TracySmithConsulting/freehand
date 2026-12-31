@@ -237,6 +237,9 @@ TOOL_REGISTRY: Dict[str, str] = {
     "reply_to_email":     "write",
     # Nothing is sent: the draft waits in their Drafts for them to send.
     "save_email_draft":   "read",
+    # Counting is free; moving emails to Trash always asks first
+    # (core/mail_cleanup.py ask_first, in core/agent.py).
+    "clean_up_email":     "read",
     # The person's notes and folders (core/folders.py). Reading only; the
     # import copies into FreeHand's own vault and never changes theirs.
     "read_text_file":     "read",
@@ -1057,6 +1060,10 @@ TOOL_REGISTRY.update({name: "read" for name in _workbench.TOOLS})
 from core.tools import apps as _apps  # noqa: E402
 
 TOOL_SCHEMAS.update(_apps.SCHEMAS)
+
+# Many emails to Trash, with one question (core/mail_cleanup.py).
+from core import mail_cleanup as _mail_cleanup  # noqa: E402
+TOOL_SCHEMAS["clean_up_email"] = _mail_cleanup.SCHEMA
 TOOL_REGISTRY.update({name: "read" for name in _apps.TOOLS})
 
 
@@ -1206,6 +1213,7 @@ You have access to the following tool categories:
 - reply_to_email(service, label, id, about, body) — Reply in the email's conversation (asks the person first)
 - save_email_draft(service, label, to, subject, body, reply_to_id) — Put it in their Drafts to send themselves
 - send_email(service, label, to, subject, body) — Send a new email (asks the person first)
+- clean_up_email(service, action, ...) — Move many emails to Trash in one step (asks first)
 - list_calendar_events(service, label, from, to) — List calendar events
 - create_calendar_event(service, label, title, start, ...) — Add an event (asks the person first)
 - read_sheets(label, spreadsheet_id) — Read Google Sheets info
