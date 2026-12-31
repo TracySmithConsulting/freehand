@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.54] — 2026-12-31
+
+### Security
+
+- **The WhatsApp connection can't be frozen or crashed in four known ways.**
+  They were in `ws`, a part it uses to reach WhatsApp, now updated from 8.23.1
+  to 8.23.4. (`freehand/bridge/package-lock.json`)
+
 ### Fixed
 
 - **An update no longer makes a second backup when there's a new one.** On
