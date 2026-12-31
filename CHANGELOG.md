@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **An update no longer makes a second backup when there's a new one.** On
+  Windows, a new file's time can be a moment ahead of the clock, and FreeHand
+  then sometimes didn't see the backup it had just made. (`core/backups.py`)
+
 ## [0.1.53] — 2026-12-30
 
 ### Fixed

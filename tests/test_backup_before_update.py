@@ -114,6 +114,14 @@ def test_update_now_has_just_made_one(running):
     assert backups.before_update() is True
 
 
+@pytest.mark.parametrize("ahead, copied", [(2, False), (3600, True)])
+def test_a_backup_a_moment_ahead_of_the_clock_is_new(running, ahead, copied):
+    """Windows can date a new file just after time.time(). An hour ahead means
+    the clock was changed, so that file's age says nothing."""
+    age(backups._keep(backups.make("daily"), "daily"), -ahead)
+    assert backups.before_update() is copied
+
+
 def test_cut_off_partway_the_next_start_carries_on(running, monkeypatch):
     def stop(*a):
         raise KeyboardInterrupt
