@@ -160,6 +160,16 @@ what goes to the services you choose.
 The commands, the connection setup, importing from other agents, how it
 fits together and the API are in [FreeHand for developers](docs/developers.md).
 
+## Thank you
+
+FreeHand is made by Tracy Smith, with help from:
+
+- [Cole Rodney Migisha](https://github.com/coleRodneyMigisha), who is building
+  the FreeHand Helper for Linux.
+
+Would you like to help? Code, testing, ideas and telling us what's hard to use
+all count. Start with [how to contribute](CONTRIBUTING.md).
+
 ## Code signing policy
 
 Free code signing provided by [SignPath.io](https://about.signpath.io),
