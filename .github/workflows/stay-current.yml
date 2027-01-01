@@ -37,8 +37,9 @@ jobs:
           TITLE: "Monthly check: newer versions and Ollama models"
         run: |
           # Only an issue this workflow opened itself, never one somebody else gave the same title.
-          open=$(gh issue list --app github-actions --state open --limit 100 --json number,title \
-            -q 'map(select(.title == env.TITLE)) | .[0].number // empty')
+          # Asks for the list itself: GitHub's search can miss an issue that's there.
+          open=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            -q 'map(select(.title == env.TITLE and (.pull_request | not))) | .[0].number // empty')
           if [ -n "$open" ]; then
             gh issue edit "$open" --body-file "$RUNNER_TEMP/report.md"
             gh issue comment "$open" --body "Checked again. The list above is up to date."
