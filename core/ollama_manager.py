@@ -20,15 +20,20 @@ it with winget (-InstallOllama).
 """
 from __future__ import annotations
 
+import datetime
 import json
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Optional
 
 # Models that can use tools, smallest first: (name, download GB if the
-# library can't be reached, what it's like).
+# library can't be reached, what it's like). Change LAST_CHECKED whenever you
+# go through the list again; the monthly issue reminds us
+# (scripts/check_new_versions.py).
+LAST_CHECKED = "2027-01-01"
 CANDIDATES = (
     ("qwen3:1.7b", 1.4, "Very small and quick. Fine for simple chats, weak at harder tasks."),
     ("llama3.2:3b", 2.0, "Small and quick, from Meta. Good for everyday chats."),
@@ -42,6 +47,10 @@ CANDIDATES = (
 _pull = {"model": "", "status": "", "completed": 0, "total": 0, "done": False, "error": "", "started": 0.0}
 _pull_lock = threading.Lock()
 _size_cache: dict[str, float] = {}
+_tools_cache: dict[str, bool] = {}
+# Models without the usual template are read by a parser built into Ollama.
+# All of those can use tools, except these (ollama/model/parsers, Jan 2027).
+_PARSERS_WITHOUT_TOOLS = {"", "passthrough", "olmo3-think"}
 
 
 DEFAULT_PORT = 11434
@@ -104,17 +113,52 @@ def _best_gpu(info: dict) -> Optional[dict]:
     return max(gpus, key=lambda g: float(g.get("vram_gb") or 0), default=None)
 
 
+def _library(model: str, what: str) -> bytes:
+    """One small file about a model from Ollama's library (not the model)."""
+    name = urllib.parse.quote(model.partition(":")[0])
+    req = urllib.request.Request(
+        f"https://registry.ollama.ai/v2/library/{name}/{what}",
+        headers={"Accept": "application/vnd.docker.distribution.manifest.v2+json"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return resp.read(1_000_000)
+
+
+def _manifest(model: str) -> dict:
+    return json.loads(_library(model, "manifests/" + urllib.parse.quote(model.partition(":")[2] or "latest")))
+
+
+def can_use_tools(model: str) -> Optional[bool]:
+    """Can this model use tools? Asked before it's downloaded (cached).
+
+    None means Ollama's library couldn't say."""
+    if model in _tools_cache:
+        return _tools_cache[model]
+    try:
+        manifest = _manifest(model)
+        template = next((layer["digest"] for layer in manifest.get("layers") or []
+                         if str(layer.get("mediaType")).endswith(".template")), "")
+        can = bool(template) and b".Tools" in _library(model, "blobs/" + template)
+        if not can:
+            config = json.loads(_library(model, "blobs/" + manifest["config"]["digest"]))
+            can = str(config.get("parser") or "") not in _PARSERS_WITHOUT_TOOLS
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    _tools_cache[model] = can
+    return can
+
+
+def day(iso: str) -> str:
+    """2027-01-01 as 1 January 2027."""
+    d = datetime.date.fromisoformat(iso)
+    return f"{d.day} {d:%B %Y}"
+
+
 def download_size(model: str, fallback: float) -> float:
     """Download size in GB, from Ollama's library (cached)."""
     if model in _size_cache:
         return _size_cache[model]
-    name, _, tag = model.partition(":")
-    req = urllib.request.Request(
-        f"https://registry.ollama.ai/v2/library/{name}/manifests/{tag or 'latest'}",
-        headers={"Accept": "application/vnd.docker.distribution.manifest.v2+json"})
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            manifest = json.loads(resp.read())
+        manifest = _manifest(model)
         size = round(sum(int(layer.get("size") or 0) for layer in manifest.get("layers") or []) / 1e9, 1)
         _size_cache[model] = size or fallback
     except (urllib.error.URLError, OSError, ValueError):
@@ -144,8 +188,9 @@ def ollama_recommendations() -> list:
 def recommend(info: Optional[dict], from_ollama: Optional[list] = None) -> dict:
     """Up to three models that fit this computer, best fit first.
 
-    Ollama's own suggestions come first when it has any; FreeHand's list
-    (CANDIDATES) fills in for older Ollama or when Ollama isn't running.
+    Ollama's own suggestions come first when it has any that can use tools;
+    FreeHand's list (CANDIDATES) fills in for older Ollama, or when Ollama
+    isn't running.
     """
     if not info:
         return {"known": False, "models": []}
@@ -160,12 +205,15 @@ def recommend(info: Optional[dict], from_ollama: Optional[list] = None) -> dict:
             runs_on = "processor"
         else:
             continue
+        if not can_use_tools(r["model"]):
+            continue
         rows.append({"model": r["model"], "download_gb": download_size(r["model"], r["needs_gb"]),
                      "blurb": r["blurb"] + ".", "runs_on": runs_on, "source": "ollama"})
     if rows:
         best = rows[:3]
         best[0]["best"] = True
-        return {"known": True, "summary": _summary(gpu, vram, ram), "models": best}
+        return {"known": True, "summary": _summary(gpu, vram, ram), "models": best,
+                "where_from": "These are Ollama's own suggestions. FreeHand checked that each can use tools."}
     for name, fallback, blurb in CANDIDATES:
         size = download_size(name, fallback)
         on_gpu = vram and size + 1.0 <= vram
@@ -179,7 +227,8 @@ def recommend(info: Optional[dict], from_ollama: Optional[list] = None) -> dict:
     best = rows[:3]
     if best:
         best[0]["best"] = True
-    return {"known": True, "summary": _summary(gpu, vram, ram), "models": best}
+    return {"known": True, "summary": _summary(gpu, vram, ram), "models": best,
+            "where_from": f"This is FreeHand's own list, last checked on {day(LAST_CHECKED)}. Each can use tools."}
 
 
 def _summary(gpu: Optional[dict], vram: float, ram: float) -> str:

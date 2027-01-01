@@ -36,10 +36,13 @@ FreeHand manages this on the AI model page, **Models on this computer
 ## How the recommendations work
 
 - They only include models that can use tools, because FreeHand needs that.
+  FreeHand looks this up in Ollama's library before suggesting a model.
 - **Newer Ollama recommends models itself,** with the video memory each
   needs. FreeHand uses that list, without Ollama's cloud models, and keeps
-  the ones that fit your graphics card. Older Ollama gets FreeHand's own
-  list instead.
+  the ones that fit this computer and can use tools. If none are left, or
+  Ollama is older, you get FreeHand's own list instead.
+- **How fresh the list is:** the page says where the suggestions come from,
+  and when FreeHand's own list was last checked.
 - **Graphics cards:** a model fits a graphics card if its size plus a
   little room fits in the card's memory. Built-in Intel graphics don't
   count, because they share the computer's memory.

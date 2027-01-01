@@ -2709,6 +2709,7 @@
           <div id="ollama-setup" class="hint" hidden></div>
           <p id="ollama-computer" class="hint"></p>
           <h4 id="ollama-recommended-heading" hidden>Recommended for this computer</h4>
+          <p id="ollama-recommended-from" class="hint" hidden></p>
           <ul id="ollama-recommended" class="model-results" aria-labelledby="ollama-recommended-heading"></ul>
           <div id="ollama-download" hidden>
             <label for="ollama-progress" id="ollama-progress-label">Download progress</label>
@@ -7379,6 +7380,8 @@
           var ul = el('ollama-recommended');
           ul.innerHTML = '';
           el('ollama-recommended-heading').hidden = !(rec.models || []).length;
+          el('ollama-recommended-from').hidden = !(rec.models || []).length;
+          el('ollama-recommended-from').textContent = rec.where_from || '';
           (rec.models || []).forEach(function(m) {
             var li = document.createElement('li');
             var text = document.createElement('span');
