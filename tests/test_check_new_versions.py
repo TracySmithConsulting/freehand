@@ -12,7 +12,7 @@ COMPOSE = (ROOT / "compose.yml").read_text(encoding="utf-8")
 
 def _web(latest="v99.0.0", suggestions=()):
     def fetch(url):
-        if "api.github.com" in url:
+        if url.startswith("https://api.github.com/"):
             return {"tag_name": latest}
         return {"recommendations": [{"model": m, "vram_bytes": 6_000_000_000} for m in suggestions]}
     return fetch
