@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A copy in your Sent folder.** Emails FreeHand sends from your own domain
+  are now kept in Sent, as your email program does. If that doesn't work,
+  FreeHand says so. (`core/tools/own_email.py`)
+
 ### Fixed
 
 - **Your answers reach FreeHand.** When FreeHand asked questions after doing
