@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.55] — 2027-01-01
+
 ### Added
 
 - **Clear out many emails with one question.** Ask FreeHand to move, say, your
@@ -14,7 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what stays, and moves them once you say yes. For Gmail and Outlook. Nothing
   is deleted for good.
   (`core/mail_cleanup.py`, `docs/integrations/google-microsoft.md`)
-
 - **See how fresh the Ollama suggestions are.** The AI model page says where
   they come from, and when FreeHand's own list was last checked.
   (`core/ollama_manager.py`, `docs/integrations/ollama.md`)
@@ -28,10 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **OpenConnector is updated to 1.13.0,** which can move Outlook emails. Your
   sign-ins are kept. (`compose.yml`, `install/compose.yml`)
 - **FreeHand's memory is updated: Hindsight 1.4.1.** It keeps track of who said
-  what, so something FreeHand said isn't remembered as if you said it. In our
-  tests with made-up memories it found better matches, just as quickly. What
-  FreeHand remembers is kept. This update downloads about 2 GB once, and a new
-  install needs about 15 GB of free space. (`compose.yml`, `install/compose.yml`)
+  what, so something FreeHand said isn't remembered as if you said it. It finds
+  better matches, and FreeHand's search settings are changed to keep that quick.
+  What FreeHand remembers is kept. This update downloads about 2 GB once and
+  takes about 7 GB of space. A new install downloads about 3 GB and needs about
+  15 GB of free space. (`compose.yml`, `install/compose.yml`)
 
 ### Fixed
 
