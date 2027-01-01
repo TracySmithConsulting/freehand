@@ -3797,12 +3797,14 @@
             bubble.className = 'agent-bubble';
             responseEl.appendChild(window.fillReply(bubble, data.text));
           }
+          // Added after what's there, never with innerHTML +=: that makes the
+          // question form again without its Send, and the answers went nowhere.
           if (steps.length > 1) {
             // What it did, in the same plain words as while it worked.
             var stepsHtml = '<details class="tools-toggle"><summary>What FreeHand did (' + steps.length +
               (steps.length === 1 ? ' step' : ' steps') + ')</summary><ol class="tools-list">';
             steps.forEach(function(s) { stepsHtml += '<li>' + escapeHtml(s) + '</li>'; });
-            responseEl.innerHTML += stepsHtml + '</ol></details>';
+            responseEl.insertAdjacentHTML('beforeend', stepsHtml + '</ol></details>');
           }
           var showAllTools = document.getElementById('show-all-toggle');
           if (data.tools_used && data.tools_used.length > 0 && showAllTools && showAllTools.checked) {
@@ -3811,10 +3813,10 @@
               toolHtml += '<li><strong>' + escapeHtml(tc.name) + '</strong>: ' + escapeHtml((tc.result || '').substring(0, 100)) + (tc.result && tc.result.length > 100 ? '...' : '') + '</li>';
             });
             toolHtml += '</ul></details>';
-            responseEl.innerHTML += toolHtml;
+            responseEl.insertAdjacentHTML('beforeend', toolHtml);
           }
           if (data.error) {
-            responseEl.innerHTML += '<div class="js-error-text">That didn\u2019t work: ' + escapeHtml(data.error) + '</div>';
+            responseEl.insertAdjacentHTML('beforeend', '<div class="js-error-text">That didn\u2019t work: ' + escapeHtml(data.error) + '</div>');
             // Nothing typed is lost: it goes back in the box to try again.
             if (!data.text && !input.value) input.value = value;
           }
@@ -3823,10 +3825,10 @@
           var u = data.usage, showAll = document.getElementById('show-all-toggle');
           if (u && u.calls && showAll && showAll.checked) {
             var total = (u.prompt_tokens || 0) + (u.completion_tokens || 0);
-            responseEl.innerHTML += '<p class="hint">This reply used ' + (u.estimated ? 'roughly ' : 'about ') +
+            responseEl.insertAdjacentHTML('beforeend', '<p class="hint">This reply used ' + (u.estimated ? 'roughly ' : 'about ') +
               total.toLocaleString() + ' tokens (' + (u.prompt_tokens || 0).toLocaleString() + ' sent, ' +
               (u.completion_tokens || 0).toLocaleString() + ' written), in ' + u.calls +
-              (u.calls === 1 ? ' model call.' : ' model calls.') + '</p>';
+              (u.calls === 1 ? ' model call.' : ' model calls.') + '</p>');
           }
           showAnswersAbove(data.approvals);
           if (data.error && !data.text) showStatus('FreeHand couldn\u2019t answer that. Your message is back in the box.', 'error');

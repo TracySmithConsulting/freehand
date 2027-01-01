@@ -160,6 +160,11 @@ async function main() {
       answer = answers.responses[key] !== undefined ? answers.responses[key] : answers.responses[base];
     }
     if (answer === undefined) {
+      // "/api/agent/progress/*": an address with an id in it.
+      const any = Object.keys(answers.responses).find((k) => k.endsWith('*') && base.startsWith(k.slice(0, -1)));
+      answer = any && answers.responses[any];
+    }
+    if (answer === undefined) {
       return { ok: false, status: 404, json: async () => ({ detail: 'no replay answer for ' + key }) };
     }
     // {__wait: ms, ...}: an answer that takes a while.
@@ -195,6 +200,11 @@ async function main() {
   }
 
 
+  // linkedom has no requestSubmit, and no form.elements.
+  const commandForm = document.getElementById('command-form');
+  if (!commandForm.elements) Object.defineProperty(Object.getPrototypeOf(commandForm), 'elements',
+    { get() { return this.querySelectorAll('input, select, textarea, button, fieldset'); } });
+  if (!commandForm.requestSubmit) commandForm.requestSubmit = () => commandForm.dispatchEvent(new sandboxWindow.Event('submit', { bubbles: true, cancelable: true }));
   const vm = require('vm');
   const ctx = vm.createContext(sandboxWindow);
 
@@ -252,6 +262,8 @@ async function main() {
         //    dispatch the submit event explicitly.
         //  - anything else (type=button, or a button outside a form) →
         //    plain .click(), which fires its addEventListener handlers.
+        // linkedom doesn't tick a box or radio button when it's clicked.
+        if (/^(radio|checkbox)$/.test(el.getAttribute('type') || '')) el.checked = true;
         let handled = false;
         if (el.tagName === 'BUTTON') {
           const type = (el.getAttribute('type') || 'submit').toLowerCase();
