@@ -329,6 +329,8 @@ def test_hindsight_is_set_up_to_search_quickly():
     from pathlib import Path
     for name in ("compose.yml", "install/compose.yml", "scripts/provision_tenant.py"):
         text = (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
-        assert "HINDSIGHT_API_RERANKER_MAX_CANDIDATES_MID=150" in text
+        assert "HINDSIGHT_API_RERANKER_MAX_CANDIDATES_MID=100" in text
+        assert "HINDSIGHT_API_RERANKER_LOCAL_BATCH_SIZE=8" in text
+        assert "OMP_NUM_THREADS=4" in text and "MKL_NUM_THREADS=4" in text
         assert "HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING=true" in text
         assert "HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW=50" in text

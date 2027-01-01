@@ -75,10 +75,15 @@ services:
       # Memories are ranked on the processor. Sorted by length first, that takes
       # about a third of the time, with the same result.
       - HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING=true
-      # Rank the 150 likeliest memories, not 300. Since 1.2.0 Hindsight has a
-      # better but slower ranking model; this makes searches as quick as before,
-      # with nearly the same answers.
-      - HINDSIGHT_API_RERANKER_MAX_CANDIDATES_MID=150
+      # Rank the 100 likeliest memories, not 300: since 1.2.0 Hindsight has a
+      # better but slower ranking model. In groups of 8, not 32, so that one long
+      # memory slows down fewer others; the answers are the same.
+      - HINDSIGHT_API_RERANKER_MAX_CANDIDATES_MID=100
+      - HINDSIGHT_API_RERANKER_LOCAL_BATCH_SIZE=8
+      # By itself it uses every processor thread, up to 16, and they get in each
+      # other's way. Four were as quick as eight.
+      - OMP_NUM_THREADS=4
+      - MKL_NUM_THREADS=4
       # When it's still too slow, FreeHand asks for a "low" search. By itself
       # that ranks just as many as a full one.
       - HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW=50

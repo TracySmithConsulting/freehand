@@ -124,7 +124,9 @@ in the background, and shows what it remembers on the Memory page.
   line. Without it, it can't make a new bank once it holds a few thousand
   memories. FreeHand's own has it. Give it
   `-e HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING=true`,
-  `-e HINDSIGHT_API_RERANKER_MAX_CANDIDATES_MID=150` and
+  `-e HINDSIGHT_API_RERANKER_MAX_CANDIDATES_MID=100`,
+  `-e HINDSIGHT_API_RERANKER_LOCAL_BATCH_SIZE=8`, `-e OMP_NUM_THREADS=4`,
+  `-e MKL_NUM_THREADS=4` and
   `-e HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW=50` too. Without those, searching
   hundreds of memories can take longer than FreeHand waits.
 
