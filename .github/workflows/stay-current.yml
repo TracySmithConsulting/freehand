@@ -1,0 +1,47 @@
+# Once a month, looks for newer versions of OpenConnector and Hindsight, and
+# reminds us to try FreeHand's list of Ollama models again. It puts what it
+# finds in one issue. It never updates anything, and uses no AI.
+# The report comes from scripts/check_new_versions.py.
+name: Monthly version check
+
+on:
+  schedule:
+    - cron: "17 6 1 * *" # the 1st of each month, 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.repository == 'TracySmithConsulting/freehand'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write the report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/check_new_versions.py > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Put it in an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "Monthly check: newer versions and Ollama models"
+        run: |
+          # Only an issue this workflow opened itself, never one somebody else gave the same title.
+          open=$(gh issue list --app github-actions --state open --limit 100 --json number,title \
+            -q 'map(select(.title == env.TITLE)) | .[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue edit "$open" --body-file "$RUNNER_TEMP/report.md"
+            gh issue comment "$open" --body "Checked again. The list above is up to date."
+          else
+            gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/report.md"
+          fi

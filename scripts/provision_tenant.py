@@ -98,12 +98,12 @@ DEFAULT_BASE_PORT = 8100
 # digest from `docker image inspect --format "{{.RepoDigests}}"`.
 OC_IMAGE = (
     "ghcr.io/oomol-lab/open-connector"
-    "@sha256:169643bed6fd3f78830ef649cec04dd20d29a9ad72b86e8b834739f32acd554b"
+    "@sha256:169643bed6fd3f78830ef649cec04dd20d29a9ad72b86e8b834739f32acd554b"  # v1.13.0
 )
 # Keep in step with the hindsight image in the repo's compose.yml.
 HINDSIGHT_IMAGE = (
     "ghcr.io/vectorize-io/hindsight"
-    "@sha256:50311d02b4d5d2b7c5242bd336edf8735df8374eaad496a92f49c83b37d2aa06"
+    "@sha256:50311d02b4d5d2b7c5242bd336edf8735df8374eaad496a92f49c83b37d2aa06"  # v1.1.0
 )
 # FreeHand's own published images (.github/workflows/images.yml). A
 # tenant's .env can pin FREEHAND_VERSION; otherwise it runs the newest

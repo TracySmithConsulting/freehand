@@ -51,7 +51,7 @@ services:
     # scripts/provision_tenant.py. To upgrade: docker pull
     # ghcr.io/oomol-lab/open-connector:latest, test it, then copy the new
     # digest from `docker image inspect --format "{{.RepoDigests}}"`.
-    image: ghcr.io/oomol-lab/open-connector@sha256:169643bed6fd3f78830ef649cec04dd20d29a9ad72b86e8b834739f32acd554b
+    image: ghcr.io/oomol-lab/open-connector@sha256:169643bed6fd3f78830ef649cec04dd20d29a9ad72b86e8b834739f32acd554b # v1.13.0
     container_name: freehand-open-connector
     restart: unless-stopped
     logging: *logging
@@ -102,7 +102,7 @@ services:
   hindsight:
     # Pinned by digest, like open-connector. To upgrade: docker pull
     # ghcr.io/vectorize-io/hindsight:latest, test it, copy the new digest.
-    image: ghcr.io/vectorize-io/hindsight@sha256:50311d02b4d5d2b7c5242bd336edf8735df8374eaad496a92f49c83b37d2aa06
+    image: ghcr.io/vectorize-io/hindsight@sha256:50311d02b4d5d2b7c5242bd336edf8735df8374eaad496a92f49c83b37d2aa06 # v1.1.0
     container_name: freehand-hindsight
     restart: unless-stopped
     # Each new memory store gets a search index, and with a few thousand

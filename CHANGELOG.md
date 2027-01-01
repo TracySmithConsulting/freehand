@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is deleted for good.
   (`core/mail_cleanup.py`, `docs/integrations/google-microsoft.md`)
 
+- **See how fresh the Ollama suggestions are.** The AI model page says where
+  they come from, and when FreeHand's own list was last checked.
+  (`core/ollama_manager.py`, `docs/integrations/ollama.md`)
+- **For maintainers: a monthly reminder.** Once a month, an issue lists newer
+  versions of OpenConnector and Hindsight, and says when to try the Ollama
+  models again. It updates nothing by itself.
+  (`scripts/check_new_versions.py`, `.github/workflows/stay-current.yml`)
+
 ### Changed
 
 - **OpenConnector is updated to 1.13.0,** which can move Outlook emails. Your
@@ -26,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   apps.** It now keeps a short note of what it did there, so "go ahead" carries
   on instead of starting over. If it still runs out of steps on the same work
   twice, it says so. (`core/work_notes.py`)
+- **Ollama suggestions are only models that can use tools.** FreeHand now checks
+  this for Ollama's own suggestions too, before you download one.
+  (`core/ollama_manager.py`)
 
 ## [0.1.54] — 2026-12-31
 

@@ -33,7 +33,7 @@ x-logging: &logging
 services:
   open-connector:
     # Gmail, Outlook, calendars, Zoom and the other connections.
-    image: ghcr.io/oomol-lab/open-connector@sha256:169643bed6fd3f78830ef649cec04dd20d29a9ad72b86e8b834739f32acd554b
+    image: ghcr.io/oomol-lab/open-connector@sha256:169643bed6fd3f78830ef649cec04dd20d29a9ad72b86e8b834739f32acd554b # v1.13.0
     container_name: freehand-open-connector
     restart: unless-stopped
     logging: *logging
@@ -59,7 +59,7 @@ services:
   hindsight:
     # Long-term memory. It thinks with FreeHand's own AI model, through
     # FreeHand, so the person sets a model up only once.
-    image: ghcr.io/vectorize-io/hindsight@sha256:50311d02b4d5d2b7c5242bd336edf8735df8374eaad496a92f49c83b37d2aa06
+    image: ghcr.io/vectorize-io/hindsight@sha256:50311d02b4d5d2b7c5242bd336edf8735df8374eaad496a92f49c83b37d2aa06 # v1.1.0
     container_name: freehand-hindsight
     restart: unless-stopped
     # Room to make the search index of a new memory store, once there are a
