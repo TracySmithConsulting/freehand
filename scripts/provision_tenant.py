@@ -98,7 +98,7 @@ DEFAULT_BASE_PORT = 8100
 # digest from `docker image inspect --format "{{.RepoDigests}}"`.
 OC_IMAGE = (
     "ghcr.io/oomol-lab/open-connector"
-    "@sha256:61e5e29a9ae7d8e817e8050d062ed57134e069cea3e7eef7cb15349c11b7a76d"
+    "@sha256:169643bed6fd3f78830ef649cec04dd20d29a9ad72b86e8b834739f32acd554b"
 )
 # Keep in step with the hindsight image in the repo's compose.yml.
 HINDSIGHT_IMAGE = (

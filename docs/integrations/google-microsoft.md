@@ -91,8 +91,8 @@ Nothing is deleted for good. Gmail keeps emails in Trash for 30 days, and
 Outlook keeps them in Deleted Items. A long clean-up carries on by itself,
 and FreeHand leaves you a notice when it's done.
 
-Outlook needs an OpenConnector that has the `outlook.move_message` action.
-Without it, FreeHand says so.
+Outlook needs OpenConnector 1.13.0, which comes with FreeHand. With an older
+one, FreeHand says so.
 
 ## Notes
 
