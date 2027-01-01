@@ -401,6 +401,15 @@ WORK_TOOLS = frozenset({
 })
 
 
+GOING_ROUND = ("I'm going round in circles: I used up all my steps on the same work as last time. "
+               "Saying \"go\" again won't help.")
+
+
+def _mail_ask_first(args: dict):
+    from core import mail_cleanup
+    return mail_cleanup.ask_first(args)
+
+
 def _work_delete(args: dict) -> dict:
     from core import documents
     action, file = str(args.get("action") or "bin"), str(args.get("file") or "")
@@ -674,6 +683,10 @@ async def execute_tool(name: str, args: dict) -> dict:
         elif name.startswith("workbench_"):
             from core.tools import workbench
             result = await workbench.use(name, args)
+            return {"content": json.dumps(result, default=str)}
+        elif name == "clean_up_email":
+            from core import mail_cleanup
+            result = await asyncio.to_thread(mail_cleanup.run_tool, args)
             return {"content": json.dumps(result, default=str)}
         elif name in ("app_actions", "app_do"):
             from core.tools import apps
@@ -970,7 +983,7 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         # A document job under way ("Go ahead", "Make the changes") keeps
         # the work tools, whatever words the message uses.
         from core import work_notes
-        working = ("work",) if work_notes.under_way(history) else ()
+        working = work_notes.groups_under_way(history)
         tools, tool_state = await asyncio.to_thread(
             tool_selection.select, _usable_tools(), [command, *earlier], lean=lean,
             by_topic=tool_selection.tools_by_topic(get_llm_config()), also=working)
@@ -1034,6 +1047,7 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
 
     final_response = {"text": "", "tools_used": [], "error": None}
     work_log: List[str] = []  # what the document tools did, kept with the turn (core/work_notes.py)
+    app_log: List[dict] = []  # and what was done in connected apps and email
     switched = None  # set when a backup model answered instead of the main one
 
     # ── Loop-safety: track recent tool calls to detect infinite retries ──
@@ -1316,6 +1330,27 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
                     "FreeHand's permission level doesn't allow opening web pages after reading documents or email.",
                 }
             tool_result = {"role": "tool", "tool_call_id": tool_call["id"], "content": json.dumps(asked_pages)}
+        elif (tool_name == "clean_up_email" and (allowed is None or tool_name in allowed)
+              and (edge := await asyncio.to_thread(_mail_ask_first, tool_args))):
+            # Moving emails to Trash asks, at every permission level, about
+            # a list FreeHand made itself (core/mail_cleanup.py).
+            if edge.get("refuse"):
+                content = {"error": "not_done", "tell_the_person": edge["refuse"]}
+            else:
+                result = intercept_action(
+                    "oauth_access", edge["ask"],
+                    {"tool": tool_name, "args": edge["args"], "source": source, "caller_id": caller_id},
+                    source, caller_id, force_confirm=True,
+                )
+                content = {
+                    "error": "Waiting for the person's approval.",
+                    "approval_id": result.get("approval_id"),
+                    "asked": edge["ask"],
+                    "tell_the_person": _approval_hint(source, result.get("approval_id"))
+                    if result.get("approval_id") else
+                    "FreeHand's permission level doesn't allow moving emails.",
+                }
+            tool_result = {"role": "tool", "tool_call_id": tool_call["id"], "content": json.dumps(content)}
         elif member_limits.needs_owner_approval(tool_name, tool_args) or _children.needs_parent(tool_name):
             # A member's change on a shared account: the owner approves it,
             # at any permission level, and the member can't approve it. A
@@ -1560,12 +1595,23 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         if tool_name in WORK_TOOLS:
             from core import work_notes
             work_log.append(work_notes.line(tool_name, tool_args, tool_result.get("content", "")))
+        else:
+            from core import work_notes
+            app_step = work_notes.app_step(tool_name, tool_args, tool_result.get("content", ""))
+            if app_step:
+                app_log.append(app_step)
 
     out_of_steps = False
+    going_round = False
     nothing_yet = not final_response["text"] and not final_response["error"]
     if nothing_yet and (final_response["tools_used"] or not job):
         out_of_steps = bool(final_response["tools_used"])
         progress.say("Writing the reply")
+        # The same work as last time, and out of steps again: say so, rather
+        # than report and ask for another "go" (31 Dec 2026, seven times).
+        from core import work_notes
+        going_round = (out_of_steps and len(command.split()) <= tool_selection.FOLLOW_UP_WORDS
+                       and work_notes.going_round(history, app_log))
         # Every turn went on tool calls (for example several searches), so
         # there was no reply - people got an empty message. Ask once more,
         # without tools, for an answer from what was found.
@@ -1575,7 +1621,12 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
                         "tools. Don't mention tools or this message; if something isn't finished, say what's left."
                         + (" For document work that isn't finished, end with the exact changes still to make "
                            "(paragraph numbers and the new wording or style), so they can be made straight away "
-                           "next time, without reading everything again." if work_log else "")),
+                           "next time, without reading everything again." if work_log else "")
+                        + (" Lists and ids you collected are not kept for the next message, so don't say they're "
+                           "ready, and don't promise what you'll do next if they say go." if app_log else "")
+                        + (" You did this same work last time too and ran out of steps again. Don't repeat your "
+                           "last reply. In two or three sentences, say what stops you and one other way to do it."
+                           if going_round else "")),
         })
         last = await call_llm(messages, config=model_cfg)
         count(last)
@@ -1585,6 +1636,8 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
             final_response["error"] = last["error"]
         else:
             final_response["text"] = strip_reasoning(last.get("content", "") or "")
+            if going_round and final_response["text"]:
+                final_response["text"] = GOING_ROUND + "\n\n" + final_response["text"]
 
     note = ""
     from core import work_notes
@@ -1596,6 +1649,8 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         final_response["text"] = _workbench.fix_links(final_response["text"], _wb_people.current())
     if work_log:
         note = work_notes.note(work_log, out_of_steps)
+    if app_log:
+        note = "\n".join(n for n in (note, work_notes.app_note(app_log, out_of_steps)) if n)
     if final_response["text"] and not final_response["error"] and not job and not delegated:
         if member:
             # Its own short chat only, not long-term memory.

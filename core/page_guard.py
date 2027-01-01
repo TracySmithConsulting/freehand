@@ -28,7 +28,7 @@ PRIVATE_READS = frozenset({
     "document_combine", "document_create", "document_fix_accessibility", "document_look",
     "document_save_pdf", "document_make_book", "document_picture",
     "read_docx", "read_xlsx", "read_pptx", "read_text_file",
-    "read_email", "open_email", "read_sheets", "read_sheet_range", "walkthrough_report",
+    "read_email", "open_email", "clean_up_email", "read_sheets", "read_sheet_range", "walkthrough_report",
     "list_calendar_events", "list_folder",
 })
 

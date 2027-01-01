@@ -30,7 +30,8 @@ BUILTIN_GROUPS: dict[str, tuple[str, ...]] = {
     # skill_care is also loaded as soon as a skill is used.
     "skill_care": ("save_skill", "skill_outcome"),
     "forget": ("forget_memory",),
-    "email": ("read_email", "open_email", "reply_to_email", "save_email_draft", "send_email"),
+    "email": ("read_email", "open_email", "reply_to_email", "save_email_draft", "send_email",
+              "clean_up_email"),
     "calendar": ("list_calendar_events", "create_calendar_event"),
     "zoom": ("list_zoom_meetings", "schedule_zoom_meeting"),
     "github": ("github_activity",),
@@ -70,7 +71,7 @@ TOPIC_ONLY = frozenset({"work", "walkthroughs", "workbench", "comments"})
 GROUP_SUMMARIES = {
     "skill_care": "save a new skill, or say how a skill went",
     "forget": "forget something FreeHand remembers",
-    "email": "read, reply to, draft and send email (Gmail, Outlook)",
+    "email": "read, reply to, draft and send email (Gmail, Outlook), and move many emails to Trash at once",
     "calendar": "calendar events",
     "zoom": "Zoom meetings",
     "github": "GitHub projects: issues, pull requests and test runs (read only)",
@@ -99,7 +100,8 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
                    "recipe", "workflow"),
     "forget": ("forget", "forgot", "wrong", "incorrect", "remove", "delete", "mistake", "outdated",
                "untrue", "remembered"),
-    "email": ("email", "emails", "e-mail", "mail", "inbox", "gmail", "outlook", "reply", "send", "draft", "drafts"),
+    "email": ("email", "emails", "e-mail", "mail", "inbox", "gmail", "outlook", "reply", "send", "draft", "drafts",
+              "trash", "spam", "junk", "newsletter", "newsletters", "promotions", "unsubscribe"),
     "calendar": ("calendar", "diary", "meeting", "meetings", "appointment", "appointments",
                  "event", "events", "schedule", "today", "tomorrow", "week", "busy", "free"),
     "zoom": ("zoom",),

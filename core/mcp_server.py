@@ -116,6 +116,9 @@ def _ask_first_edge(name: str, arguments: Dict):
     if name == "app_do":
         from core.tools import apps
         return apps.ask_first(arguments)
+    if name == "clean_up_email":
+        from core import mail_cleanup
+        return mail_cleanup.ask_first(arguments)
     if name == "work_delete":
         from core.agent import work_delete_ask
         return work_delete_ask(arguments)
@@ -177,7 +180,7 @@ def _mcp_tool_call(name: str, arguments: Dict) -> Dict:
         if edge.get("refuse"):
             return {"content": [{"type": "text", "text": edge["refuse"]}], "isError": True}
         result = intercept_action(
-            "oauth_access", edge["ask"], {"tool": name, "args": arguments, "source": "mcp"},
+            "oauth_access", edge["ask"], {"tool": name, "args": edge.get("args", arguments), "source": "mcp"},
             source="mcp", force_confirm=True,
         )
         if not result.get("allowed"):

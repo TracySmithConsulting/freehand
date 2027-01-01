@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 MAX_TURNS = 6
 IDLE_HOURS = 3
 MAX_CHARS = 4000  # per stored message, so one long reply can't crowd out the rest
-MAX_NOTE = 1500   # a reply's work notes: what FreeHand read and saved (core/work_notes.py)
+MAX_NOTE = 2500   # a reply's work notes: what FreeHand read and saved (core/work_notes.py)
 
 
 def _conn() -> sqlite3.Connection:
