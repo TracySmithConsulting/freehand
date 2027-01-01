@@ -695,7 +695,10 @@ services:
       - HINDSIGHT_API_WORKER_ID=freehand-{safe}
       # Quick enough searches on the processor; see compose.yml.
       - HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING=true
-      - HINDSIGHT_API_RERANKER_MAX_CANDIDATES_MID=150
+      - HINDSIGHT_API_RERANKER_MAX_CANDIDATES_MID=100
+      - HINDSIGHT_API_RERANKER_LOCAL_BATCH_SIZE=8
+      - OMP_NUM_THREADS=4
+      - MKL_NUM_THREADS=4
       - HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW=50
     volumes:
       - hindsight-data:/home/hindsight/.pg0
