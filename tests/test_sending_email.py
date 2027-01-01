@@ -45,8 +45,20 @@ RAW = (b"From: Sam <sam@x.com>\r\nSubject: =?utf-8?q?Invoice_due?=\r\nDate: Sun,
 
 
 class FakeIMAP:
+    folders = [rb'(\HasNoChildren) "." INBOX', rb'(\HasNoChildren \Sent) "." INBOX.Sent']
+    kept, already, broken = [], False, False
+
     def __init__(self, host, port, timeout=None, ssl_context=None):
         pass
+
+    def list(self):
+        return "OK", FakeIMAP.folders
+
+    def append(self, folder, flags, when, message):
+        if FakeIMAP.broken:
+            raise OSError("the line dropped")
+        FakeIMAP.kept.append((folder, flags, message))
+        return "OK", [b"done"]
 
     def login(self, user, password):
         pass
@@ -55,6 +67,8 @@ class FakeIMAP:
         return "OK", [b"1"]
 
     def search(self, charset, *criteria):
+        if criteria[0] == "HEADER":
+            return "OK", [b"3" if FakeIMAP.already else b""]
         # Two emails in the inbox; the newest (7) is unread.
         return "OK", [b"7" if criteria == ("UNSEEN",) else b"6 7"]
 
@@ -68,6 +82,8 @@ class FakeIMAP:
 @pytest.fixture
 def servers(monkeypatch):
     FakeSMTP.sent, FakeSMTP.fail_login = [], False
+    for name, value in (("kept", []), ("already", False), ("broken", False), ("folders", FakeIMAP.folders)):
+        monkeypatch.setattr(FakeIMAP, name, value)
     monkeypatch.setattr(own_email.smtplib, "SMTP_SSL", FakeSMTP)
     monkeypatch.setattr(own_email.smtplib, "SMTP", FakeSMTP)
     monkeypatch.setattr(own_email.imaplib, "IMAP4_SSL", FakeIMAP)
@@ -109,10 +125,49 @@ def test_reading_own_domain_email(connected):
 
 def test_sending_from_own_domain(connected, servers):
     out = asyncio.run(integrations.send_email("email", "work", "sam@x.com, lee@y.com", "Hello", "Hi there"))
-    assert out == {"sent": True, "from": "tracy@mybusiness.co.za", "to": ["sam@x.com", "lee@y.com"]}
+    assert out == {"sent": True, "from": "tracy@mybusiness.co.za", "to": ["sam@x.com", "lee@y.com"],
+                   "copy_in_sent": True, "tell_the_person": (
+                       "Sent from tracy@mybusiness.co.za to sam@x.com, lee@y.com. There's a copy in your Sent folder.")}
     msg = servers.sent[0]
     assert msg["From"] == "tracy@mybusiness.co.za" and msg["To"] == "sam@x.com, lee@y.com"
     assert msg.get_content().strip() == "Hi there"
+
+
+def _send():
+    return asyncio.run(integrations.send_email("email", "work", "sam@x.com", "Hallo Zoë", "Hi\nthere"))
+
+
+def test_the_copy_is_the_same_email_and_already_read(connected, servers):
+    _send()
+    (folder, flags, raw), = FakeIMAP.kept
+    copy = own_email.email.message_from_bytes(raw)
+    assert folder == '"INBOX.Sent"' and flags == r"(\Seen)"
+    assert copy["Message-ID"] == servers.sent[0]["Message-ID"] and copy["To"] == "sam@x.com"
+    assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+
+
+@pytest.mark.parametrize("folders, chosen", [
+    ([rb'(\HasNoChildren) "/" INBOX', rb'(\HasNoChildren) "/" "Sent Items"'], '"Sent Items"'),
+    ([rb'(\HasNoChildren) "/" Sent', rb'(\HasNoChildren \Sent) "/" "Gesendet"'], '"Gesendet"'),
+    ([rb'(\Noselect) "/" Sent', (rb'(\HasNoChildren) "/" {9}', b"Sent Mail")], '"Sent Mail"'),
+    ([rb'(\HasNoChildren) NIL Sent'], '"Sent"'),
+])
+def test_the_sent_folder_is_found(connected, monkeypatch, folders, chosen):
+    monkeypatch.setattr(FakeIMAP, "folders", folders)
+    assert _send()["copy_in_sent"] and FakeIMAP.kept[0][0] == chosen
+
+
+def test_no_second_copy_when_the_server_keeps_one(connected, monkeypatch):
+    monkeypatch.setattr(FakeIMAP, "already", True)
+    assert _send()["copy_in_sent"] and FakeIMAP.kept == []
+
+
+@pytest.mark.parametrize("what, value", [("broken", True), ("folders", [rb'(\HasNoChildren) "." INBOX.Resent'])])
+def test_sent_is_still_sent_when_no_copy_could_be_kept(connected, servers, monkeypatch, what, value):
+    monkeypatch.setattr(FakeIMAP, what, value)
+    out = _send()
+    assert out["sent"] and not out["copy_in_sent"] and "error" not in out and len(servers.sent) == 1
+    assert "keep the text" in out["tell_the_person"]
 
 
 def test_a_wrong_password_is_said_plainly(connected, servers):

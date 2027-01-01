@@ -12,15 +12,22 @@ from __future__ import annotations
 import email
 import email.utils
 import imaplib
+import logging
 import re
 import smtplib
 import ssl
+import time
 from email.header import decode_header, make_header
 from email.message import EmailMessage
+from email.policy import SMTP as WIRE
 from typing import Optional
+
+log = logging.getLogger("freehand.own_email")
 
 SERVICE = "email"
 TIMEOUT = 20
+# What mail servers call the folder, when they don't mark it as the one for sent email.
+SENT_NAMES = ("sent", "sent items", "sent messages", "sent mail", "sent-mail")
 
 
 class EmailError(Exception):
@@ -184,6 +191,56 @@ def _check_whose(label: str) -> None:
         raise EmailError(refusal)
 
 
+def _sent_folder(box) -> Optional[str]:
+    """The mailbox's folder for sent email, as it's given back to the server."""
+    _, lines = box.list()
+    named = None
+    for raw in lines or []:
+        if isinstance(raw, tuple):  # a name sent on a line of its own
+            raw = raw[0].rsplit(b"{", 1)[0] + b'"' + raw[1] + b'"'
+        found = re.match(r'\((?P<marks>[^)]*)\) (?:"(?P<sep>[^"]*)"|NIL) (?P<name>.+)$',
+                         (raw or b"").decode("ascii", errors="ignore").strip())
+        if not found or "\\noselect" in found["marks"].lower():
+            continue
+        name = found["name"] if found["name"].startswith('"') else f'"{found["name"]}"'
+        if "\\sent" in found["marks"].lower().split():
+            return name
+        last = name.strip('"')
+        last = last.rsplit(found["sep"], 1)[-1] if found["sep"] else last
+        if named is None and last.lower() in SENT_NAMES:
+            named = name
+    return named
+
+
+def _keep_copy(creds: dict, msg: EmailMessage) -> bool:
+    """Put a sent email in the Sent folder, as an email program does: the
+    server that sends it doesn't. (1 January 2027: a job application went
+    out, and its sender had no copy.) It has been sent by now, so a
+    problem here is never an error, only "no copy"."""
+    box = None
+    try:
+        box = _imap(creds)
+        folder = _sent_folder(box)
+        if not folder:
+            return False
+        # Some servers, Gmail's for one, keep a copy themselves.
+        if box.select(folder, readonly=True)[0] == "OK":
+            there = box.search(None, "HEADER", "Message-ID", f'"{msg["Message-ID"]}"')[1]
+            if there and (there[0] or b"").split():
+                return True
+        return box.append(folder, r"(\Seen)", imaplib.Time2Internaldate(time.time()),
+                          msg.as_bytes(policy=WIRE))[0] == "OK"
+    except Exception as e:
+        log.warning("An email was sent, but no copy was kept in Sent: %s", type(e).__name__)
+        return False
+    finally:
+        try:
+            if box is not None:
+                box.logout()
+        except Exception:
+            pass
+
+
 def send(label: str, to: list, subject: str, body: str) -> dict:
     _check_whose(label)
     creds = credentials(label)
@@ -207,4 +264,8 @@ def send(label: str, to: list, subject: str, body: str) -> dict:
             server.quit()
         except Exception:
             pass
-    return {"sent": True, "from": creds["address"], "to": to}
+    copied = _keep_copy(creds, msg)
+    return {"sent": True, "from": creds["address"], "to": to, "copy_in_sent": copied, "tell_the_person": (
+        f"Sent from {creds['address']} to {', '.join(to)}. "
+        + ("There's a copy in your Sent folder." if copied else
+           "FreeHand couldn't put a copy in your Sent folder, so keep the text if you need it."))}
