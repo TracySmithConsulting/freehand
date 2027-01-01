@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Your answers reach FreeHand.** When FreeHand asked questions after doing
+  a few steps, "Send my answers" lost the answers without a word.
+  (`freehand/static/index.html`)
 - **FreeHand knows what you approved.** After you said yes, it could still
   say a request was waiting for you, even when the work was done. Now its next
   reply knows whether you said yes or no, and whether the step is finished,
