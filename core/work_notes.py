@@ -152,7 +152,8 @@ def app_note(steps: Iterable[dict], out_of_steps: bool) -> str:
         last, found = same[-1], [s["found"] for s in same if s["found"] is not None]
         said = f"- {did}" + (f" ({inputs})" if inputs else "") + (f", {len(same)} times" if len(same) > 1 else "")
         if last["waiting"]:
-            said += f": waiting for the person's yes (approval {last['waiting']}). Tell them so; don't do it again"
+            # What they answered is added when the note is used (core/conversation.py).
+            said += f": asked for the person's yes (approval {last['waiting']})"
         elif last["problem"]:
             said += f": didn't work: {last['problem']}"
         elif found:

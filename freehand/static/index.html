@@ -3828,6 +3828,7 @@
               (u.completion_tokens || 0).toLocaleString() + ' written), in ' + u.calls +
               (u.calls === 1 ? ' model call.' : ' model calls.') + '</p>';
           }
+          showAnswersAbove(data.approvals);
           if (data.error && !data.text) showStatus('FreeHand couldn\u2019t answer that. Your message is back in the box.', 'error');
           else if (!voiceReads && !data.questions) showStatus('FreeHand has answered.', 'success');
           if (data.questions) {
@@ -6792,6 +6793,9 @@
             }
             listEl.innerHTML = '';
             approvals.forEach(function(approval) {
+              var what = String(approval.description || '').split('\n')[0].trim();
+              approvalWhat[approval.id] = what.length > 150 ? what.slice(0, 150) + '...' :
+                what + (/[.!?]$/.test(what) ? '' : '.');
               var div = document.createElement('div');
               div.className = 'approval-item';
               div.innerHTML =
@@ -6800,7 +6804,7 @@
                 '<small>Created: ' + escapeHtml(approval.created_at) + '</small>' +
                 '<div class="approval-actions">' +
                   '<button onclick="handleApproval(' + approval.id + ', \'approve\')">Approve</button>' +
-                  '<button class="danger" onclick="handleApproval(' + approval.id + ', \'reject\')">Reject</button>' +
+                  '<button class="danger" onclick="handleApproval(' + approval.id + ', \'deny\')">Reject</button>' +
                 '</div>';
               listEl.appendChild(div);
             });
@@ -6816,35 +6820,76 @@
       var APPROVAL_KINDS = { oauth_access: 'Using your apps and accounts', send: 'Sending a message',
                              execute: 'Running a command' };
 
+      // What was answered on this page: {id: words}. The reply that asked was
+      // written before the answer and still says "press Approve", so the
+      // answer goes above it, where it's read first.
+      var answered = {}, approvalWhat = {};
+
+      function showAnswer(id, quietly) {
+        var out = document.getElementById('agent-response');
+        // The status message says it already; not twice.
+        if (quietly) out.setAttribute('aria-live', 'off');
+        var empty = document.getElementById('reply-empty');
+        if (empty) empty.remove();
+        var p = document.getElementById('approval-answer-' + id);
+        if (!p) {
+          p = document.createElement('p');
+          p.id = 'approval-answer-' + id;
+          p.className = 'approval-outcome';
+          out.insertBefore(p, out.firstChild);
+        }
+        p.textContent = '';
+        var said = answered[id], m = said.match(/^(.*?)(https?:\/\/\S+)$/);
+        if (m) {
+          p.appendChild(document.createTextNode(m[1]));
+          p.appendChild(replyLink(m[2], m[2]));
+        } else {
+          p.textContent = said;
+        }
+      }
+
+      // A reply has arrived: some of what it asks may be answered already.
+      function showAnswersAbove(ids) {
+        (ids || []).forEach(function(id) { if (answered[id]) showAnswer(id); });
+      }
+
       window.handleApproval = function(id, action) {
-        apiFetch('/api/approvals/' + id + '/' + action, { method: 'POST' })
-          .then(function(res) { return res.json().catch(function() { return {}; }); })
+        if (answered[id]) return;  // pressed twice
+        var yes = action === 'approve';
+        // What it was, in the words of the question's first line.
+        var start = (yes ? 'You approved this: ' : 'You rejected this: ') + (approvalWhat[id] || 'the request') +
+          " There's nothing more to press. ";
+        answered[id] = start + (yes ? 'FreeHand is working on it.' : "FreeHand won't do it.");
+        // Straight away: carrying it out can take a while.
+        if (yes) showStatus('Approved. FreeHand is working on it.', 'success');
+        apiFetch('/api/approvals/' + id + '/' + (yes ? 'approve' : 'deny'), { method: 'POST' })
+          .then(function(res) {
+            return res.json().catch(function() { return {}; }).then(function(body) {
+              if (!res.ok) {
+                var err = new Error(typeof body.detail === 'string' ? body.detail : '');
+                err.refused = res.status < 500;
+                throw err;
+              }
+              return body;
+            });
+          })
           .then(function(body) {
             var said = (body && body.said) || '';
-            showStatus(said || (action === 'approve' ? 'Approved.' : 'Rejected.'),
+            if (yes) answered[id] = start + (said || 'Approved.');
+            showStatus(said || (yes ? 'Approved.' : 'Rejected.'),
                        /^It didn't work/.test(said) ? 'error' : 'success');
-            if (said) {
-              // Kept under FreeHand's reply too (it's read out there), with
-              // any link working: the status message soon goes.
-              var out = document.getElementById('agent-response');
-              var empty = document.getElementById('reply-empty');
-              if (empty) empty.remove();
-              var p = document.createElement('p');
-              p.className = 'approval-outcome';
-              var m = said.match(/^(.*?)(https?:\/\/\S+)$/);
-              if (m) {
-                p.appendChild(document.createTextNode(m[1]));
-                p.appendChild(replyLink(m[2], m[2]));
-              } else {
-                p.textContent = said;
-              }
-              out.appendChild(p);
-            }
+            showAnswer(id, true);
             loadApprovals();
           })
-          .catch(function() {
-            showStatus('Failed to process approval.', 'error');
+          .catch(function(err) {
+            delete answered[id];
+            var p = document.getElementById('approval-answer-' + id);
+            if (p) p.remove();
+            showStatus(err && err.refused ? "That didn't go through. " + err.message
+              : "FreeHand didn't answer, so it may or may not have been done. Check before you try again.", 'error');
+            loadApprovals();
           });
+        if (yes) showAnswer(id, true);
       };
 
       // ---- Helpers ----

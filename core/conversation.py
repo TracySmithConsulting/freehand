@@ -48,7 +48,8 @@ def _conn() -> sqlite3.Connection:
     )
     from core import people
     people.ensure_person_column(conn, "conversation_turns")
-    database.add_columns(conn, "conversation_turns", {"work_note": "TEXT NOT NULL DEFAULT ''"})
+    database.add_columns(conn, "conversation_turns", {"work_note": "TEXT NOT NULL DEFAULT ''",
+                                                       "approvals": "TEXT NOT NULL DEFAULT ''"})
     return conn
 
 
@@ -76,7 +77,7 @@ def history(key: str) -> list[dict]:
                 (people.current(), key, key.split("|team:")[0]),
             ).fetchone()[0] or ""
             rows = conn.execute(
-                "SELECT user_text, reply_text, created_at, work_note FROM conversation_turns "
+                "SELECT user_text, reply_text, created_at, work_note, approvals FROM conversation_turns "
                 "WHERE conversation = ? AND person = ? AND created_at > ? ORDER BY id DESC LIMIT ?",
                 (key, people.current(), since, MAX_TURNS),
             ).fetchall()
@@ -93,24 +94,30 @@ def history(key: str) -> list[dict]:
     if _now() - last > timedelta(hours=IDLE_HOURS):
         return []
     messages: list[dict] = []
-    from core import work_notes
-    for user_text, reply_text, _, note in reversed(rows):
+    from core import security, work_notes
+    for user_text, reply_text, _, note, asked in reversed(rows):
+        if asked:
+            # What the reply asked for may have been answered since.
+            answers = security.what_became_of([int(n) for n in asked.split(",") if n.isdigit()])
+            note = "\n".join(part for part in (note, *answers) if part)
         messages.append({"role": "user", "content": user_text})
         messages.append({"role": "assistant", "content": reply_text + work_notes.as_history(note)})
     return messages
 
 
-def add_turn(key: str, user_text: str, reply_text: str, person: str = "owner", work_note: str = "") -> None:
+def add_turn(key: str, user_text: str, reply_text: str, person: str = "owner", work_note: str = "",
+             approvals=()) -> None:
+    """``approvals``: the ids of what this reply asked the person's yes for."""
     if not (user_text or "").strip() or not (reply_text or "").strip():
         return
     try:
         conn = _conn()
         try:
             conn.execute(
-                "INSERT INTO conversation_turns (conversation, user_text, reply_text, created_at, person, work_note) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO conversation_turns (conversation, user_text, reply_text, created_at, person, work_note, "
+                "approvals) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (key, user_text[:MAX_CHARS], reply_text[:MAX_CHARS], _now().isoformat(), person or "owner",
-                 (work_note or "")[:MAX_NOTE]),
+                 (work_note or "")[:MAX_NOTE], ",".join(str(int(n)) for n in list(approvals)[-20:])),
             )
             # Keep the table small: only the newest turns per conversation matter.
             conn.execute(

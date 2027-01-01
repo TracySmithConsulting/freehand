@@ -909,6 +909,21 @@ async def _run_member(command: str, source: str, caller_id: str, job: bool, memb
 
 async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, job: bool = False,
                      member: Optional[dict] = None, delegated: bool = False) -> dict:
+    """One message, answered. "approvals" in the result: the ids of what it
+    asked the person's yes for, so the page can say when that's answered."""
+    from core import security
+    asked, token = security.watch_approvals()
+    try:
+        result = await _answer(command, max_turns, source, caller_id, job, member, delegated, asked)
+    finally:
+        security.stop_watching(token)
+    if asked:
+        result["approvals"] = list(asked)
+    return result
+
+
+async def _answer(command: str, max_turns: int, source: str, caller_id: str, job: bool,
+                  member: Optional[dict], delegated: bool, asked_for: list) -> dict:
     tier = get_current_tier()
     from core import tool_selection
     from core.agent_config import get_llm_config, build_job_prompt
@@ -1656,10 +1671,11 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
             # Its own short chat only, not long-term memory.
             from core import people
             conversation.add_turn(conv_key, command, final_response["text"], person=people.current(),
-                                  **({"work_note": note} if note else {}))
+                                  approvals=asked_for, **({"work_note": note} if note else {}))
         else:
             _remember_turn(conv_key, command, final_response["text"], source,
-                           **({"work_note": note} if note else {}))
+                           **({"work_note": note} if note else {}),
+                           **({"approvals": asked_for} if asked_for else {}))
     if not job and not delegated:
         if not final_response["text"] and not final_response["error"]:
             # Never nothing: the page used to say only that there was an answer.
@@ -1667,7 +1683,7 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
         if final_response["error"]:
             log.warning("A message wasn't answered after %s AI calls: %s",
                         usage["calls"], str(final_response["error"])[:200])
-            _remember_failure(conv_key, command, final_response["error"], note)
+            _remember_failure(conv_key, command, final_response["error"], note, asked_for)
     if usage["calls"]:
         final_response["usage"] = usage
 
@@ -1680,21 +1696,24 @@ async def _run_agent(command: str, max_turns: int, source: str, caller_id: str, 
     return final_response
 
 
-def _remember_failure(conv_key: str, command: str, reason, work_note: str = "") -> None:
+def _remember_failure(conv_key: str, command: str, reason, work_note: str = "", approvals=()) -> None:
     """Keep a request that failed in the chat, so "Did you do it?" gets an
     honest no (Dec 2026: FreeHand had no idea what "it" was). The chat only,
     not long-term memory."""
     from core import people
     conversation.add_turn(conv_key, command,
                           "(I didn't manage this, and the person got no answer. What went wrong: "
-                          f"{str(reason)[:200]})", person=people.current(), work_note=work_note)
+                          f"{str(reason)[:200]})", person=people.current(), work_note=work_note,
+                          approvals=approvals)
 
 
-def _remember_turn(conv_key: str, command: str, reply: str, source: str, work_note: str = "") -> None:
+def _remember_turn(conv_key: str, command: str, reply: str, source: str, work_note: str = "",
+                   approvals=()) -> None:
     """Keep this exchange: in the conversation history now, and in long-term
     memory in the background (Hindsight extracts the facts worth keeping)."""
     from core import people
-    conversation.add_turn(conv_key, command, reply, person=people.current(), work_note=work_note)
+    conversation.add_turn(conv_key, command, reply, person=people.current(), work_note=work_note,
+                          approvals=approvals)
     if long_memory.looks_secret(command) or long_memory.looks_secret(reply):
         return
     if source == "selftest":

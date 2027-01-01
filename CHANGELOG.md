@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **FreeHand knows what you approved.** After you said yes, it could still
+  say a request was waiting for you, even when the work was done. Now its next
+  reply knows whether you said yes or no, and whether the step is finished,
+  still busy or didn't work. The page shows your answer above the old reply.
+  (`core/security.py`, `core/conversation.py`)
+- **The Reject button rejects.** The page said "Rejected.", but the request
+  stayed in the list, still waiting. Nothing was done without a yes.
+  (`freehand/static/index.html`)
+
 ## [0.1.55] — 2027-01-01
 
 ### Added
