@@ -11,9 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Clear out many emails with one question.** Ask FreeHand to move, say, your
   Promotions emails to Trash. It says how many there are, who they're from and
-  what stays, and moves them once you say yes. For Gmail, and for Outlook with
-  a newer OpenConnector. Nothing is deleted for good.
+  what stays, and moves them once you say yes. For Gmail and Outlook. Nothing
+  is deleted for good.
   (`core/mail_cleanup.py`, `docs/integrations/google-microsoft.md`)
+
+### Changed
+
+- **OpenConnector is updated to 1.13.0,** which can move Outlook emails. Your
+  sign-ins are kept. (`compose.yml`, `install/compose.yml`)
 
 ### Fixed
 

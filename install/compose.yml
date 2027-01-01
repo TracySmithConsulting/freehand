@@ -33,7 +33,7 @@ x-logging: &logging
 services:
   open-connector:
     # Gmail, Outlook, calendars, Zoom and the other connections.
-    image: ghcr.io/oomol-lab/open-connector@sha256:61e5e29a9ae7d8e817e8050d062ed57134e069cea3e7eef7cb15349c11b7a76d
+    image: ghcr.io/oomol-lab/open-connector@sha256:169643bed6fd3f78830ef649cec04dd20d29a9ad72b86e8b834739f32acd554b
     container_name: freehand-open-connector
     restart: unless-stopped
     logging: *logging
