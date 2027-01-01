@@ -59,7 +59,7 @@ services:
   hindsight:
     # Long-term memory. It thinks with FreeHand's own AI model, through
     # FreeHand, so the person sets a model up only once.
-    image: ghcr.io/vectorize-io/hindsight@sha256:50311d02b4d5d2b7c5242bd336edf8735df8374eaad496a92f49c83b37d2aa06 # v1.1.0
+    image: ghcr.io/vectorize-io/hindsight@sha256:d0d945aebef83315ed7e6347a2472849b28fb0107987dc80eef6d35dc74d3c8a # v1.4.1
     container_name: freehand-hindsight
     restart: unless-stopped
     # Room to make the search index of a new memory store, once there are a
@@ -75,8 +75,12 @@ services:
       # Memories are ranked on the processor. Sorted by length first, that takes
       # about a third of the time, with the same result.
       - HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING=true
+      # Rank the 150 likeliest memories, not 300. Since 1.2.0 Hindsight has a
+      # better but slower ranking model; this makes searches as quick as before,
+      # with nearly the same answers.
+      - HINDSIGHT_API_RERANKER_MAX_CANDIDATES_MID=150
       # When it's still too slow, FreeHand asks for a "low" search. By itself
-      # that ranks just as many (300).
+      # that ranks just as many as a full one.
       - HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW=50
     volumes:
       - hindsight-data:/home/hindsight/.pg0

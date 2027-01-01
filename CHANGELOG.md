@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **OpenConnector is updated to 1.13.0,** which can move Outlook emails. Your
   sign-ins are kept. (`compose.yml`, `install/compose.yml`)
+- **FreeHand's memory is updated: Hindsight 1.4.1.** It keeps track of who said
+  what, so something FreeHand said isn't remembered as if you said it. In our
+  tests with made-up memories it found better matches, just as quickly. What
+  FreeHand remembers is kept. This update downloads about 2 GB once, and a new
+  install needs about 15 GB of free space. (`compose.yml`, `install/compose.yml`)
 
 ### Fixed
 

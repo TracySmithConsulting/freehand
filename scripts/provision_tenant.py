@@ -103,7 +103,7 @@ OC_IMAGE = (
 # Keep in step with the hindsight image in the repo's compose.yml.
 HINDSIGHT_IMAGE = (
     "ghcr.io/vectorize-io/hindsight"
-    "@sha256:50311d02b4d5d2b7c5242bd336edf8735df8374eaad496a92f49c83b37d2aa06"  # v1.1.0
+    "@sha256:d0d945aebef83315ed7e6347a2472849b28fb0107987dc80eef6d35dc74d3c8a"  # v1.4.1
 )
 # FreeHand's own published images (.github/workflows/images.yml). A
 # tenant's .env can pin FREEHAND_VERSION; otherwise it runs the newest
@@ -693,6 +693,10 @@ services:
       - HINDSIGHT_API_LLM_API_KEY=${{FREEHAND_LLM_PROXY_TOKEN}}
       - HINDSIGHT_API_LLM_MODEL=freehand
       - HINDSIGHT_API_WORKER_ID=freehand-{safe}
+      # Quick enough searches on the processor; see compose.yml.
+      - HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING=true
+      - HINDSIGHT_API_RERANKER_MAX_CANDIDATES_MID=150
+      - HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW=50
     volumes:
       - hindsight-data:/home/hindsight/.pg0
     healthcheck:
@@ -1326,7 +1330,7 @@ def start_tenant(customer: str, port: int) -> bool:
     """Download (or update) a tenant's images and start it. True once it
     answers."""
     ensure_proxy_network()
-    log("\nDownloading FreeHand's images (the first time is about 1.8 GB)...")
+    log("\nDownloading FreeHand's images (the first time is about 3 GB)...")
     pulled = compose_in(customer, "pull", "--quiet")
     if pulled.returncode != 0:
         raise ProvisionError("The images couldn't be downloaded:\n" + (pulled.stderr or pulled.stdout)[-800:])

@@ -44,11 +44,11 @@ namespace FreeHand.Helper
         const string AlpineUrl = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/" + AlpineFile;
         const string AlpineSha256 = "cdaa38cb8de3537967ee5b6c9b6cd00cc962da2b018e6eea48696bb274923012";
 
-        // What FreeHand's images download, compressed (measured on 18 November
-        // 2026: 1.79 GB). Once unpacked they take about 7 GB of disk. Used
+        // What FreeHand's images download, compressed (measured on 1 January
+        // 2027: 3.04 GB). Once unpacked they take about 10 GB of disk. Used
         // only to say how far a download has got before every part's size
         // is known; the real sizes take over as they arrive.
-        const long DownloadBytes = 1800000000;
+        const long DownloadBytes = 3000000000;
 
         // Its own network ranges, so it can't clash with Docker Desktop or
         // the home network.
@@ -111,8 +111,8 @@ namespace FreeHand.Helper
             {
                 var drive = new DriveInfo(Path.GetPathRoot(Root));
                 r.FreeDiskGb = drive.AvailableFreeSpace / 1073741824.0;
-                if (r.FreeDiskGb < 12)
-                    r.Problems.Add(string.Format("FreeHand needs about 12 GB of free space on drive {0}; there's about {1:0} GB. Free some space, then try again.",
+                if (r.FreeDiskGb < 15)
+                    r.Problems.Add(string.Format("FreeHand needs about 15 GB of free space on drive {0}; there's about {1:0} GB. Free some space, then try again.",
                         drive.Name.TrimEnd('\\'), r.FreeDiskGb));
             }
             catch (Exception) { }
@@ -212,7 +212,7 @@ namespace FreeHand.Helper
             WriteSettings();
             progress(28, "Starting the engine...");
             StartEngine(text => progress(28, text));
-            progress(30, "Downloading FreeHand: about 1.8 GB, which takes about 7 GB of space once unpacked. On a slow connection this can take an hour or more. "
+            progress(30, "Downloading FreeHand: about 3 GB, which takes about 10 GB of space once unpacked. On a slow connection this can take an hour or more. "
                 + "This list says how far it has got about once a minute.");
             Pull(progress, 30, 89);
             cancel.ThrowIfCancellationRequested();

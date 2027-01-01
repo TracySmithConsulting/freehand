@@ -58,7 +58,7 @@ Then, for each client:
    left out and set later on their People page.
 
    It writes the tenant, downloads FreeHand's published images (about
-   1.8 GB the first time; later tenants share them), starts it, waits
+   3 GB the first time; later tenants share them), starts it, waits
    until it answers, and adds its address to Caddy. If Caddy isn't
    running, it stops before writing anything and says to run
    `--setup-proxy`.

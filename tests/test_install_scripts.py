@@ -198,7 +198,7 @@ if RUNS_HERE:
         assert "Container freehand-app Started" not in r.stdout
         assert not (home / "backups").exists() and "go back with" not in r.stdout  # nothing to back up yet
         assert "Container freehand-app Started" in (home / "install-log.txt").read_text(encoding="utf-8")
-        assert "about 7 GB of space" in r.stdout
+        assert "about 10 GB of space" in r.stdout
 
 
     def test_its_secrets_are_random_private_and_kept(tmp_path):
