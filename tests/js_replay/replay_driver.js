@@ -49,6 +49,7 @@ async function main() {
       <h3 id="reply-heading" tabindex="-1">FreeHand's reply</h3>
       <div id="command-response" aria-live="polite" class="hint"></div>
       <div id="agent-response" aria-live="polite"></div>
+      <div id="work-progress" hidden><span id="work-progress-time"></span><ol id="work-steps"></ol></div><p id="work-status" role="status"></p>
     </section>
     <section id="scribble">
       <form id="scribble-form"><textarea id="scribble-content"></textarea><p class="error" id="scribble-error" role="alert"></p></form>
@@ -161,7 +162,9 @@ async function main() {
     if (answer === undefined) {
       return { ok: false, status: 404, json: async () => ({ detail: 'no replay answer for ' + key }) };
     }
-    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(answer)) };
+    // {__wait: ms, ...}: an answer that takes a while.
+    if (answer && answer.__wait) await new Promise((resolve) => setTimeout(resolve, answer.__wait));
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(answer)), text: async () => JSON.stringify(answer) };
   };
   sandboxWindow.__fetchLog = _fetchLog;
   Object.assign(sandboxWindow, {
@@ -283,6 +286,8 @@ async function main() {
         if (prefix.startsWith && !s.includes(prefix) && !s.startsWith(prefix)) {
           throw new Error('waitForStatus "' + prefix + '" timed out (status: ' + s.slice(0, 80) + ')');
         }
+      } else if (step.submit !== undefined) {
+        doc.getElementById(step.submit).dispatchEvent(new sandboxWindow.Event('submit', { bubbles: true, cancelable: true }));
       } else if (step.waitMs !== undefined) {
         await new Promise((resolve) => setTimeout(resolve, step.waitMs));
       }

@@ -344,6 +344,23 @@ def look(args: dict) -> dict:
     return out
 
 
+def how_it_went(plan: str) -> str:
+    """A clean-up the person said yes to, in a sentence for the AI: FreeHand's
+    own counts (core/security.py what_became_of)."""
+    conn = _conn()
+    try:
+        row = conn.execute("SELECT service, total, moved, state FROM email_cleanups WHERE id = ? AND person = ?",
+                           (plan, _person())).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return "It was started. Use action look to see how it went."
+    count = f"{row['moved']} of {row['total']} emails moved to {BINS[row['service']]}"
+    return {"done": f"Finished: {count}.",
+            "stopped": f"It stopped partway: {count}. Asking for the same clean-up again does the rest.",
+            }.get(row["state"], f"It's still moving them by itself, {count} so far. They get a notice when it's done.")
+
+
 def ask_first(args: dict) -> Optional[dict]:
     """For core/agent.py: None for looking; {"refuse"}; or {"ask", "args"},
     where args carry the list the person is asked about."""

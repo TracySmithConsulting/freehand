@@ -106,6 +106,27 @@ def _get_conn() -> sqlite3.Connection:
     return conn
 
 
+# The approvals asked for while one message is answered, so the chat can say
+# later what became of them (core/conversation.py). A list, shared with the
+# threads the tools run in.
+_asked_for: contextvars.ContextVar = contextvars.ContextVar("freehand_asked_for", default=None)
+
+
+def watch_approvals() -> tuple:
+    """Start a list of the approvals asked for from here on: (list, token)."""
+    asked: list = []
+    return asked, _asked_for.set((asked, _asked_for.get()))
+
+
+def stop_watching(token) -> None:
+    """Back to the list before. What a team member asked for while helping
+    belongs to the message that gave it the work, too."""
+    asked, outer = _asked_for.get()
+    if outer is not None:
+        outer[0].extend(asked)
+    _asked_for.reset(token)
+
+
 def intercept_action(
     action_type: str,
     description: str,
@@ -159,6 +180,8 @@ def intercept_action(
     approval_id = cursor.lastrowid
     conn.commit()
     conn.close()
+    if _asked_for.get() is not None:
+        _asked_for.get()[0].append(approval_id)
 
     # Notify SSE subscribers
     _notify_subscribers({
@@ -635,6 +658,7 @@ async def re_execute_approval(approval_id: int, approver: str = "local") -> dict
             return {"re_executed": False, "reason": refusal}
 
     args = payload.get("args") or {}
+    _save_outcome(approval_id, "started")
     import core.agent as _agent  # lazy: avoid import cycle + respect tests
     # It runs as the person who asked for it, not whoever approved it, so
     # approving can't let someone use an account that isn't theirs.
@@ -655,9 +679,87 @@ async def re_execute_approval(approval_id: int, approver: str = "local") -> dict
                                              str(payload.get("caller_id") or ""))
         else:
             result = await _agent.execute_tool(tool, args)
+    except Exception as e:
+        _save_outcome(approval_id, f"failed: {e}")
+        raise
     finally:
         people.reset(token)
-    return {"re_executed": True, "tool": tool, "result": result}
+    done = {"re_executed": True, "tool": tool, "result": result}
+    _save_outcome(approval_id, _outcome_of(done))
+    return done
+
+
+def _save_outcome(approval_id: int, outcome: str) -> None:
+    """How an approved step went: "started", "done", or "failed: why". Never
+    what it read or wrote. Never in the way of the step itself."""
+    try:
+        conn = _get_conn()
+        try:
+            database.add_columns(conn, "approvals", {"outcome": "TEXT NOT NULL DEFAULT ''"})
+            conn.execute("UPDATE approvals SET outcome = ? WHERE id = ?",
+                         (" ".join(str(outcome).split())[:150], approval_id))
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        log.exception("Could not note how approval %s went", approval_id)
+
+
+def _outcome_of(re_execute: dict) -> str:
+    result = re_execute.get("result")
+    content = result.get("content") if isinstance(result, dict) else result
+    try:
+        data = json.loads(content) if isinstance(content, str) else content
+    except ValueError:
+        data = None
+    data = data if isinstance(data, dict) else {}
+    problem = (result.get("error") if isinstance(result, dict) else None) or data.get("error")
+    if problem:
+        return f"failed: {problem}"
+    return "started" if data.get("started") else "done"
+
+
+def what_became_of(approval_ids) -> List[str]:
+    """For the AI: what the person answered to each request a reply of its
+    own made, and how it went. Looked up when the next message is sent, so
+    it's never out of date. (1 Jan 2027: FreeHand moved 53 emails after the
+    yes, and then said the request was "still sitting there".)"""
+    from core import mail_cleanup, people
+    said, waiting = [], False
+    try:
+        conn = _get_conn()
+        try:
+            for approval_id in list(approval_ids)[:20]:
+                found = conn.execute("SELECT * FROM approvals WHERE id = ? AND person = ?",
+                                     (approval_id, people.current())).fetchone()
+                if not found:
+                    continue
+                row = dict(found)
+                payload, outcome = _payload_of(row), str(row.get("outcome") or "")
+                name = f"Approval {approval_id} ({str(payload.get('tool') or row.get('action_type'))[:60]}): "
+                if row.get("status") == "pending":
+                    waiting = True
+                    said.append(name + "still waiting for the person's yes. Tell them so; don't do it again.")
+                elif row.get("status") != "approved":
+                    said.append(name + "the person said no, or it was cancelled. It wasn't done.")
+                elif payload.get("tool") == mail_cleanup.TOOL and outcome in ("started", "done"):
+                    said.append(name + "the person said yes. " + mail_cleanup.how_it_went(
+                        str((payload.get("args") or {}).get("plan") or "")))
+                elif outcome.startswith("failed"):
+                    said.append(name + "the person said yes, but it didn't work" + outcome[len("failed"):] + ".")
+                elif outcome == "done":
+                    said.append(name + "the person said yes, and it was carried out.")
+                else:
+                    said.append(name + "the person said yes, and it was started. Look whether it's finished "
+                                       "before you say so; don't do it again.")
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+    if said and not waiting:
+        said.append("None of these wait for a yes any more, whatever the reply above says: don't ask them to approve "
+                    "these again.")
+    return said
 
 
 def outcome_words(re_execute: dict) -> str:
