@@ -79,8 +79,8 @@ There are two ways to get the container engine:
     changes?" prompt and possibly a restart.
 
 Either way:
-- **Download:** about 1.8 GB the first time (the images, about 7 GB once
-  unpacked; ask for 12 GB free), then much less for updates.
+- **Download:** about 3 GB the first time (the images, about 10 GB once
+  unpacked; ask for 15 GB free), then much less for updates.
 - **The computer:** needs about 8 GB of memory to be comfortable, and
   Windows 10 (version 2004 or later) or Windows 11.
 

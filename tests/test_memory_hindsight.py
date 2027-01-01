@@ -327,7 +327,8 @@ def test_forgetting_waits_for_the_whole_search(slow):
 
 def test_hindsight_is_set_up_to_search_quickly():
     from pathlib import Path
-    for name in ("compose.yml", "install/compose.yml"):
+    for name in ("compose.yml", "install/compose.yml", "scripts/provision_tenant.py"):
         text = (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
+        assert "HINDSIGHT_API_RERANKER_MAX_CANDIDATES_MID=150" in text
         assert "HINDSIGHT_API_RERANKER_LOCAL_BUCKET_BATCHING=true" in text
         assert "HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW=50" in text

@@ -54,8 +54,8 @@ case "$(uname -s)" in
     *) stop "this install is for Linux." ;;
 esac
 
-# Enough memory? FreeHand uses about 1.3 GB running (its memory alone about
-# 1 GB). On less than 2 GB, even installing the engine can be stopped by
+# Enough memory? FreeHand uses up to about 2 GB running (its memory alone up
+# to about 1.7 GB). On less than 2 GB, even installing the engine can be stopped by
 # Linux halfway, so say so first and change nothing.
 mem_kb="$(awk '/^MemTotal:/ {print $2}' "${FREEHAND_MEMINFO:-/proc/meminfo}" 2>/dev/null || true)"
 if [ -n "$mem_kb" ] && [ "$mem_kb" -lt 1800000 ]; then
@@ -456,7 +456,7 @@ BACKUP_SH
 say ""
 NEW=()
 if [ -n "$UPDATE" ]; then NEW=(-f "$(basename "$tmp")"); fi
-say "Downloading FreeHand: about 1.8 GB the first time (much less for an update), taking about 7 GB of space. Have about 12 GB free, so there's room for updates and your own files. On a slow connection this can take an hour or more."
+say "Downloading FreeHand: about 3 GB the first time (much less for most updates), taking about 10 GB of space. Have about 15 GB free, so there's room for updates and your own files. On a slow connection this can take an hour or more."
 [ -n "$ENGINE_ADDED" ] || : > "$LOG"
 beat "Still downloading..."
 if ! compose ${NEW[@]+"${NEW[@]}"} pull --quiet >> "$LOG" 2>&1; then unbeat; show_log; rm -f "$tmp"; stop "FreeHand couldn't be downloaded. Check the internet connection, then run this again."; fi
