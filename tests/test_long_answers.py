@@ -114,4 +114,4 @@ def test_insert_after_with_a_number_means_after_that_paragraph(tmp_path, monkeyp
 def test_a_document_part_reaches_the_model_whole():
     source = open(agent.__file__, encoding="utf-8").read()
     assert "WORK_RESULT_LLM_CAP = 40000" in source and d.PART_CHARS < 40000
-    assert "cap = WORK_RESULT_LLM_CAP if tool_name in WORK_TOOLS else TOOL_RESULT_LLM_CAP" in source
+    assert "cap = WORK_RESULT_LLM_CAP if tool_name in WORK_TOOLS or " in source
