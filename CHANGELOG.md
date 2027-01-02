@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Long messages stay whole.** When you pasted something long, FreeHand
+  forgot the end of it by your next message, and could guess what it said.
+  Now it keeps much more, and knows when something was cut.
+  (`core/conversation.py`)
+- **Emails on your own domain open in full.** FreeHand saw only the first 300
+  characters, and went round in circles trying to read the rest.
+  (`core/tools/own_email.py`)
+
 ## [0.1.56] — 2027-01-02
 
 ### Added

@@ -434,7 +434,8 @@ def slim_email(service: str, data) -> dict:
                "date": data.get("receivedDateTime") or "", "text": _plain(str(text or data.get("bodyPreview") or ""))}
     else:
         out = {"id": data.get("messageId"), "thread": data.get("threadId"), "from": data.get("from") or "",
-               "to": data.get("to") or "", "subject": data.get("subject") or "", "date": data.get("date") or "",
+               "to": data.get("to") or "", "cc": data.get("cc") or "",
+               "subject": data.get("subject") or "", "date": data.get("date") or "",
                "text": _plain(str(data.get("body") or ""))}
     if len(out["text"]) > MAX_EMAIL_CHARS:
         out["text"] = out["text"][:MAX_EMAIL_CHARS]
@@ -455,8 +456,14 @@ async def open_email(service: str = "google", label: str = "default", message_id
         if isinstance(data, dict) and data.get("id"):
             data = {**data, "id": short_id(data["id"])}
         return err or slim_email(service, data)
-    return {"error": "Opening a whole email works for Gmail and Outlook. For this account, read_email shows "
-                     "each email's text."}
+    if service == "email":
+        import asyncio
+        from core.tools import own_email
+        try:
+            return slim_email(service, await asyncio.to_thread(own_email.open_one, label, message_id))
+        except own_email.EmailError as e:
+            return {"error": str(e)}
+    return {"error": f"Opening an email isn't supported for: {service}"}
 
 
 async def reply_to_email(service: str = "google", label: str = "default", message_id: str = "",

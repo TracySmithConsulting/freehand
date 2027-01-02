@@ -47,6 +47,7 @@ RAW = (b"From: Sam <sam@x.com>\r\nSubject: =?utf-8?q?Invoice_due?=\r\nDate: Sun,
 class FakeIMAP:
     folders = [rb'(\HasNoChildren) "." INBOX', rb'(\HasNoChildren \Sent) "." INBOX.Sent']
     kept, already, broken = [], False, False
+    emails = {"6": RAW, "7": RAW}
 
     def __init__(self, host, port, timeout=None, ssl_context=None):
         pass
@@ -72,8 +73,11 @@ class FakeIMAP:
         # Two emails in the inbox; the newest (7) is unread.
         return "OK", [b"7" if criteria == ("UNSEEN",) else b"6 7"]
 
-    def fetch(self, mid, what):
-        return "OK", [(b"1 (BODY[] {100}", RAW)]
+    def uid(self, command, *args):
+        if command == "SEARCH":
+            return self.search(*args)
+        assert command == "FETCH" and args[1] == "(BODY.PEEK[])"
+        return "OK", [(b"1 (BODY[] {100}", FakeIMAP.emails[args[0]])] if args[0] in FakeIMAP.emails else [None]
 
     def logout(self):
         pass
@@ -118,9 +122,46 @@ def test_reading_own_domain_email(connected):
     out = asyncio.run(integrations.read_email("email", "work", ""))
     assert out["count"] == 2
     first = out["emails"][0]
-    assert first == {"id": "7", "from": "Sam <sam@x.com>", "subject": "Invoice due",
+    assert first == {"id": "u7", "from": "Sam <sam@x.com>", "subject": "Invoice due",
                      "date": "Sun, 15 Nov 2026 08:00:00 +0200", "unread": True,
                      "preview": "Please pay by Friday. Thanks!"}
+
+
+LONG = "Dear Sam,\r\n\r\n" + "Please read all of this. " * 400 + "\r\n\r\n3. Ask Nomsa about the afternoon."
+
+
+def _mail(body, kind="plain"):
+    return (f"From: Sam <sam@x.com>\r\nTo: tracy@mybusiness.co.za\r\nSubject: Your task\r\n"
+            f"Content-Type: text/{kind}; charset=utf-8\r\n\r\n{body}").encode()
+
+
+def test_a_long_email_is_read_to_its_end_in_the_chat(connected, monkeypatch):
+    """2 January 2027: FreeHand saw only the first 300 characters, and went round in circles."""
+    monkeypatch.setattr(FakeIMAP, "emails", {"6": RAW, "7": _mail(LONG)})
+    assert "open_email" in asyncio.run(integrations.read_email("email", "work", ""))["note"]
+    out = asyncio.run(integrations.open_email("email", "work", "u7"))
+    assert out["subject"] == "Your task" and out["text"].endswith("3. Ask Nomsa about the afternoon.")
+    replies = [{"content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {
+        "name": "open_email", "arguments": '{"service": "email", "label": "work", "id": "u7"}'}}]}, {"content": "Read."}]
+    seen = []
+
+    async def llm(messages, tools=None, config=None):
+        seen.append(str(messages))
+        return replies.pop(0)
+    monkeypatch.setattr(agent, "call_llm", llm)
+    asyncio.run(agent.run_agent("Open the email from Sam", source="web"))
+    assert "Ask Nomsa about the afternoon" in seen[-1]
+
+
+def test_an_html_email_keeps_its_lines(connected, monkeypatch):
+    monkeypatch.setattr(FakeIMAP, "emails", {"7": _mail("<style>p{}</style><p>One</p><p>Two &amp; three</p>", "html")})
+    assert asyncio.run(integrations.open_email("email", "work", "u7"))["text"].split() == ["One", "Two", "&", "three"]
+
+
+@pytest.mark.parametrize("wrong, words", [("u99", "isn't in the inbox"), ("7", "isn't an email's id"),
+                                          ("1:* (FLAGS)", "isn't an email's id")])
+def test_a_wrong_id_opens_nothing(connected, wrong, words):
+    assert words in asyncio.run(integrations.open_email("email", "work", wrong))["error"]
 
 
 def test_sending_from_own_domain(connected, servers):

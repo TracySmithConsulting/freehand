@@ -966,9 +966,9 @@ async def _answer(command: str, max_turns: int, source: str, caller_id: str, job
         )
 
     # Handed work by FreeHand, a team member gets just the request.
-    history = [] if job or delegated else conversation.history(conv_key)
-    if lean or member:
-        history = history[-4:]  # the last two exchanges are enough for a small model
+    # The last two exchanges are enough for a small model.
+    history = ([] if job or delegated else conversation.history(conv_key, exchanges=2) if lean or member
+               else conversation.history(conv_key))
     messages = [
         {"role": "system", "content": system_prompt},
         *history,
@@ -1585,7 +1585,8 @@ async def _answer(command: str, max_turns: int, source: str, caller_id: str, job
         # kept in tools_used for the API response; only the LLM-bound copy
         # is truncated.
         llm_content = tool_result.get("content", "")
-        cap = WORK_RESULT_LLM_CAP if tool_name in WORK_TOOLS else TOOL_RESULT_LLM_CAP
+        # An email opened to be read whole comes whole, too (20,000 characters at most).
+        cap = WORK_RESULT_LLM_CAP if tool_name in WORK_TOOLS or tool_name == "open_email" else TOOL_RESULT_LLM_CAP
         if isinstance(llm_content, str) and len(llm_content) > cap:
             truncated = (
                 llm_content[:cap]

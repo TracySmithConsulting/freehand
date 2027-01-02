@@ -137,7 +137,8 @@ def _header(value) -> str:
         return str(value or "")
 
 
-def _preview(msg) -> str:
+def _text(msg) -> str:
+    """The email's text as it was sent: HTML only if there's nothing else."""
     part = msg
     if msg.is_multipart():
         part = next((p for p in msg.walk() if p.get_content_type() == "text/plain"), None) or \
@@ -145,10 +146,13 @@ def _preview(msg) -> str:
     if part is None:
         return ""
     try:
-        text = part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", errors="replace")
+        return part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", errors="replace")
     except Exception:
         return ""
-    text = re.sub(r"<[^>]+>", " ", text)
+
+
+def _preview(msg) -> str:
+    text = re.sub(r"<[^>]+>", " ", _text(msg))
     return re.sub(r"\s+", " ", text).strip()[:300]
 
 
@@ -164,18 +168,50 @@ def read(label: str = "default", query: str = "", limit: int = 10) -> dict:
     try:
         box.select("INBOX", readonly=True)
         criteria = ["TEXT", f'"{query}"'] if query and '"' not in query else ["ALL"]
-        _, data = box.search(None, *criteria)
+        # The server's lasting numbers (UIDs). The others change when an
+        # email is deleted, so an id could come to mean a different email.
+        _, data = box.uid("SEARCH", None, *criteria)
         ids = (data[0] or b"").split()[-limit:]
-        _, flagged = box.search(None, "UNSEEN")
+        _, flagged = box.uid("SEARCH", None, "UNSEEN")
         unseen = set((flagged[0] or b"").split())
         emails = []
         for mid in reversed(ids):
-            _, parts = box.fetch(mid, "(BODY.PEEK[])")
+            _, parts = box.uid("FETCH", mid.decode(), "(BODY.PEEK[])")
             raw = next((p[1] for p in parts if isinstance(p, tuple)), b"")
             msg = email.message_from_bytes(raw)
-            emails.append({"id": mid.decode(), "from": _header(msg.get("From")), "subject": _header(msg.get("Subject")),
+            emails.append({"id": "u" + mid.decode(), "from": _header(msg.get("From")), "subject": _header(msg.get("Subject")),
                            "date": msg.get("Date") or "", "unread": mid in unseen, "preview": _preview(msg)})
-        return {"emails": emails, "count": len(emails)}
+        return {"emails": emails, "count": len(emails),
+                "note": "These are previews. To read one in full, use open_email with its id."}
+    finally:
+        try:
+            box.logout()
+        except Exception:
+            pass
+
+
+def open_one(label: str, message_id: str) -> dict:
+    """One email from the inbox, whole, by its id from read(). Opening it
+    doesn't mark it as read."""
+    _check_whose(label)
+    number = re.fullmatch(r"u(\d{1,10})", str(message_id or "").strip())
+    if not number:
+        raise EmailError("That isn't an email's id. Use read_email first, and give the id it shows.")
+    creds = credentials(label)
+    try:
+        box = _imap(creds)
+    except Exception as e:
+        raise EmailError(_plain(e, "reading email"))
+    try:
+        box.select("INBOX", readonly=True)
+        _, parts = box.uid("FETCH", number[1], "(BODY.PEEK[])")
+        raw = next((p[1] for p in parts or [] if isinstance(p, tuple)), None)
+        if raw is None:
+            raise EmailError("That email isn't in the inbox any more. Look for it again with read_email.")
+        msg = email.message_from_bytes(raw)
+        return {"messageId": f"u{number[1]}", "from": _header(msg.get("From")), "to": _header(msg.get("To")),
+                "cc": _header(msg.get("Cc")), "subject": _header(msg.get("Subject")), "date": msg.get("Date") or "",
+                "body": _text(msg)}
     finally:
         try:
             box.logout()
